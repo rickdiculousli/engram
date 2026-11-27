@@ -38,7 +38,7 @@ A kind of knowledge takes its pattern from who writes it. Decide it per kind: an
 - **A change points back to the thing it changes.** "Current" follows each id's chain to its latest entry.
 - **In the picture a session starts with, a thing still going that the owner hasn't mentioned in 90 days reads "last mentioned <month>":** a fact about the line, never a to-do. Their last word is the latest date on its chain, on their own dated entries its way in names, or on a renewal: an entry recording only that they said they're still on it, with their words quoted, which moves nothing else in the line. What a summary, a brief or the advisor repeats doesn't count, and "not sure" leaves the mark. A line with no date has nothing to measure from. Only the printed picture carries it: search's rows and what the filer reads leave it out.
 - **A correction is an ordinary entry plus a link** (`revises` or `supersedes`) to the version it corrects. A conflict with no winner is a `disagrees` link; both versions are shown.
-- **A mechanical error is edited out, never corrected:** what the machinery got wrong (a date nobody said, a cut title) was never knowledge, so it's edited or deleted in place, in one marked commit.
+- **A mechanical error is edited out, never corrected:** what the machinery got wrong (a date never said, a cut title) was never knowledge, so it's edited or deleted in place, in one marked commit.
 - **A fact and its corrections come back as one unit**, counting as one result ([search](search.md#a-fact-and-its-corrections)): the current version in full, the others a line each, disagreeing versions side by side with none marked the answer. An ordinary change over time isn't a correction. A question about a past date centres on the version current then.
 
 ## What gets stored
@@ -138,7 +138,7 @@ Onboarding is the first rewiring. The `engram-rewire` skill (`skills/engram-rewi
 
 ## A vault read as it stands
 
-A folder with `.obsidian/` and no `.engram/engram.toml`, pointed at from the config, is read and never written: tags are threads and lenses, daily notes and date properties date its sections, a note's name lights its sections and backlinks, and a property named after a link rel is that link ([search](search.md#a-vaults-reader)). Nothing files for it, and neither setup, the weekly pass nor health asks it for a rewiring. A record repo with `.obsidian/` stays a record.
+A folder with `.obsidian/` and no `.engram/engram.toml`, pointed at from the config, is read and never written: tags are threads and lenses, daily notes and date properties date its sections, a note's name lights its sections and backlinks, and a property named after a link rel is that link ([search](search.md#a-vaults-reader)). Engram files nothing for it, and neither setup, the weekly pass nor health asks it for a rewiring. A record repo with `.obsidian/` stays a record.
 
 What the owner says in a session held in the vault is kept only when its domain says `summaries = true`: it comes back beside the notes, and with `show_in` engram writes one page per session into a folder of its own whose pages link to the notes they bear on, the level below a rewiring that writes something into the vault ([summaries](summaries.md#a-vaults-sessions)). Filed entries need a rewiring.
 

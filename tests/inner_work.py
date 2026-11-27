@@ -1,6 +1,6 @@
 """The made-up inner-work record (`examples/inner-work/`) and its chats (`examples/sessions/-home-sam-inner-work/`), set
 up as a record engram files for, and a canned model: what the tests of the inner-work changes share. Each test copies
-the sample, so nothing writes into the checkout's copy."""
+the sample, so the checkout's copy is never written."""
 import json
 import os
 import shutil

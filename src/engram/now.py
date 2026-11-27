@@ -13,7 +13,7 @@ over QUIET days reads "last mentioned <month>": a fact about the line, never a t
 lines and the filer's list leave it out, so what the filer reads doesn't move. The owner's last word is the latest date
 on its chain or on one of their own dated entries its way in names; summaries, briefs and these rows don't count, so
 the advisor repeating a line can't clear it, and so does a renewal: an entry of its own kind, filed after the filer
-(capture.renew) when the owner says they're still on a marked thing, which nothing else here reads. A chain with no date
+(capture.renew) when the owner says they're still on a marked thing, which only this module reads. A chain with no date
 has nothing to measure from.
 
 `engram now` prints it; the session-start hook prints it; it's also indexed (source `current`, one row per thing) so
@@ -115,7 +115,7 @@ def names(st: Store) -> dict[str, list[set[str]]]:
 def chain_for(st: Store, name: str) -> str | None:
     """The existing chain an entity's name belongs to, matched through its names, entity strings and aliases,
     strictest form first, then a name that starts a longer one ("Zentrafen" for "Zentrafen XR"), then a name of two words
-    or more inside a longer one ("serum tears"); None when nothing matches (a new thing). Among several matches at the
+    or more inside a longer one ("serum tears"); None with no match (a new thing). Among several matches at the
     same form, a chain still going beats a finished one, then the chain written to last."""
     cur = spec(st)
     if not name.strip() or not cur.entity_kind:

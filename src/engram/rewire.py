@@ -88,7 +88,7 @@ LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 TABLE_RULE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
 FIELD = re.compile(r"^([\w-]+):\s*(.+)$")
-# A name is a capitalised word or a code in mid-sentence; a word that starts a line or a sentence says nothing.
+# A name is a capitalised word or a code in mid-sentence; a word that starts a line or a sentence doesn't count.
 NAME = re.compile(r"\b[A-Z][A-Za-z0-9]*(?:[-'][A-Za-z0-9]+)*\b")
 NOT_NAMES = {m for m in MONTHS} | {"sept", "mon", "tue", "wed", "thu", "fri", "sat", "sun", "monday", "tuesday",
                                    "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february",

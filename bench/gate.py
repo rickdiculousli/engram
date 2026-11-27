@@ -9,7 +9,7 @@ usage: uv run python bench/gate.py freeze --pack <repo>@<commit>   # once: pick 
        uv run python bench/gate.py compare <a.json> <b.json>
 
 The gate folder is $ENGRAM_GATE, else the data folder's gate/. Each run works on a fresh copy of its data, with
-ENGRAM_FROZEN=1, the clock pinned to the day it was frozen and every model call refused. Nothing it writes holds
+ENGRAM_FROZEN=1, the clock pinned to the day it was frozen and every model call refused. What it writes holds no
 record text: refs, prompts, replies and entries are hashed.
 """
 import hashlib
@@ -245,7 +245,7 @@ def freeze(pack: str):
     sets = list(_config.raw().get("review", {}).get("gate_sets") or [f"{D}.toml"])
     clone = GATE / config.load()[D].repo.name
     subprocess.run(["git", "clone", "-q", str(config.load()[D].repo), str(clone)], check=True)
-    subprocess.run(["git", "-C", str(clone), "remote", "remove", "origin"], check=True)  # nothing here can push
+    subprocess.run(["git", "-C", str(clone), "remote", "remove", "origin"], check=True)  # this clone can't push
     data = GATE / "data"
     data.mkdir()
     for f in DATA_FILES:

@@ -429,7 +429,7 @@ def test_a_way_in_lights_its_records_and_names_a_chain(repo, env):
     main(["ingest", "--domain", "medical"])
     db = open_index(index_path("medical"), readonly=True).db
     assert waysin.named(db, "how did zentrazole go") == [("treatment", "zentrafen", "zentrazole")]  # the generic names it too
-    assert waysin.named(db, "a topical cream") == []  # a dosage form names nothing
+    assert waysin.named(db, "a topical cream") == []  # a dosage form names no key
     lit = {r for (r,) in db.execute("SELECT ref FROM way_ref WHERE key = 'zentrafen'")}
     assert "logs/example.md#2026-03-09 — Zentrafen started" in lit and "state-events.jsonl:1" in lit
     header, rows = timeline.chain("medical", "zentrafen")

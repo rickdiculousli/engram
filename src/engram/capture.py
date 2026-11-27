@@ -510,8 +510,8 @@ def said_date(value: str, words: str, said_on: str | None) -> bool:
 
 def landmarks(st: store.Store) -> dict[str, str]:
     """Each landmark's date (slug → date), from the firm entries (a date, no `approx`, no ends) that head their chains:
-    nothing revises or supersedes them. A restated date inside the other's span agrees, and the finer wins; two dates
-    that don't agree date nothing."""
+    neither revised nor superseded. A restated date inside the other's span agrees, and the finer wins; two dates
+    that don't agree give no date."""
     out, gone = {}, units.corrected(st)
     for e in st.events():
         d = str(e.date)
@@ -538,7 +538,7 @@ def full_date(fact: dict, said_on: str, words: str | None = None, marks: dict | 
     date is a day or month he never gave that lies wholly inside that stretch, the fact is filed as the stretch
     (`stretches`), the shortest that holds the date, never as the model's point in it. A day, month or year he did
     give stands, a fact tied to a landmark keeps the landmark's rules, and a stretch his message names that the reply
-    doesn't give as this fact's when dates nothing. An age ("when I was 12") the model's date
+    doesn't give as this fact's when doesn't date it. An age ("when I was 12") the model's date
     doesn't rest on runs from that birthday (`marks`, the landmarks' dates: its `birth`) to the day before the next one
     past it; without a birth date, or before that birthday, it's never-said, its words kept. With `rough` (a record
     that creates past events), "about ten" runs from his ninth birthday to the day before his twelfth; else a rough
@@ -573,7 +573,7 @@ def full_date(fact: dict, said_on: str, words: str | None = None, marks: dict | 
         return "never-said", False, {}  # a "last time" never happened the day he said it
     if words is not None and len(date) in (7, 10) and not fact.get("landmark") and \
             not any(said_date(x, words, said_on) for x in {date, date[:7], date[:4]}):
-        his = str(fact.get("as_said") or "")  # the fact's own when, as the reply gives it: his words, or it dates nothing
+        his = str(fact.get("as_said") or "")  # the fact's own when, as the reply gives it: his words, or it gives no date
         if his and verbatim.found(his, words.removesuffix(str(fact.get("answering", "")))):
             if holds := [x for x in stretches(his, said_on) if x[0] <= s[0].isoformat() and s[1].isoformat() <= x[1]]:
                 a, b, _ = max(holds)  # every stretch ends the day said, so the latest start is the shortest
@@ -1152,7 +1152,7 @@ def threaded(f: dict, msg: str, tt: "threads.Threads", day: str, on: str, stem: 
             return None, False
         if t := next((x for x in tt.named(words) if x.startswith(kind + "/")), None) or \
                 next((x for x, ns in made.items() if x.startswith(kind + "/") and words in ns), None):
-            return t, False  # a name it already goes by names nothing new
+            return t, False  # a name it already goes by isn't new
         if not words or not verbatim.found(words, msg):
             whys.append(f"the {kind} name “{words}” isn't in {owner}'s words")
             return None, False
@@ -1352,7 +1352,7 @@ def verify(domain: str, st: store.Store, entries: list[tuple[dict, str]], ask, p
 
 
 def correction_target(fact: dict, st: store.Store) -> str | None:
-    """The entry a fact says it corrects, when that's an entry of the record, nothing corrects it yet, and the record
+    """The entry a fact says it corrects, when that's an entry of the record, not yet corrected, and the record
     allows the link."""
     target = units.norm(str(fact.get("corrects") or ""))
     rels = st.config.get("links", {}).get("evidence", {}).get("rels")

@@ -121,7 +121,7 @@ def nodes(repo: Path) -> dict[str, dict]:
 
 def dead_nodes(repo: Path) -> tuple[list[str], list[str]]:
     """(rows kept, rows dropped) of the node list: a row whose section's file is gone (the clean house deleted the logs
-    and pages it described) is dropped; the list was written once at migration and nothing regenerates it."""
+    and pages it described) is dropped; the list was written once at migration and is never regenerated."""
     p = repo / NODES
     keep, drop = [], []
     for line in p.read_text().splitlines() if p.exists() else []:

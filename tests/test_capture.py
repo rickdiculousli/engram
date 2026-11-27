@@ -668,7 +668,7 @@ def test_a_fact_whose_own_when_is_a_stretch_is_filed_as_the_stretch_and_what_he_
         ("2026-07-24", "true", "2026-07-24", SAID)
     both = "the past 3 months, and worse these last 2 weeks"
     assert when(fm("2026-10-22", both + ". the knee ached after the stairs", as_said=both))[2] == "2026-10-10"  # the shortest that holds it
-    # a stretch the message names that the reply doesn't give as this fact's when dates nothing: as before, never said
+    # a stretch the message names that the reply doesn't give as this fact's when doesn't date it: as before, never said
     assert fm("2026-10-15", rough)["date"] == "not-sure" and fm("2026-10-15", rough, as_said="after the stairs")["date"] == "not-sure"
     third = "The past week was rough. On the 3rd I fell"  # his own when, which code can't count, is never traded for the stretch
     assert when(fm("2026-10-20", third, "On the 3rd I fell", as_said="On the 3rd"))[::4] == ("not-sure", "On the 3rd")
@@ -834,7 +834,7 @@ def test_a_landmark_pins_a_memory_and_a_firm_fact_dates_it():
     assert pin("the itch started around when I moved", date=SAID, approx=True)["date"] == MOVED
     assert (lambda fm: (fm["date"], fm.get("approx")))(pin("we moved today", marks={}, date=SAID)) == (SAID, None)
     assert pin(f"we moved on {SAID}", marks={}, date=SAID)["landmark"] == "move"  # a written day is his word for it
-    assert pin("we moved", marks={}, text="Moved yesterday")["date"] == "not-sure"  # the model's text alone rests on nothing
+    assert pin("we moved", marks={}, text="Moved yesterday")["date"] == "not-sure"  # the model's text alone isn't evidence
     assert "as_said" not in capture.entry(  # his own message, not the question he answered
         {"text": "Knee ached", "quote": "yes", "date": "not-sure", "answering": "Did it start around the move?",
          "as_said": "around the move"}, SAID, "s1", ["observation"], [], "", "yes\nDid it start around the move?")[0]
@@ -1262,7 +1262,7 @@ def test_the_hourly_run_summarizes_the_records_of_an_area_it_files_for(world, mo
     assert run([], dry_run=True)["error"] is None and got == []  # a dry run spends nothing
     out = run([])
     assert got == ["medical"] and out["error"] is None and out["usd"] >= 0.5
-    monkeypatch.setattr(hourly.pack, "load", lambda d: pack.NONE)  # its pack says nothing to write down: not filed for
+    monkeypatch.setattr(hourly.pack, "load", lambda d: pack.NONE)  # its pack has no `file` words: not filed for
     run([], now=LATER + timedelta(days=1))
     assert got == ["medical"]
 

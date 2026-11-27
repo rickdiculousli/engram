@@ -52,7 +52,7 @@ def code_of(launcher: str) -> str | None:
     """The engram package a launcher runs, as a resolved folder: a console script runs the interpreter on its first
     line, a Python runs itself. Two launchers at different paths (~/.local/bin/engram, the checkout's
     .venv/bin/engram) can run the same code; comparing paths alone called that "an old engram" and rewrote the
-    tracked settings and hook for nothing."""
+    tracked settings and hook needlessly."""
     p = Path(launcher)
     if not p.exists():
         return None

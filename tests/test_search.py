@@ -118,7 +118,7 @@ def test_claudes_window_is_the_projects_setting_then_the_users_then_the_default(
     assert cli._window() == 50000
     (proj / ".claude/settings.json").write_text('{"bashOutputMaxChars": 100000}')
     assert cli._window() == 100000
-    (proj / ".claude/settings.json").write_text("{not json")  # one that won't parse says nothing
+    (proj / ".claude/settings.json").write_text("{not json")  # one that won't parse is ignored
     assert cli._window() == 50000
 
 

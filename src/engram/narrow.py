@@ -26,7 +26,7 @@ def _line(e: store.Event) -> str:
 
 def candidates(st: store.Store, day: str) -> list[store.Event]:
     """The entries a document dated `day` could narrow: dated roughly (`approx`, or two ends), heading their chains
-    (nothing revises or supersedes them), their range holding the day."""
+    (neither revised nor superseded), their range holding the day."""
     gone, (a, b) = units.corrected(st), periods.span(day)
     return [e for e in st.events() if e.kind != "link" and e.id not in gone
             and (str(e.fm.get("approx")).lower() in ("true", "yes") or e.fm.get("range_to"))

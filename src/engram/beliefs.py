@@ -28,7 +28,7 @@ class Settings:
 
 
 def settings(repo: Path | None) -> Settings | None:
-    """The record's `[beliefs]`, or None: a record that names no `kind` saves nothing differently."""
+    """The record's `[beliefs]`, or None: a record that names no `kind` saves as before."""
     conf = (record_conf(repo).get("beliefs") or {}) if repo else {}
     if not conf.get("kind"):
         return None

@@ -172,7 +172,7 @@ def test_a_refiled_session_is_read_again_beside_its_note_which_never_changes(inn
 
 
 def test_25_a_check_in_gets_no_note_and_its_one_fact_is_an_entry(inner):
-    """True today in full: nothing writes a note yet, and the fact is filed as it always was."""
+    """True today in full: notes aren't written yet, and the fact is filed as it always was."""
     w = inner(3)
     w.run(Model({"working": False, "facts": [fact(3, "I did the breathing this morning.", "Sam did the breathing this morning.")]}))
     assert not w.notes()

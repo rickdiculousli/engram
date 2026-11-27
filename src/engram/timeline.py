@@ -41,7 +41,7 @@ def names(domain: str) -> dict[str, list[str]]:
 
 
 def _what(title: str, ref: str, date: str | None) -> str:
-    """A row's headline, since its short name says nothing: where it sits (a log's name, else the document's title) and
+    """A row's headline, since its short name is opaque: where it sits (a log's name, else the document's title) and
     its heading, the date dropped."""
     path = title.split(" › ")[1:] or [title]
     head = path[-1]

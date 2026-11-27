@@ -54,7 +54,7 @@ Claude, through your own Claude Code, proposes facts; code decides what gets in:
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/filer-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/filer-light.svg">
-    <img alt="From 'picked about 3 kg of Sungold this week, the Brandywine are slow', the model proposes four facts and code checks each. 'About 3 kg of Sungold picked this week' is filed; '5 kg of Sungold picked' is dropped, 5 isn't in their words; 'Brandywine slow to ripen' dated 2026-09-21 is filed as 2026-09, a day nobody said; 'Brandywine and Sungold in the north bed' is dropped as a repeat." src="docs/assets/filer-light.svg" width="100%">
+    <img alt="From 'picked about 3 kg of Sungold this week, the Brandywine are slow', the model proposes four facts and code checks each. 'About 3 kg of Sungold picked this week' is filed; '5 kg of Sungold picked' is dropped, 5 isn't in their words; 'Brandywine slow to ripen' dated 2026-09-21 is filed as 2026-09, a day never said; 'Brandywine and Sungold in the north bed' is dropped as a repeat." src="docs/assets/filer-light.svg" width="100%">
   </picture>
 </p>
 

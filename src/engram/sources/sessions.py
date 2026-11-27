@@ -34,7 +34,7 @@ EVAL_WORK = "/.local/share/engram/eval"
 CLASSIFY_VERSION = "5"
 HEAD = 65536
 # How a session an agent started opens. T3 puts "Act as the <role> sub-agent for this task." before every brief it
-# delegates, and nothing else tells such a session from the owner's own: both are `sdk-ts`, in a worktree, in auto mode.
+# delegates, and that line alone tells such a session from the owner's own: both are `sdk-ts`, in a worktree, in auto mode.
 AGENT_OPENERS = re.compile(r"Act as the [\w/ -]+ sub-agent for this task\.|Read your brief at |You are executor \S+ in "
                            r"|You generate|=== QUEUED")  # each as a harness writes it whole: the owner's own words may open alike
 BRIEF_CHARS = 1500  # a message this long with headings is an agent's brief, written for an agent: no quote comes from one

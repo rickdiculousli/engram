@@ -28,8 +28,8 @@ How retrieval is measured. The sets are an alarm run by script, never a target: 
 2. An independent reviewer (Opus) grades every question on both qualities: keep, fix or drop, with the reason.
 3. Fixes are made and rechecked.
 4. The owner sees the paradigm and a coverage grid, never the questions, and later the pass rate per part of the grid. They can sample any question they like.
-5. The set is frozen as a version, and a third is sealed as held-out. Nobody looks at the held-out third while tuning, and it runs only at the gate.
-   - The split comes from `evalset.seal`: a seeded hash over each thread and kind (or each topic, with `by_kind` off), so nobody picks. Questions that share an answer (`together`) are sealed on the same side.
+5. The set is frozen as a version, and a third is sealed as held-out. The held-out third is never looked at while tuning, and it runs only at the gate.
+   - The split comes from `evalset.seal`: a seeded hash over each thread and kind (or each topic, with `by_kind` off), so it isn't picked by hand. Questions that share an answer (`together`) are sealed on the same side.
    - The tuning set is `<domain>-v<N>.toml`. The held-out set, the drafts, the reviews and the generator's work go in `eval/sealed/`, read-only.
    - Sessions that touch the eval directory are never indexed ([search](search.md#session-classification)).
 

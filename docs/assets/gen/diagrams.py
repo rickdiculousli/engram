@@ -233,7 +233,7 @@ def filer():
         b.append(f'<g class="{k}">' + T(812, y + 22, out, f"s b {oc}")
                  + (T(812, y + 40, "repeats p8qdad", "m mu") if out == "dropped:" else
                     T(812, y + 40, "not in their words", "s mu") if dropped else
-                    T(812, y + 40, "a day nobody said", "s mu") if oc == "am" else T(812, y + 40, "committed, pushed", "s mu"))
+                    T(812, y + 40, "a day never said", "s mu") if oc == "am" else T(812, y + 40, "committed, pushed", "s mu"))
                  + "</g>")
     return svg("engram: the filer's guards", 960, 320,
                "The hourly filer waits an hour for a session to settle, then files from one message, 'picked about 3 kg of Sungold this week, the Brandywine "

@@ -53,7 +53,7 @@ text{fill:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Not
 <text style="font-size:18px" x="656" y="217" class="b mu k14" text-anchor="middle">·</text>
 <text style="font-size:18px" x="714" y="217" class="b am k15" text-anchor="middle">~</text>
 <text style="font-size:18px" x="772" y="217" class="b ok k16" text-anchor="middle">✓</text>
-<g class="k17"><text x="812" y="208" class="s b am">filed, 2026-09</text><text x="812" y="226" class="s mu">a day nobody said</text></g>
+<g class="k17"><text x="812" y="208" class="s b am">filed, 2026-09</text><text x="812" y="226" class="s mu">a day never said</text></g>
 <g class="k18"><rect x="258" y="248" width="312" height="50" rx="8" class="pn"/><text x="272" y="269" class="s">Brandywine and Sungold in the north bed</text><text x="272" y="288" class="m mu">date 2026-09-28</text><path d="M270 265 H529" class="strike"/></g>
 <rect x="576" y="248" width="368" height="50" rx="8" class="pn" style="fill:none"/>
 <text style="font-size:18px" x="598" y="279" class="b ok k19" text-anchor="middle">✓</text>

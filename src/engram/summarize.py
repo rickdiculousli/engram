@@ -829,7 +829,7 @@ def _load_session(path: Path) -> sessions.Session | None:
 def _settled(path: Path, domain: str) -> bool:
     """A session cleaned up from this box can't grow, so it's fetched from the mirror again only if a prompt moved or
     its summary was lost; one a program started has no turn of the owner's to summarize. Keeps the hourly job off the
-    network for sessions nothing can change, which matters once a harness's thousands of runs age out."""
+    network for sessions that can't change, which matters once a harness's thousands of runs age out."""
     if any(m in path.parent.name for m in _launched()):
         return True
     p = store_dir(domain) / f"{path.stem}.json"

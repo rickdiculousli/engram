@@ -59,7 +59,7 @@ engram refine review "$W"   # with --spec <repo>/.engram/specs/<its file> when i
 engram refine land "$W"     # when the review passed: merges, pushes, removes the worktree and branch
 ```
 
-Every change takes this path, however small; nothing else lands one. The review is a fresh reviewer that sees the committed diff and the repo's rules, never your reasoning, so don't try to brief it.
+Every change, however small, lands only this way. The review is a fresh reviewer that sees the committed diff and the repo's rules, never your reasoning, so don't try to brief it.
 
 When it objects, the change is yours to judge. If the fault is fixable at its root cause (the first place the system went wrong, not a guard where it surfaced, and everywhere else the same fault sits), amend the commit and review once more; that second review has to pass it. Otherwise, or on a second objection, a failed check, or a branch that won't fast-forward after one rebase, drop the change and write it as a spec with the findings as its evidence, removing the worktree and branch. An approved spec's build goes the same way, except that the spec stays `approved` with `blocked:`.
 
@@ -85,4 +85,4 @@ After the week's passes, engram writes the user one page across repos of each op
 
 ## Report
 
-The pass ends with your turn and nothing wakes it: settle every item before you stop. The final message is for the scheduler's log: what landed (one line each), what was specced, and anything that failed. End it, and a dry-run file, with: "You can refine this weekly pass too: say what it should stop touching, to be bolder, or to pause, in any session."
+The pass ends with your turn and isn't woken again: settle every item before you stop. The final message is for the scheduler's log: what landed (one line each), what was specced, and anything that failed. End it, and a dry-run file, with: "You can refine this weekly pass too: say what it should stop touching, to be bolder, or to pause, in any session."

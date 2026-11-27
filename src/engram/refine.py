@@ -33,7 +33,7 @@ SWEEP = "sweep"  # the job of the evidence sweep's ledger rows: they count towar
 PAGE_JOB = "page"  # the job of the week's page's ledger row: it counts toward the week, never as a pass
 LABEL = "engram.refine"
 # Saturday 04:00, with catch-ups on Sunday and Monday for a box asleep then; a repo whose pass this week landed, is
-# running, or cost something is skipped, and one whose pass failed for nothing is tried again
+# running, or cost something is skipped, and one whose pass failed for under $1 is tried again
 SCHEDULE = [{"Weekday": 6, "Hour": 4, "Minute": 0}, {"Weekday": 0, "Hour": 9, "Minute": 30},
             {"Weekday": 1, "Hour": 19, "Minute": 30}]
 ALLOW = ("The weekly refinement pass: editing files in the repo it was given and in its own worktrees, running that "
@@ -184,7 +184,7 @@ def copy_data(to: Path):
 
 
 def fenced(name: str, repo: Path, wk: str) -> dict:
-    """The env a pass runs in: engram on a copy of the data folder, its repo rows dropped so nothing there serves a
+    """The env a pass runs in: engram on a copy of the data folder, its repo rows dropped so it serves no
     real repo, cleared at the next pass's start; the real gate folder for the baseline; a config laid over the box's
     that keeps a repo only for the domain under pass (none for engram's own), as the gate's freeze writes it; the
     mark engram's pre-commit refuses OFF_LIMITS under, naming the real ledger's folder; and no background work: a pass
@@ -288,7 +288,7 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
             started = datetime.now().isoformat(timespec="seconds")
             settle, head = _approved(repo), _head(repo)
             row = {"week": wk, "repo": name, "started": started, "dry_run": bool(dry_run), "cost_usd": cap, "ok": False,
-                   "running": True}  # a pass stopped mid-run keeps its cap spent, so nothing reruns it for free
+                   "running": True}  # a pass stopped mid-run keeps its cap spent, so it isn't rerun for free
             rows.append(row)
             _write(rows)
             ran = not dry_run
@@ -546,7 +546,7 @@ def digest(targets: dict[str, Path], budget: float, runner=subprocess.run, rows:
     finish, each spec waiting on them, each landed change not yet in a page, and their jobs while still proposed. One `claude -p` with no tools
     writes it, the page goes in the data folder and opens in the browser, and only once it opens are its changes marked shown;
     one that can't open waits for its items to change before another is written.
-    Returns (cost, a line for the log, empty when nothing needed them: then nothing is written or opened)."""
+    Returns (cost, a line for the log, empty when no item needed them: then nothing is written or opened)."""
     seen, items, changed = _seen(), [], set()
     failed = _failures(rows or [], seen)
     for name, repo in targets.items():
@@ -562,7 +562,7 @@ def digest(targets: dict[str, Path], budget: float, runner=subprocess.run, rows:
             items.append(f"# In {repo.name}\n\n" + "\n\n".join(part))
         changed |= {sha for sha, _, _ in new} | ({failed[name][0]} if name in failed else set())
     if not items:
-        _put("unshown.json", {})  # nothing waits, so no page is waiting to be seen
+        _put("unshown.json", {})  # no item waits, so no page is waiting to be seen
         return 0.0, ""
     held = _unshown()
     if held.get("items") == (key := hashlib.sha256("\n\n".join(items).encode()).hexdigest()):
@@ -587,7 +587,7 @@ def digest(targets: dict[str, Path], budget: float, runner=subprocess.run, rows:
     page.write_text(html.group(0))
     opened = sys.platform == "darwin" and runner(["open", str(page)]).returncode == 0
     _put("unshown.json", {} if opened else {"page": str(page), "items": key})
-    if opened:  # a page no one could see shows nothing: its items wait, and `engram health` says where it is
+    if opened:  # a page that didn't open marks nothing shown: its items wait, and `engram health` says where it is
         _put("seen.json", sorted(seen | changed))
     return cost, str(page)
 

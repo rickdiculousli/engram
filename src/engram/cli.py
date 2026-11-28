@@ -1104,7 +1104,7 @@ def main(argv=None):
     s.add_argument("--print", action="store_true", help="run: print each pass's command; spends nothing")
     s.add_argument("--attached", action="store_true", help=argparse.SUPPRESS)  # the detached pass itself
     s.add_argument("--days", type=float, default=7)
-    s.add_argument("--session", help="conversations: one session (id prefix), not cut at the size cap")
+    s.add_argument("--session", help="conversations: one session (id prefix), read whole")
     s.set_defaults(fn=cmd_refine)
 
     s = sub.add_parser("callers", help="what still reaches deleted files: code lines (callers, must be zero) and "

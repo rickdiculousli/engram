@@ -383,8 +383,8 @@ def _sweeps(rows: list[dict], wk: str, s: dict, only: str | None, dry: bool) -> 
 def conversations(repo: Path, days: float = 7, session: str | None = None, cap: int = 60000) -> str:
     """The owner's messages in the repo's sessions of the last `days`, each with the reply they read: the pass's
     evidence of use, with, for engram's own repo, the value review's findings on engram's tools. Subagents and sessions
-    an agent started (`sessions.by_agent`) are left out; past `cap` characters a session is only counted, and `session`
-    reads one whole."""
+    an agent started (`sessions.by_agent`) are left out; each message and reply is cut short, past `cap` characters a
+    session is only counted, and `session` reads one whole, uncut."""
     since = datetime.now(timezone.utc) - timedelta(days=days)
     found = {}
     for root in rewire.roots():
@@ -398,7 +398,7 @@ def conversations(repo: Path, days: float = 7, session: str | None = None, cap: 
                 continue
             if said := [e for e in said if rewire._when(e.ts) >= since]:
                 found[p.stem] = said
-    cut = lambda t, n: t if len(t := " ".join(t.split())) <= n else t[:n] + f" […{len(t) - n} more chars]"
+    cut = lambda t, n: t if len(t := " ".join(t.split())) <= n or session else t[:n] + f" […{len(t) - n} more chars]"
     out, size, left = [f"# {len(found)} sessions, {sum(map(len, found.values()))} messages since {since:%Y-%m-%d}"], 0, []
     for stem, said in sorted(found.items(), key=lambda kv: kv[1][0].ts):
         head = f"{said[0].ts[:10]} session {stem[:8]} ({len(said)} messages)"

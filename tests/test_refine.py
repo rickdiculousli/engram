@@ -279,6 +279,11 @@ def test_conversations_read_the_owners_week_in_the_repo_with_the_reply_they_read
     assert out[2].startswith("## ") and out[2].endswith("session aaaa1111 (1 messages)")
     assert out[3].endswith(": how is my shoulder") and out[4] == "  - reply: Better since Monday."
     assert refine.conversations(med, cap=10).splitlines()[-1].endswith("session aaaa1111 (1 messages)")  # a cut one is named
+    said, answer = "my left shoulder " * 100, "noted it " * 100  # past a message's 1,500 characters and a reply's 600
+    session("eeee5555", user(said, 1), reply(answer))
+    assert "more chars]" in refine.conversations(med)
+    whole = refine.conversations(med, session="eeee")
+    assert said.strip() in whole and answer.strip() in whole and "more chars]" not in whole
 
 
 def test_the_cli_takes_a_repo_by_name_and_never_runs_every_repo_for_a_positional_one(served, capsys):

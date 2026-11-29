@@ -224,7 +224,7 @@ def regroup(domain: str, root: Path, ask=None, dry_run: bool = False) -> dict:
               or "nothing") for e in stmts]
     reply, usd = (ask or _ask)(config.voice(p.prompts["regroup"]).format(statements="\n".join(lines), beliefs=block(st, g, s)))
     res["usd"] += usd
-    from engram.capture import _new_id
+    from engram.capture_theory import _new_id
     got = llm.parse(reply)
     for what in ("remove", "removes", "unlink"):
         for x in got.get(what) or []:

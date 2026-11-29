@@ -29,8 +29,7 @@ Two rules hold in every phase:
 
 ## When the command line changes
 
-A record repo's instruction files (`AGENTS.md`, `CLAUDE.md`, its skills) quote engram commands, and a spelling engram no longer takes fails the advisor mid-session. When engram's command line changes, each repo's instruction files are read for the commands it refuses (`engram.cli.refused`), in a scratch clone, and each is rewritten to the new spelling, in one commit; the owner sees the diff before it lands, as any instruction rewrite. The rewrites, as the command line now is:
-- `--domain <name>` is `--repo <name>`, on every command that took it.
+A record repo's instruction files (`AGENTS.md`, `CLAUDE.md`, its skills) quote engram commands, and a spelling engram no longer takes fails the advisor mid-session. When engram's command line changes, each repo's instruction files are read for the commands it refuses (`engram.cli.refused`), in a scratch clone, and each is rewritten to the new spelling, in one commit; the owner sees the diff before it lands, as any instruction rewrite. `refused` reads a command, or an old option on its own, quoted in backticks; the repo is also searched for each old option by name (`git grep -n -e <the option>`), which finds it in a fenced block and in a pack's tests. The rewrites, as the command line now is, are `engram.cli.RENAMED`: each option engram stopped taking, with the one that replaced it. Today that is one: the option that named a domain is `--repo <name>`, on every command that took it.
 
 ## What gets deleted
 

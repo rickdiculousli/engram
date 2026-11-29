@@ -1191,12 +1191,15 @@ def parser() -> argparse.ArgumentParser:
 
 
 QUOTED = re.compile(r"`(?:uv run )?engram ([a-z]+(?: [^`]*)?)`")  # an engram command quoted in an instruction file
+RENAMED = {"--domain": "--repo"}  # an option engram took and no longer does -> the one that replaced it
+ALONE = re.compile(r"`(--[a-z][a-z-]*)(?:[ =][^`\n]*)?`")  # an option quoted on its own: add `--domain a,b` to the search
 
 
 def refused(text: str) -> list[tuple[str, str]]:
     """Each engram command quoted in `text` (an AGENTS.md, a skill) that this engram refuses as it's spelled, with
     argparse's reason: an option or a choice it doesn't take. A mention short of its arguments isn't one, and a
-    placeholder (`<ref>`, `${CLAUDE_SESSION_ID}`, `[--skip N]`'s brackets) stands for any value."""
+    placeholder (`<ref>`, `${CLAUDE_SESSION_ID}`, `[--skip N]`'s brackets) stands for any value. An option engram no
+    longer takes (`RENAMED`) is one quoted on its own too, as an instruction to add it to a command is."""
     out, p = [], parser()
     commands = p._subparsers._group_actions[0].choices
     for m in QUOTED.finditer(text):
@@ -1215,7 +1218,7 @@ def refused(text: str) -> list[tuple[str, str]]:
             why = said.getvalue().strip().splitlines()[-1] if said.getvalue().strip() else ""
             if e.code and ("unrecognized arguments" in why or "invalid choice" in why and "'x'" not in why):
                 out.append((f"engram {m.group(1)}", why))
-    return out
+    return out + [(m.group(0)[1:-1], f"{m.group(1)} is {RENAMED[m.group(1)]} now") for m in ALONE.finditer(text) if m.group(1) in RENAMED]
 
 
 def main(argv=None):

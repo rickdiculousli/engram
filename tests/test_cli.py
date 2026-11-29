@@ -31,6 +31,7 @@ AGENTS_BEFORE = """# Searching the record
 - **Which command:** a single fact, `engram search --domain garden "<the question>"`; a history,
   `engram timeline --domain garden,general <thing>`; a record, `engram show <ref> --domain garden`.
 - **A pass on request:** `engram refine run --repo garden`.
+- **Two areas at once:** add `--domain garden,general` to the search command.
 """
 
 
@@ -40,7 +41,8 @@ def test_a_record_repos_instructions_need_only_the_migrations_rewrite_to_run_on_
     changed command line."""
     assert [c for c, _ in cli.refused(AGENTS_BEFORE)] == ['engram search --domain garden "<the question>"',
                                                           "engram timeline --domain garden,general <thing>",
-                                                          "engram show <ref> --domain garden"]
+                                                          "engram show <ref> --domain garden",
+                                                          "--domain garden,general"]  # the option quoted on its own
     after = AGENTS_BEFORE.replace("--domain ", "--repo ")  # the step's one rewrite
     assert cli.refused(after) == []
 

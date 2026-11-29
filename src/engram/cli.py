@@ -306,6 +306,8 @@ def cmd_daily(a):
 
 def cmd_health(a):
     from engram import daily
+    if why := config.paused():
+        print(f"The hourly job and the weekly pass are paused: {why}. The daily copy and search keep running.")
     if line := daily.status():
         print(line)
     from engram import refine

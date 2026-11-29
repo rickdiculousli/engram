@@ -51,6 +51,12 @@ def load() -> dict[str, Domain]:
     return out
 
 
+def paused() -> str | None:
+    """Why the hourly job and the weekly pass are paused on this box (`[jobs] paused` in the config), or None. The daily
+    copy and search keep running."""
+    return str(raw().get("jobs", {}).get("paused") or "") or None
+
+
 def owner() -> str:
     """The owner's name, as the prompts and the record's labels say it."""
     return raw().get("owner") or "the owner"

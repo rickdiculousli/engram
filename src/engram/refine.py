@@ -214,6 +214,8 @@ def start(name: str) -> str:
         sys.exit(f"engram refine: {name} is none of {', '.join(repos())}")
     if paused(repos()[name]):
         sys.exit(f"engram refine: {name} is paused in its rules; nothing started")
+    if why := config.paused():
+        sys.exit(f"engram refine: the jobs are paused ({why}); nothing started")
     fh = open(_dir() / "lock", "w")  # taken here and inherited by the pass, which holds it till it ends
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -235,6 +237,8 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
     of running it; `dry_run` has each pass write its plan to that folder and land nothing."""
     if not own():
         sys.exit("engram refine: set [refine] repo, engram's own repo, in the config: the pass's instructions live there")
+    if why := config.paused():
+        return [f"paused ({why}); no pass ran"]
     s, wk, targets = settings(), week(), repos()
     if only and only not in targets:
         sys.exit(f"engram refine: {only} is none of {', '.join(targets)}")

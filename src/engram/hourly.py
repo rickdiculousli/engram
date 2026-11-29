@@ -75,6 +75,17 @@ def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime |
         if not got:
             out["skipped"] = True
             return out
+        if why := config.paused():  # an ok run that writes nothing to a record, so nothing reads it as stalled
+            out["paused"] = why
+            for d, dom in config.load().items():  # what searches don't rebuild themselves stays current
+                if dom.repo and dom.repo.exists():
+                    with contextlib.suppress(*FAILED):
+                        ingest.record(d)
+            if not dry_run:
+                with contextlib.closing(capture.db()) as c, c:
+                    c.execute("INSERT INTO run VALUES (?, ?, ?, ?, ?, ?, ?)",
+                              (capture._now().isoformat(timespec="seconds"), 1, 0, 0, 0, 0.0, None))
+            return out
         with contextlib.closing(capture.db()) as c:
             repos = {d: Path(r) for d, r in c.execute("SELECT domain, root FROM repo")}
         summed = set()  # the domains whose summaries went through this run

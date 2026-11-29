@@ -392,3 +392,10 @@ def test_a_pass_whose_data_copy_fails_is_a_pass_that_never_started(served, monke
     assert [(r["repo"], r["ok"], r["cost_usd"], r.get("running")) for r in refine.ledger()] == [("med", False, 0.0, None)]
 
 
+def test_a_paused_box_runs_and_starts_no_pass(served):
+    cfg = served["tmp"] / "config.toml"
+    cfg.write_text('[jobs]\npaused = "the rebuild"\n' + cfg.read_text())
+    calls = []
+    assert refine.run(runner=lambda *a, **k: calls.append(a)) == ["paused (the rebuild); no pass ran"] and not calls
+    with pytest.raises(SystemExit, match="paused"):
+        refine.start("med")

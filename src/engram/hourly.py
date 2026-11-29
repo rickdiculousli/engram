@@ -75,8 +75,12 @@ def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime |
         if not got:
             out["skipped"] = True
             return out
-        if why := config.paused():  # an ok run that does nothing, so nothing reads the pause as a stalled job
+        if why := config.paused():  # an ok run that writes nothing to a record, so nothing reads it as stalled
             out["paused"] = why
+            for d, dom in config.load().items():  # what searches don't rebuild themselves stays current
+                if dom.repo and dom.repo.exists():
+                    with contextlib.suppress(*FAILED):
+                        ingest.record(d)
             if not dry_run:
                 with contextlib.closing(capture.db()) as c, c:
                     c.execute("INSERT INTO run VALUES (?, ?, ?, ?, ?, ?, ?)",

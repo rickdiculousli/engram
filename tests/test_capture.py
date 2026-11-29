@@ -1607,9 +1607,11 @@ def test_a_job_that_exits_doesnt_end_the_hourly_run_which_still_finishes_and_log
 def test_a_paused_box_files_nothing_and_logs_an_ok_run(world, monkeypatch):
     cfg = Path(os.environ["ENGRAM_CONFIG"])
     cfg.write_text('[jobs]\npaused = "the rebuild"\n' + cfg.read_text())
-    calls = []
+    calls, read = [], []
+    monkeypatch.setattr(hourly.ingest, "record", lambda d: read.append(d) or "read")
     out = run(calls, facts=[{"line": 7, "text": "x", "quote": "I started Orvexa"}])
     assert out["paused"] == "the rebuild" and not calls and out["filed"] == 0
+    assert "medical" in read  # the index still takes in the record's own changes
     with contextlib.closing(capture.db()) as c:
         assert c.execute("SELECT ok, sessions, filed FROM run ORDER BY rowid DESC LIMIT 1").fetchone() == (1, 0, 0)
     assert not hourly.problems("medical")

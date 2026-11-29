@@ -20,7 +20,7 @@ FAILS = 2  # runs in a row that failed: the first one's retry, the next day's ru
 WAKE = timedelta(minutes=10)  # what launchd or systemd takes to start the run missed asleep, once the box is up
 AT = [{"Hour": 4, "Minute": 0}]  # when its timed job runs
 STEP_TIMEOUT = 4 * 3600  # seconds a step may take, the first full mirror included, before it's stopped as failed
-# How every step reaches the box: never a prompt, and a link that drops gives up in a couple of minutes, not never.
+# How every step and the mirror read reach the box: never a prompt, and a link that drops gives up in a couple of minutes.
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"]
 
 

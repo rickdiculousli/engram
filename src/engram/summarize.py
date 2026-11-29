@@ -746,8 +746,7 @@ def _fetch(host: str, rel: Path) -> bytes | None:
     """The second box's mirror copy of a session; None when it answered that it has none."""
     f = f"'{daily.SESSIONS}{rel}'"
     try:
-        r = subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"[ -e {f} ] || exit {NONE}; cat {f}"],
-                           capture_output=True, timeout=300)
+        r = subprocess.run([*daily.SSH, host, f"[ -e {f} ] || exit {NONE}; cat {f}"], capture_output=True, timeout=300)
     except subprocess.TimeoutExpired:
         raise Unreachable(f"the second box ({host}) didn't answer in 300 seconds") from None
     said = r.stderr.decode(errors="replace").strip()[:200]

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from engram import daily
+from engram import daily, summarize
 
 
 @pytest.mark.fast
@@ -40,15 +40,16 @@ def test_every_call_to_the_box_gives_up_on_a_dead_link(env, monkeypatch):
     (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\ncopy = [["~/area/store", "mirror/area/"]]\n')
     (env["data"] / "summaries").mkdir(parents=True)
     ran = []
-    monkeypatch.setattr(daily.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(daily.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, b"", b""))
     assert daily.run()["ok"]
+    summarize.load_session(env["tmp"] / "projects/-repo/s1.jsonl")  # a session cleaned up here, read from the mirror
 
     def ssh_of(cmd):  # the ssh a step runs: itself, or the one rsync runs for it
         if cmd[0] == "ssh":
             return cmd
         return cmd[cmd.index("-e") + 1].split() if "-e" in cmd else ["ssh"]
     remote = [c for c in ran if c[0] == "ssh" or any(a.startswith("spare:") for a in c)]
-    assert len(remote) >= 5
+    assert len(remote) >= 6 and any("mirror/claude-projects/-repo/s1.jsonl" in c[-1] for c in remote)
     for cmd in remote:
         opts = " ".join(ssh_of(cmd))
         assert "ConnectTimeout=" in opts and "ServerAliveInterval=" in opts and "BatchMode=yes" in opts, cmd

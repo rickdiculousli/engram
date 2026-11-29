@@ -116,7 +116,7 @@ def second_box(env, monkeypatch):
     in `ssh.log`; with SSH_DOWN set, it fails to connect, as ssh does."""
     home, bin_ = env["tmp"] / "spare-home", env["tmp"] / "bin"
     bin_.mkdir()
-    (bin_ / "ssh").write_text('#!/bin/sh\nshift 3\necho "$1" >> "$SSH_LOG"\n'  # ssh -o BatchMode=yes <host> <cmd>
+    (bin_ / "ssh").write_text('#!/bin/sh\nshift $(($# - 1))\necho "$1" >> "$SSH_LOG"\n'  # ssh <options> <host> <cmd>
                               '[ -n "$SSH_DOWN" ] && { echo "ssh: connect to host spare: No route to host" >&2; exit 255; }\n'
                               'cd "$SPARE_HOME" && exec sh -c "$1"\n')
     (bin_ / "ssh").chmod(0o755)

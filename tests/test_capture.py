@@ -459,7 +459,8 @@ def test_a_repos_own_bash_window_is_kept_and_left_at_teardown(world):
 @pytest.fixture
 def loaded(world, monkeypatch):
     """The world's install as the box's real one: its manifest loaded, launchctl stubbed (the label is the real one,
-    so a guard bug must never reach the box's own job), and every piece broken, for a repair to find."""
+    so a guard bug must never reach the box's own job), and every piece broken, for a repair to find: the owner's own
+    settings' check included."""
     repo, ran = world["repo"], []
     monkeypatch.setattr("engram.jobs._run", lambda *a: ran.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
     with capture.db() as c:
@@ -468,10 +469,11 @@ def loaded(world, monkeypatch):
         c.execute(setup.REPAIR)
     plist = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist"
     plist.unlink()
-    sp = repo / ".claude/settings.json"
-    sp.write_text('{\n    "hooks": {}\n}\n')
+    sp, own = repo / ".claude/settings.json", setup.user_settings()
+    for f in (sp, own):
+        f.write_text('{\n    "hooks": {}\n}\n')
     git(repo, "config", "--unset", "core.hooksPath")
-    untouched = lambda: (not plist.exists() and sp.read_text() == '{\n    "hooks": {}\n}\n'
+    untouched = lambda: (not plist.exists() and sp.read_text() == own.read_text() == '{\n    "hooks": {}\n}\n'
                          and not setup._git(repo, "config", "core.hooksPath").stdout.strip()
                          and not [a for a in ran if a[1] in ("bootout", "bootstrap")]
                          and not capture.db().execute("SELECT count(*) FROM repair").fetchone()[0])
@@ -479,8 +481,8 @@ def loaded(world, monkeypatch):
 
 
 def repair_all() -> list[dict]:
-    """What a session start repairs: the repo's pieces, then the box's jobs."""
-    return setup.repair("medical") + setup.repair_jobs()
+    """What a session start repairs: the repo's pieces, then the box's jobs and the check in the owner's settings."""
+    return setup.repair("medical") + setup.repair_jobs() + setup.repair_user()
 
 
 def test_a_scratch_data_folder_leaves_the_real_install_alone(world, loaded, monkeypatch):
@@ -497,7 +499,7 @@ def test_a_scratch_data_folder_leaves_the_real_install_alone(world, loaded, monk
     (world["tmp"] / "sub").mkdir()
     monkeypatch.setenv("ENGRAM_DATA", str(world["tmp"] / "sub/../real"))  # the default, named another way
     shutil.copy(scratch / "capture.sqlite", real / "capture.sqlite")
-    assert len([d for d in repair_all() if d["ok"]]) == 3 and loaded["plist"].exists()
+    assert len([d for d in repair_all() if d["ok"]]) == 4 and loaded["plist"].exists()
 
 
 def test_only_the_release_repairs_a_loaded_install(world, loaded, monkeypatch):
@@ -509,7 +511,7 @@ def test_only_the_release_repairs_a_loaded_install(world, loaded, monkeypatch):
         setup.setup(world["repo"], world["tmp"] / "LaunchAgents", load=True)
     assert hourly.session_start(world["payload"]) == "" and loaded["untouched"]()
     monkeypatch.setattr("engram.release.clone", lambda: Path(setup.this_code()).parents[1])  # running from the release
-    assert len([d for d in repair_all() if d["ok"]]) == 3 and loaded["plist"].exists()
+    assert len([d for d in repair_all() if d["ok"]]) == 4 and loaded["plist"].exists()
     assert [a[1] for a in loaded["ran"] if a[1] in ("bootout", "bootstrap")] == ["bootout", "bootstrap"]
 
 
@@ -528,7 +530,7 @@ def test_the_daily_and_weekly_jobs_are_installed_only_where_a_repair_would_be(wo
 
 def test_any_engram_repairs_a_loaded_install_with_no_release_clone(world, loaded, monkeypatch):
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: world["tmp"] / "data")
-    assert len([d for d in repair_all() if d["ok"]]) == 3 and loaded["plist"].exists()
+    assert len([d for d in repair_all() if d["ok"]]) == 4 and loaded["plist"].exists()
 
 
 def test_an_install_puts_its_shells_config_in_the_jobs_and_a_repair_keeps_the_jobs_own(world, loaded, monkeypatch):

@@ -104,7 +104,7 @@ def test_a_broken_config_is_the_line_a_session_starts_with(env, garden):
     box(env).write_text('owner = "Sam"\ncolour = "green"\n')
     line = hourly.session_start({"cwd": str(garden)})
     assert f"{box(env)}: colour isn't a key engram reads" in line and "tell the owner" in line
-    assert hourly.vault_start({"cwd": str(env["tmp"])}) == line  # the owner's own check, in any folder, says it too
+    assert hourly.anywhere_start({"cwd": str(env["tmp"])}) == line  # the owner's own check, in any folder, says it too
 
 
 def test_health_names_a_broken_record_once_and_goes_on_with_the_rest(env, garden, capsys):

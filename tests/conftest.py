@@ -39,11 +39,15 @@ def make_repo(path: Path, files: dict[str, str], origin: str | None = None) -> P
 
 
 @pytest.fixture(autouse=True)
-def box_config(tmp_path, monkeypatch):
-    """Every test sees its own box config, naming the owner and no domain, never this box's."""
+def box_config(tmp_path, tmp_path_factory, monkeypatch):
+    """Every test sees its own box config, naming the owner and no domain, and its own home, so the owner's Claude Code
+    settings and the box's job folders are the test's: never this box's."""
     (tmp_path / "xdg/engram").mkdir(parents=True)
     (tmp_path / "xdg/engram/config.toml").write_text('owner = "Sam"\n')
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))  # beside the test's folder, which it may fill
+    for v in ("CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR"):  # a session running the tests sets them
+        monkeypatch.delenv(v, raising=False)
     monkeypatch.delenv("ENGRAM_CONFIG", raising=False)
     monkeypatch.delenv("ENGRAM_REFINE", raising=False)  # under a weekly pass's commit, it names the real ledger's folder
     monkeypatch.delenv("ENGRAM_SPEND", raising=False)  # and this the real spend ledger

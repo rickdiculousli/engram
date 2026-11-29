@@ -653,7 +653,7 @@ def cmd_capture(a):
         from engram import parking
         print(f"{parking.retry()} set aside; the next run tries each again")
     elif a.action == "check":
-        line = (hourly.vault_start if a.vault else hourly.session_start)(_payload(a))
+        line = (hourly.anywhere_start if a.anywhere else hourly.session_start)(_payload(a))
         if line:
             print(line)
     else:
@@ -1073,13 +1073,12 @@ def main(argv=None):
     s = sub.add_parser("capture", help="file what the owner says in a repo's sessions: run (the hourly job), check (the "
                                        "session-start health check and repair), repair (the box's timed jobs put right, as a release does), status "
                                        "(whether it's running), install (the "
-                                       "hourly job on its own, with a session-start check in your own Claude Code settings that "
-                                       "keeps it running from a vault whose summaries are on), uninstall (undoes install), "
+                                       "hourly job on its own, for a vault whose summaries are on), uninstall (undoes install), "
                                        "refile <session-prefix>... (clear sessions' filed mark so the next run reads them "
                                        "again; deletes nothing), retry (what the hourly job set aside after it failed twice, "
                                        "tried again at the next run)")
     s.add_argument("action", choices=["run", "check", "repair", "status", "install", "uninstall", "refile", "retry"])
-    s.add_argument("--vault", action="store_true", help="check: the one install puts in your own settings, for a vault")
+    s.add_argument("--anywhere", action="store_true", help="check: the one in your own settings, run in every folder")
     s.add_argument("sessions", nargs="*", help="refile: session id prefixes")
     s.add_argument("--payload", help="check: the hook's JSON payload (default: stdin)")
     s.add_argument("--repo", help="status: just this repo")

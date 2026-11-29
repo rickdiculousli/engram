@@ -150,10 +150,10 @@ def test_what_is_summarized_today_still_is_and_a_vault_not_remembering_gets_none
 
 # 3. It runs by itself
 def test_after_install_alone_and_the_last_repo_torn_down_a_session_comes_back_dated_quoted_and_as_its_page(world, garden):
-    setup.install(garden["agents"], load=False)
+    said = setup.install(garden["agents"], load=False)
     setup.teardown(world["repo"])
     assert (garden["agents"] / f"{setup.LABEL}.plist").exists()
-    assert setup.VAULT_CHECK in (Path(os.environ["CLAUDE_CONFIG_DIR"]) / "settings.json").read_text()
+    assert setup.ANYWHERE in Path(said[1].removeprefix("session-start check: ")).read_text()
     hourly_run()
     row = next(h for h in search.search("polycarbonate panels came short", ["garden"], limit=10, surround=False) if h["class"] == "said")
     assert row["date"] == "2026-11-03" and PANELS in row["title"]
@@ -164,33 +164,32 @@ def test_after_install_alone_and_the_last_repo_torn_down_a_session_comes_back_da
 
 # 4. It heals and undoes
 @pytest.mark.fast
-def test_a_session_in_the_vault_puts_the_job_back_silently_and_uninstall_restores_the_settings_byte_for_byte(garden, monkeypatch, capsys):
+def test_a_session_in_any_folder_puts_the_job_back_silently_and_uninstall_restores_the_settings_byte_for_byte(garden, monkeypatch, capsys):
     sp = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "settings.json"
     sp.parent.mkdir()
     before = '{"model": "opus",\n "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}}\n'
     sp.write_text(before)
     setup.install(garden["agents"], load=False)
     plist = garden["agents"] / f"{setup.LABEL}.plist"
-    plist.unlink()
-    cli.main(["capture", "check", "--vault", "--payload", json.dumps({"cwd": str(garden["tmp"])})])
-    assert capsys.readouterr().out == "" and not plist.exists()  # every other folder: silent, nothing done
-    cli.main(["capture", "check", "--vault", "--payload", json.dumps({"cwd": str(garden["vault"] / "Garden")})])
-    assert capsys.readouterr().out == "" and plist.exists()
+    for folder in (garden["tmp"], garden["vault"] / "Garden"):  # the vault, or any other folder
+        plist.unlink()
+        cli.main(["capture", "check", "--anywhere", "--payload", json.dumps({"cwd": str(folder)})])
+        assert capsys.readouterr().out == "" and plist.exists()
     plist.unlink()
     monkeypatch.setattr(setup.jobs, "install", lambda *a, **k: (_ for _ in ()).throw(OSError("no room")))
-    line = hourly.vault_start({"cwd": str(garden["vault"])})
+    line = hourly.anywhere_start({"cwd": str(garden["vault"])})
     assert "\n" not in line and "hourly job is missing" in line and "no room" in line
     setup.uninstall()
     assert sp.read_text() == before
 
 
 @pytest.mark.fast
-def test_a_session_in_the_vault_says_the_hourly_job_has_stopped_in_one_line(garden):
+def test_a_session_in_the_vault_or_any_other_folder_says_the_hourly_job_has_stopped_in_one_line(garden):
     setup.install(garden["agents"], load=False)
     os.utime(garden["agents"] / f"{setup.LABEL}.plist", (time.time() - 4 * 3600,) * 2)  # four hours up, and no run
-    line = hourly.vault_start({"cwd": str(garden["vault"])})
+    line = hourly.anywhere_start({"cwd": str(garden["vault"])})
     assert line.startswith("engram's background jobs need fixing: the hourly job hasn't run since ") and "\n" not in line
-    assert hourly.vault_start({"cwd": str(garden["tmp"])}) == ""  # any other folder says nothing
+    assert hourly.anywhere_start({"cwd": str(garden["tmp"])}) == line
 
 
 # 5. Pages are never notes

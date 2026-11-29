@@ -10,9 +10,9 @@ Setup installs three pieces, each idempotent and each repairable on its own:
 - job: one timed job for every repo set up (`engram.jobs`: launchd on macOS, systemd on Linux), running
   `engram capture run` every hour; the box's (`repair_jobs`), with the daily and weekly ones, not a repo's.
 
-`engram capture install` installs the job on its own, for domains whose summaries are on where no repo is set up, and a
-session-start check in the owner's own Claude Code settings that keeps it running from a vault (`install`); `uninstall`
-undoes it.
+`engram capture install` installs the job on its own, for domains whose summaries are on where no repo is set up
+(`install`); `uninstall` undoes it. While the job serves anything, the owner's own Claude Code settings hold a
+session-start check run in every folder (`install_user`), so what still fails reaches whichever session opens next.
 
 What setup found before it changed anything is kept in the data folder, so teardown restores it exactly. Every session
 start checks the pieces and the box's jobs and re-installs a missing or stale one, and every hourly run the repos'
@@ -39,7 +39,7 @@ LABEL = "engram.capture"
 ALLOW = "Bash(engram:*)"
 WINDOW_KEY, BASH_BUDGET = "bashOutputMaxChars", 100_000  # Claude Code's Bash window: 30,000 unless set, 4,000 to 128,000
 HOOKS = {"SessionStart": "capture check"}
-VAULT_CHECK = "capture check --vault"  # the one hook `engram capture install` puts in the owner's own settings
+ANYWHERE = "capture check --anywhere"  # the session-start check in the owner's own settings, run in every folder
 PRE_COMMIT = ("lint --staged",)  # what every commit in a record repo passes; drift is `engram health`'s to show
 GONE = "a set-up repo isn't made again, so `engram setup` it where it is now or `engram teardown` it"
 LEFT = "a run of it is going; the next session start repairs it"  # a job `repair_jobs` leaves stale for now
@@ -157,6 +157,17 @@ def _ours(entry: dict) -> bool:
     return any(TAG in str(h.get("command", "")) for h in entry.get("hooks", []))
 
 
+def _checks(conf: dict, event: str = "SessionStart") -> list[tuple[str, str]]:
+    """engram's own hooks for the event in a settings file, each as (the program, the rest of its command line)."""
+    return [_launcher(h.get("command", "")) for e in (conf.get("hooks") or {}).get(event, []) if _ours(e) for h in e.get("hooks", [])]
+
+
+def hooked(folder: Path) -> bool:
+    """Whether a session started in this folder runs a set-up repo's own session-start check, which says the line
+    itself: Claude Code reads a project's settings from the folder a session starts in, never one above it."""
+    return any(rest == HOOKS["SessionStart"] for _, rest in _checks(_read(_settings_path(folder))))
+
+
 def _without_ours(conf: dict) -> dict:
     conf = json.loads(json.dumps(conf))
     for event in list((conf.get("hooks") or {})):
@@ -200,7 +211,7 @@ def _restore(sp: Path, man: dict):
     with _editing(sp):
         conf = _norm(json.loads(sp.read_text()), man)
         before = man.get("settings_before")
-        if before is not None and _norm(json.loads(before), man) == conf:
+        if before is not None and _norm(json.loads(before.strip() or "{}"), man) == conf:
             _write(sp, before)  # byte for byte what was there
         elif before is None and not conf:
             sp.unlink()
@@ -270,49 +281,93 @@ def user_settings() -> Path:
 
 
 def _installed() -> dict | None:
-    """What `engram capture install` installed and found before it, or None."""
+    """Where `engram capture install` put the hourly job, or None when it wasn't run."""
     p = data_path("capture-install.json")
     return json.loads(p.read_text()) if p.exists() else None
 
 
+def _user() -> dict | None:
+    """Where engram's session-start check in the owner's own settings is, and what that file held before it went in;
+    None while it isn't there."""
+    p = data_path("user-check.json")
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def user_problem() -> str | None:
+    """What's wrong with the session-start check in the owner's own settings, or None."""
+    sp = Path(man["settings"]) if (man := _user()) else user_settings()
+    if not (got := _checks(_read(sp))):
+        return f"the session-start check in {sp} is missing"
+    if not any(rest == ANYWHERE and runs_this_engram(prog) for prog, rest in got):
+        return f"the session-start check in {sp} runs an old engram"
+    return None
+
+
+def install_user():
+    """engram's session-start check (`engram capture check --anywhere`) in the owner's own Claude Code settings, which
+    every folder's session runs: written whole, one writer at a time, as a repo's are. What the file held before is
+    kept first, less any hook of engram's, so taking it out puts the file back byte for byte. A file that doesn't
+    parse raises, and is left as it is."""
+    sp = Path((_user() or {}).get("settings") or user_settings())
+    existed = sp.parent.exists()
+    with _editing(sp):
+        text = sp.read_text() if sp.exists() else None
+        conf = json.loads(text) if text and text.strip() else {}
+        if _user() is None:  # read under the lock: the first writer's is what the file held
+            mine = _without_ours(conf)
+            before = text if mine == conf else json.dumps(mine, indent=2) + "\n"
+            _write(data_path("user-check.json"), json.dumps({"settings": str(sp), "settings_before": before,
+                                                             "claude_dir_existed": existed}))
+        _with_hook(conf, "SessionStart", ANYWHERE)
+        _write(sp, json.dumps(conf, indent=2) + "\n")
+
+
+def remove_user() -> list[str]:
+    """The session-start check taken out of the owner's own settings, as `install_user` found them."""
+    if (man := _user()) is None:
+        return []
+    _restore(Path(man["settings"]), man)
+    data_path("user-check.json").unlink()
+    return [f"session-start check removed from {man['settings']}"]
+
+
+def repair_user() -> list[dict]:
+    """The session-start check in the owner's own settings put back where it's missing or stale, while the box's jobs
+    serve anything (`jobs_at`) and `refused()` lets it be. What it is now is `status`'s to show."""
+    if not jobs_at() or "user" in refused() or not (why := user_problem()):
+        return []
+    try:
+        install_user()
+        err = f"still: {still}" if (still := user_problem()) else None
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"[:300]
+    return [{"what": why, "ok": err is None, "error": err}]
+
+
 def install(agents: Path | None = None, load: bool = True) -> list[str]:
     """`engram capture install`: the hourly job on its own, for the domains whose summaries are on (a remembering vault,
-    on a box with no repo set up too), and in the owner's own Claude Code settings a session-start check
-    (`engram capture check --vault`) that keeps the job running from any session in such a vault. What it found before
-    is kept, so `uninstall` puts the settings back byte for byte."""
+    on a box with no repo set up too), with the session-start check in the owner's own settings that keeps it running."""
     if why := refused().get("job"):
         raise SystemExit(f"engram: the hourly job isn't installed from here: {why}")
-    sp = user_settings()
-    man = _installed() or {"launch_agents_dir": str(agents or jobs.default_dir()), "load": load, "settings": str(sp),
-                           "settings_before": sp.read_text() if sp.exists() else None, "claude_dir_existed": sp.parent.exists()}
-    with _editing(sp):
-        try:
-            conf = json.loads(sp.read_text()) if sp.exists() else {}
-        except json.JSONDecodeError as e:
-            raise SystemExit(f"engram: {sp} doesn't parse ({e}); nothing installed")
-        job = install_job(man)
-        _with_hook(conf, "SessionStart", VAULT_CHECK)
-        _write(sp, json.dumps(conf, indent=2) + "\n")
+    man = _installed() or {"launch_agents_dir": str(agents or jobs.default_dir()), "load": load}
+    job = install_job(man)
     data_path("capture-install.json").write_text(json.dumps(man))
-    return [f"hourly job: {job}", f"session-start check: {sp}"]
+    bad = [f"  {r['what']}, and putting it in failed: {r['error']}" for r in repair_user() if not r["ok"]]
+    return [f"hourly job: {job}", f"session-start check: {(_user() or {}).get('settings', user_settings())}", *bad]
 
 
 def uninstall() -> list[str]:
-    """Undo `install`: the owner's settings put back, and the hourly job removed once no repo set up runs on it."""
+    """Undo `install`: the hourly job and the check in the owner's settings removed, once no repo set up runs on them."""
     from engram import capture
     if (man := _installed()) is None:
         return ["engram capture install wasn't run here; nothing to undo"]
-    _restore(Path(man["settings"]), man)
-    out = [f"session-start check removed from {man['settings']}"]
+    data_path("capture-install.json").unlink()
     with contextlib.closing(capture.db()) as c:
         repos = c.execute("SELECT count(*) FROM repo").fetchone()[0]
     if repos:
-        out.append("hourly job kept: a repo set up runs on it")
-    else:
-        jobs.remove(Path(man["launch_agents_dir"]), LABEL, bool(man["load"]))
-        out.append("hourly job removed")
-    data_path("capture-install.json").unlink()
-    return out
+        return ["hourly job and session-start check kept: a repo set up runs on them"]
+    jobs.remove(Path(man["launch_agents_dir"]), LABEL, bool(man["load"]))
+    return [*remove_user(), "hourly job removed"]
 
 
 def jobs_at() -> tuple[Path, bool] | None:
@@ -381,10 +436,12 @@ def settings(root: Path) -> dict:
 
 
 def _read(p: Path) -> dict:
+    """A settings file; empty when it's missing or isn't one that reads as settings."""
     try:
-        return json.loads(p.read_text()) if p.exists() else {}
-    except json.JSONDecodeError:
+        conf = json.loads(p.read_text()) if p.is_file() else {}
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
         return {}
+    return conf if isinstance(conf, dict) else {}
 
 
 def missing(root: Path, man: dict) -> dict[str, str]:
@@ -392,7 +449,7 @@ def missing(root: Path, man: dict) -> dict[str, str]:
     out = {}
     conf = settings(root)
     for event, sub in HOOKS.items():
-        got = [_launcher(h.get("command", "")) for e in (conf.get("hooks") or {}).get(event, []) if _ours(e) for h in e.get("hooks", [])]
+        got = _checks(conf, event)
         if not any(rest == sub and runs_this_engram(prog) for prog, rest in got):
             out["settings"] = f"the {event} hook is missing" if not got else f"the {event} hook runs an old engram"
             break
@@ -443,19 +500,19 @@ def real_install() -> dict[str, dict]:
 
 def refused(root: Path | None = None) -> dict[str, str]:
     """piece -> why this engram leaves it alone, so only the release repairs the box's real install. Under another data
-    folder (a scratch copy holding the real rows): the job, whose file would carry that folder, and a real repo's
-    settings and hooks. From any engram but the release clone's, when there is one: every piece, or a worktree's
-    `engram capture check` would call the release's hooks old and repoint the real repos and job at itself. With no
-    root, the jobs no repo owns (`timed_job`)."""
+    folder (a scratch copy holding the real rows): the job, whose file would carry that folder, the check in the
+    owner's own settings, and a real repo's settings and hooks. From any engram but the release clone's, when there is
+    one: every piece, or a worktree's `engram capture check` would call the release's hooks old and repoint the real
+    repos, job and owner's settings at itself. With no root, the box's own pieces (`timed_job`, `repair_user`)."""
     if not (real := real_install()):
         return {}
     if paths.data_dir().resolve() != paths.default_data_dir().resolve():
         why = f"{paths.data_dir()} is a scratch data folder; the box's install is the release's"
-        return {p: why for p in ("settings", "git", "job") if p == "job" or root and str(Path(root).resolve()) in real}
+        return {p: why for p in ("settings", "git", "job", "user") if p in ("job", "user") or root and str(Path(root).resolve()) in real}
     from engram import release
     rel = release.clone()
     if rel.exists() and not Path(this_code()).is_relative_to(rel.resolve()):
-        return dict.fromkeys(("settings", "git", "job"), f"this engram runs from {this_code()}, not the release clone {rel}")
+        return dict.fromkeys(("settings", "git", "job", "user"), f"this engram runs from {this_code()}, not the release clone {rel}")
     return {}
 
 
@@ -512,7 +569,8 @@ def setup(root: Path, launch_agents_dir: Path | None = None, load: bool = True) 
         c.execute("INSERT OR REPLACE INTO repo (domain, root, setup, at) VALUES (?, ?, ?, coalesce((SELECT at FROM repo WHERE domain = ?), ?))",
                   (domain, str(root), json.dumps(man), domain, _now()))
     c.close()
-    return [f"{domain}: set up ({root})", *(f"  {k}: {v}" for k, v in (missing(root, man) | skip).items())]
+    user = [f"  {r['what']}, and putting it in failed: {r['error']}" for r in repair_user() if not r["ok"]]
+    return [f"{domain}: set up ({root})", *(f"  {k}: {v}" for k, v in (missing(root, man) | skip).items()), *user]
 
 
 def teardown(root: Path) -> list[str]:
@@ -550,7 +608,7 @@ def _teardown(root: Path) -> list[str]:
     c.close()
     if not others and not any(d.summaries for d in config.load().values()):  # the hourly job goes with the last thing it serves
         jobs.remove(Path(man["launch_agents_dir"]), LABEL, bool(man.get("load")))
-    return [f"{domain}: torn down ({root}); records untouched"]
+    return [f"{domain}: torn down ({root}); records untouched", *([] if others or _installed() else remove_user())]
 
 
 def repair(domain: str) -> list[dict]:
@@ -623,14 +681,12 @@ def status(root: Path | None = None) -> list[str]:
             out.append(f"    {sess[:8]}  last filed {at}  {n[sess]} entries")
         for mark, counts in c.execute("SELECT mark, counts FROM narrow WHERE domain = ?", (domain,)):
             out.append(f"  narrowing: marked at {mark[:8]}; so far " + (", ".join(f"{v} {k}" for k, v in json.loads(counts).items()) or "nothing"))
-    if man := _installed():
-        hooked = any(_ours(e) for e in (_read(Path(man["settings"])).get("hooks") or {}).get("SessionStart", []))
-        out.append(f"capture install: session-start check {'in place' if hooked else 'missing'} in {man['settings']}")
-    if where := jobs_at():  # the box's timed jobs, which every repo shares
+    if where := jobs_at():  # the box's timed jobs and the check in the owner's settings, which every repo shares
         labels = [l for l in timed_jobs() if l == LABEL or jobs.path(where[0], l).exists()]
         out += [f"{timed_jobs()[l][0]} job: " + (job_problem(*where, l) or "in place" + (", loaded" if where[1] else
                                                                                        ", not loaded (test setup)"))
                 for l in labels]
+        out.append(user_problem() or f"session-start check in {(_user() or {}).get('settings', user_settings())}: in place")
         at = c.execute(f"SELECT max(at) FROM repair WHERE domain IN ({','.join('?' * len(labels))})", labels).fetchone()[0]
         reps = c.execute("SELECT what, ok, error FROM repair WHERE at = ? AND domain IN "
                          f"({','.join('?' * len(labels))})", (at, *labels)).fetchall()

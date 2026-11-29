@@ -7,13 +7,15 @@ documents (`narrow.run`), compiles onto the map, summarizes long records and run
 filing, so a session part a note holds is never summarized, indexes the changed sessions (under "DO NOT STORE GARBAGE"
 that means their checked summaries, kept current for the repos set up and any domain whose config says `summaries =
 true`, which files nothing; raw transcripts are never indexed), each area's apart; re-checks theory
-changes whose re-check never ran, syncs each repo's document ids, repairs each repo's settings and hook (never a
-job's file, which a Mac's reload would stop mid-run: the session start and the release do that), retries a failed push, and
+changes whose re-check never ran, syncs each repo's document ids, repairs each repo's settings and hook and the check
+in the owner's own settings (never a job's file, which a Mac's reload would stop mid-run: the session start and the release do that), retries a failed push, and
 re-reads every domain's record into its index, what's built by searching it included (`ingest.record`), so no question
 waits for that; then writes the session pages of each vault that asks for them (`vaultpages`).
 
-The install's health: the SessionStart hook checks the install and repairs it, the box's jobs included (it's the only
-thing that notices a dead job), printing one line only when this box's background jobs still fail after that (`failing`), in any area; then, where setup widened Claude's Bash window, that engram's output is read
+The install's health: the SessionStart hook (a set-up repo's own, and in every other folder the one in the owner's
+settings, `anywhere_start`) checks the install and repairs it, the box's jobs included (it's the only thing that
+notices a dead job), printing one line only when this box's background jobs still fail after that (`failing`), in any
+area; then, in a set-up repo, where setup widened Claude's Bash window, that engram's output is read
 whole; then, in a repo with notes, where the last session stopped and whether the latest chat is saved yet; then where things stand (`engram now`), cut from its end to fit what Claude Code shows whole; then the weekly
 refinement's files that won't parse. `engram capture status` shows the record's side of it (`record_state`). State
 lives in the data folder, never in the repo.
@@ -183,6 +185,7 @@ def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
             _error(out, f"docs sync {d}: {type(e).__name__}: {e}")
         out["repairs"] += setup.repair(d)
         retry_push(root, out)
+    out["repairs"] += setup.repair_user()  # a settings file, never a job's: the check that says what a run can't
     for d, dom in config.load().items():  # the index takes in what this run filed and summarized, and what's
         read = None  # built by searching it; a read that fails is the index's to say
         if dom.repo and dom.repo.exists():  # (`engram health`, every search header), never this run's
@@ -378,10 +381,11 @@ def failing() -> list[str]:
             out.append(f"{d}: {config.unusable(root)}")
         except Exception as e:
             out.append(f"{d}: its repair stopped at {type(e).__name__}: {e}"[:300])
-    try:  # a job file it can't read, or a jobs folder it can't lock, raises out of it
-        out += [f"{r['what']}, and repairing it failed: {r['error']}" for r in setup.repair_jobs() if r["ok"] is False]
-    except Exception as e:
-        out.append(f"the jobs' repair stopped at {type(e).__name__}: {e}"[:300])
+    for what, repair in (("the jobs'", setup.repair_jobs), ("your settings'", setup.repair_user)):
+        try:  # a file it can't read, or a folder it can't lock, raises out of it
+            out += [f"{r['what']}, and repairing it failed: {r['error']}" for r in repair() if r["ok"] is False]
+        except Exception as e:
+            out.append(f"{what} repair stopped at {type(e).__name__}: {e}"[:300])
     if written := setup.job_written():
         ended = [(datetime.fromisoformat(at), ok, error) for at, ok, error in runs]
         mine = [r for r in ended if r[0] >= written]  # a rewritten job's runs start afresh
@@ -463,20 +467,16 @@ def last_session(root: Path, current: str) -> list[str]:
     return out
 
 
-def vault_start(payload: dict) -> str:
-    """The session-start check `engram capture install` puts in the owner's own settings, run in every folder: silent
-    unless the session starts in a vault whose summaries are on, where every set-up repo's pieces are repaired, a missing
-    hourly job is put back and any of the box's timed jobs that's stale put right, with one line only when that or
-    another of the box's background jobs still fails (`failing`)."""
+def anywhere_start(payload: dict) -> str:
+    """The session-start check in the owner's own settings, run in every folder: every set-up repo's pieces and the
+    box's jobs repaired, with one line only when something still fails (`failing`). Silent in a folder whose own
+    settings run a set-up repo's check (`setup.hooked`), which says that line itself: one line a session, not two."""
     cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")
+    if cwd and setup.hooked(Path(cwd)):
+        return ""
     try:
-        if not cwd or not any(d.summaries and vault.is_vault(d.repo) and Path(cwd).resolve().is_relative_to(d.repo.resolve())
-                              for d in config.load().values()):
-            return ""
-    except config.ConfigError as e:  # nothing of engram's runs on this box until it's fixed; a record says so itself
-        with contextlib.suppress(config.ConfigError):
-            if capture.repo_of(cwd):
-                return ""
+        config.get()
+    except config.ConfigError as e:  # nothing of engram's runs on this box until it's fixed
         return broken(e)
     return needs_fixing(failing())
 

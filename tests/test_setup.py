@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -487,3 +488,94 @@ def test_another_areas_record_config_that_cant_be_used_is_named_as_its_config_at
     for _ in range(hourly.FAILS):  # each run's error is that file, which the line names already
         assert str(toml) in hourly.run(ask=fake([], []), summaries=False, now=LATER)["error"]
     assert hourly.session_start(world["payload"]).split("\n\n")[0] == line
+
+
+# The check in the owner's own Claude Code settings says that line in every folder, and a set-up repo's own check
+# alone says it there
+
+def anywhere(folder: Path, capsys) -> str:
+    """What a session starting in `folder` hears from the check in the owner's own settings, as Claude Code runs it."""
+    from engram.cli import main
+    main(["capture", "check", "--anywhere", "--payload", json.dumps({"cwd": str(folder), "session_id": "s9"})])
+    return capsys.readouterr().out
+
+
+def owners_settings() -> Path:
+    return Path.home() / ".claude/settings.json"  # the test's own home
+
+
+def test_a_failing_hourly_job_is_one_line_at_the_start_of_a_session_in_any_folder_and_one_in_a_set_up_repo(world, env, monkeypatch, capsys):
+    elsewhere = world["tmp"] / "code/some-app"  # no record, not set up
+    elsewhere.mkdir(parents=True)
+    os.utime(world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist", (LATER.timestamp() - 3600,) * 2)
+    monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "out of quota"})
+    for _ in range(hourly.FAILS - 1):
+        hourly.run(ask=fake([], []), now=LATER)
+        assert anywhere(elsewhere, capsys) == ""  # the next run retries it
+    hourly.run(ask=fake([], []), now=LATER)
+    line = anywhere(elsewhere, capsys)
+    assert line.startswith(f"engram's background jobs need fixing: the hourly job's last {hourly.FAILS} runs failed (")
+    assert line.count("\n") == 1 and "out of quota" in line and "tell Sam in one line" in line
+    assert anywhere(world["repo"], capsys) == ""  # a set-up repo's own check says it there, once
+    assert hourly.session_start(world["payload"]).split("\n\n")[0] == line.strip()
+    assert anywhere(world["repo"] / ".engram", capsys) == line  # a session in its subfolder runs no check of the repo's
+    assert hourly.run(ask=fake([], []), summaries=False, now=LATER)["error"] is None
+    assert anywhere(elsewhere, capsys) == ""
+
+
+def test_setup_puts_one_check_in_the_owners_settings_and_the_last_teardown_takes_it_out_byte_for_byte(world):
+    sp = owners_settings()
+    assert [rest for _, rest in setup._checks(json.loads(sp.read_text()))] == [setup.ANYWHERE]
+    setup.teardown(world["repo"])  # the last repo: the file goes, as it came
+    assert not sp.parent.exists()
+    sp.parent.mkdir()
+    before = '{"model": "opus",\n "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}}\n'
+    sp.write_text(before)
+    for _ in range(2):
+        setup.setup(world["repo"], world["tmp"] / "LaunchAgents", load=False)
+    written = sp.read_text()
+    hooks = json.loads(written)["hooks"]["SessionStart"]
+    assert hooks[0]["hooks"][0]["command"] == "echo mine" and [rest for _, rest in setup._checks(json.loads(written))] == [setup.ANYWHERE]
+    assert setup.repair_user() == [] and hourly.session_start(world["payload"]) == hourly.READ_WHOLE and sp.read_text() == written
+    assert f"session-start check in {sp}: in place" in setup.status()
+    setup.teardown(world["repo"])
+    assert sp.read_text() == before
+
+
+def test_a_check_gone_from_the_owners_settings_or_an_old_one_is_put_back_by_the_hourly_run_and_a_session_start(world):
+    sp = owners_settings()
+    conf = json.loads(sp.read_text())
+    mine = {"hooks": [{"type": "command", "command": "echo mine"}]}
+    sp.write_text(json.dumps({"hooks": {"SessionStart": [mine]}}))  # the owner's edit took it out
+    out = hourly.run(ask=fake([], []), summaries=False, now=LATER)
+    assert [r["what"] for r in out["repairs"]] == [f"the session-start check in {sp} is missing"]
+    assert json.loads(sp.read_text())["hooks"]["SessionStart"] == [mine, *conf["hooks"]["SessionStart"]]
+    old = f"{shlex.join(setup.engram_cmd())} capture check --vault  {setup.TAG}"  # an older engram's
+    sp.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": old}]}, mine]}}))
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    assert json.loads(sp.read_text())["hooks"]["SessionStart"] == [*conf["hooks"]["SessionStart"], mine]
+
+
+def test_owners_settings_that_dont_parse_are_left_as_they_are_and_said_in_the_line(world):
+    sp = owners_settings()
+    sp.write_text('{"model": "opus",\n')
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith(f"engram's background jobs need fixing: the session-start check in {sp} is missing, and "
+                           "repairing it failed: JSONDecodeError") and sp.read_text() == '{"model": "opus",\n'
+
+
+def test_session_starts_putting_the_owners_check_in_at_once_leave_one_check_and_the_owners_own_settings(world):
+    sp = owners_settings()
+    mine = {f"key{i}": "x" * 200 for i in range(2000)}  # a big file, so a write takes a while
+    sp.write_text(json.dumps(mine))
+    starts = ("import json, sys, time\nfrom engram import setup\n"
+              "time.sleep(max(0, float(sys.argv[1]) - time.time()))\n"
+              "for _ in range(20):\n"
+              "    setup.install_user()\n"
+              "    json.loads(setup.user_settings().read_text())\n")
+    at = str(time.time() + 2)  # all of them in the same instant
+    ps = [subprocess.Popen([sys.executable, "-c", starts, at], stderr=subprocess.PIPE, text=True) for _ in range(6)]
+    assert [(p.wait(), p.stderr.read()[-300:]) for p in ps] == [(0, "")] * 6
+    conf = json.loads(sp.read_text())
+    assert {k: conf[k] for k in mine} == mine and [rest for _, rest in setup._checks(conf)] == [setup.ANYWHERE]
+    assert [p.name for p in sp.parent.iterdir()] == ["settings.json"]

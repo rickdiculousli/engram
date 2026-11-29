@@ -936,6 +936,42 @@ def test_a_landing_and_its_revert_both_rewritten_by_the_owners_rebase_stay_off_t
     assert page_lines({"notes": repo}) == []
 
 
+@pytest.mark.parametrize("rewritten", [True, False])
+@pytest.mark.parametrize("landed", ["once", "twice, undone between"])
+@pytest.mark.parametrize("copy", ["undone on drafts", "left standing there"])
+def test_a_landing_undone_where_its_rewrite_ties_with_a_copy_is_on_the_page_only_while_the_copy_stands(
+        repo, monkeypatch, clock, rewritten, landed, copy):
+    monkeypatch.setattr(refine.sys, "platform", "linux")
+    git(repo, "branch", "drafts")
+    _, reviewed = ahead_and_landed(repo)  # in the checkout, beside the owner's unpushed commit
+    assert page_lines({"notes": repo}) == ["the line the owner reads"]
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
+    pick(repo, reviewed)
+    git(repo, "revert", "--no-edit", "main")  # the owner undoes it in the checkout
+    if landed.startswith("twice"):
+        w = repo.parent / "wt-again"
+        git(repo, "worktree", "add", "-q", "-b", "refinement/2026-01-08-again", str(w), landing.target(repo)[1])
+        (w / "a.txt").write_text("two\n")
+        git(w, "commit", "-qam", "tidy\n\nRefinement: the line the owner reads")
+        assert landing.review(w, runner=reviewer(PASS)[0])[0] and "in this checkout only" in landing.land(w)
+        git(repo, "checkout", "-q", "drafts")
+        git(repo, "revert", "--no-edit", "drafts")  # the first copy undone there, and the second landing copied there
+        git(repo, "cherry-pick", git(repo, "rev-parse", "main").strip())
+        git(repo, "checkout", "-q", "main")
+        git(repo, "revert", "--no-edit", "main")
+    if rewritten:  # each landing rewritten with its revert, which still names the landing's old id
+        push_theirs(repo.parent / "origin.git")
+        git(repo, "pull", "-q", "--rebase", "origin", "main")
+    git(repo, "checkout", "-q", "drafts")  # the owner works on with the copy, beside main's rewrite
+    if copy.startswith("undone"):
+        git(repo, "revert", "--no-edit", "drafts")
+    shown = page_lines({"notes": repo})
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-edit", "drafts")
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-10")
+    assert shown + page_lines({"notes": repo}) == ([] if copy.startswith("undone") else ["the line the owner reads"])
+
+
 def test_a_change_put_straight_on_main_then_reverted_and_landed_through_review_fails_the_pass(repo):
     head = refine._head(repo)
     (repo / "a.txt").write_text("two\n")

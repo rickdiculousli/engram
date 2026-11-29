@@ -830,7 +830,8 @@ def known_sessions(domain: str | None = None, stems: list[str] | None = None, sk
 
 def plan(path: Path, domain: str) -> dict | None:
     """What summarizing a session would take, and whether its stored summary is current. None when the session can't
-    be read, NoCopy when the second box has no copy of it; `empty` when it has no turn of the owner's."""
+    be read or a note of its chat on disk doesn't read, NoCopy when the second box has no copy of it; `empty` when it
+    has no turn of the owner's."""
     try:
         if (s := load_session(path, last=True)) is None:
             return None
@@ -838,7 +839,7 @@ def plan(path: Path, domain: str) -> dict | None:
         return None
     s = sessions.from_start(s, repo := (d := config.load().get(domain)) and d.repo)
     if repo and (gap := notes.pause(repo)) and notes.unread(repo, s.stem, notes.parts(s, gap)):
-        return None  # a note of the chat on disk doesn't read: its lines aren't paid for meanwhile
+        return None  # its lines aren't paid for meanwhile
     if held := notes.held(repo, s.stem):  # a working session's note stands for it: no summary beside it
         s.exchanges = [x for x in s.exchanges if x.line not in held]
     turns = clean(s)

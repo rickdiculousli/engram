@@ -251,6 +251,23 @@ def test_a_return_to_a_chat_whose_note_doesnt_read_waits_so_its_note_follows_it_
 
 
 
+
+def test_a_session_grown_past_its_note_that_doesnt_read_is_passed_over_with_a_line_to_mend_it_and_refile(inner):
+    w = inner(record=False)
+    w.chat(1, upto=40)
+    w.run(Model(chat1_note()))
+    path = one_note(w)["path"]
+    rel = path.relative_to(w.repo).as_posix()
+    path.write_text(path.read_text().replace("---\n", "---\nstories: [x\n", 1))
+    broken = path.read_bytes()
+    more = rows(1)[38] | {"uuid": "5e110000-0000-4000-8000-000100000099", "parentUuid": rows(1)[39]["uuid"],
+                          "timestamp": "2026-11-04T03:30:00Z", "message": {"role": "user", "content": "one more thing."}}
+    w.chat(1, lines=[json.dumps(r) for r in rows(1)[:40] + [more]])  # the same session, a line longer
+    filer = Model(chat1_note())
+    out = w.run(filer, now=LATER + timedelta(hours=1))
+    assert not filer.of("file") and path.read_bytes() == broken  # passed over: never asked for a new note
+    assert [d for d in out["dropped"] if rel in d["why"] and d["why"].endswith("mend it and refile")]
+
 def test_a_note_whose_id_alone_is_edited_is_still_its_sessions_and_health_doesnt_list_it(inner, capsys):
     from engram.cli import main
     w = inner(record=False)

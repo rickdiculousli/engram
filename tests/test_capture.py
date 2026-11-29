@@ -1439,7 +1439,7 @@ def test_a_daily_copy_that_stops_without_saying_so_is_named_two_days_on_however_
     now = datetime.now().astimezone()
     job = daily.install(world["tmp"] / "LaunchAgents", load=False)
     os.utime(job, ((now - timedelta(days=30)).timestamp(),) * 2)
-    monkeypatch.setattr(hourly.jobs, "up_since", lambda: now - timedelta(hours=8))  # it slept last night
+    monkeypatch.setattr(hourly.jobs, "up_since", lambda: now - timedelta(hours=1))  # it woke an hour ago
 
     def good(ago):
         at = (now - ago).isoformat(timespec="seconds")
@@ -1447,12 +1447,13 @@ def test_a_daily_copy_that_stops_without_saying_so_is_named_two_days_on_however_
         return at
     at = good(timedelta(days=10))
     assert f"the daily copy hasn't run since {at}" in hourly.session_start(world["payload"])
-    good(timedelta(days=1))
-    with pytest.MonkeyPatch.context() as m:  # a run that raises before its end: rsync isn't on the job's PATH
-        m.setattr(daily.subprocess, "run", lambda cmd, **kw: (_ for _ in ()).throw(FileNotFoundError(cmd[0])))
-        with pytest.raises(FileNotFoundError):
-            daily.run()
-    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # its last run was a day ago
+    at = good(timedelta(days=1))
+    for quiet in (True, False):
+        with pytest.MonkeyPatch.context() as m:  # a run whose step can't start: rsync isn't on the job's PATH
+            m.setattr(daily.subprocess, "run", lambda cmd, **kw: (_ for _ in ()).throw(FileNotFoundError(cmd[0])))
+            assert daily.run()["failed_step"] == "index sessions"
+        start = hourly.session_start(world["payload"])  # one failed run is the next day's to retry; two are named
+        assert (start == hourly.READ_WHOLE) if quiet else f"the daily copy has failed since {at}, last at index sessions" in start
     at = good(timedelta(days=2, hours=1))  # and none since
     assert f"the daily copy hasn't run since {at}" in hourly.session_start(world["payload"])
 

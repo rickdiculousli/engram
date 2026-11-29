@@ -17,6 +17,7 @@ SESSIONS = REMOTE + "mirror/claude-projects/"  # where the session files land th
 KEEP = 7  # backups kept here
 STALE = timedelta(days=2)  # this long with no run at all since its last one or its job's write is a stopped copy
 FAILS = 2  # runs in a row that failed: the first one's retry, the next day's run, failed too
+WAKE = timedelta(minutes=10)  # what launchd or systemd takes to start the run missed asleep, once the box is up
 AT = [{"Hour": 4, "Minute": 0}]  # when its timed job runs
 STEP_TIMEOUT = 4 * 3600  # seconds a step may take, the first full mirror included, before it's stopped as failed
 # How every step reaches the box: never a prompt, and a link that drops gives up in a couple of minutes, not never.
@@ -65,7 +66,7 @@ def run() -> dict:
         print(f"== {name}", flush=True)
         try:
             failed = subprocess.run(cmd, timeout=STEP_TIMEOUT).returncode
-        except subprocess.TimeoutExpired:  # a box that answers but never finishes
+        except (subprocess.TimeoutExpired, OSError):  # a box that answers but never finishes, or a step that can't start
             failed = True
         if failed:
             state |= {"ok": False, "failed_step": name}
@@ -103,22 +104,22 @@ def status() -> str | None:
 
 def stalled() -> str | None:
     """While a daily copy is configured, what's wrong, or None: its last FAILS runs all failed, or none has run for
-    STALE since the latest of its last run and its job file's write, with the box up past a run's start after a wake
-    (`hourly.STALE`) and none going. Why runs: a failed run's retry is the next day's run, so one failure on wake isn't
-    a stopped copy. Why the wake is only a grace: a Mac sleeps most days, so two days counted from it would never pass,
-    and a run that stops before writing its outcome would never be told."""
+    STALE since the latest of its last run and its job file's write, with the box up past WAKE and none going. Why
+    runs: a failed run's retry is the next day's run, so one failure on wake isn't a stopped copy. Why the wake is only
+    a grace, and that short: a Mac sleeps most days, so two days counted from it would never pass, and the run missed
+    asleep starts on wake, after which `jobs.running` holds until it has written its outcome."""
     if not box():
         return None
     s = _last() or {}
     if not s.get("ok", True) and s.get("fails", 1) >= FAILS:
         return f"has failed since {s.get('since') or s['finished']}, last at {s.get('failed_step')} on {s['finished']}"
-    from engram import hourly, setup
+    from engram import setup
     d, load = setup.jobs_at() or (None, False)
     f = d and jobs.path(d, LABEL)
     marks = [*([datetime.fromisoformat(s["finished"])] if s else []),
              *([datetime.fromtimestamp(f.stat().st_mtime).astimezone()] if f and f.exists() else [])]
     now = datetime.now().astimezone()
-    if marks and now - max(marks) <= STALE or now - jobs.up_since() <= hourly.STALE or load and jobs.running(LABEL):
+    if marks and now - max(marks) <= STALE or now - jobs.up_since() <= WAKE or load and jobs.running(LABEL):
         return None
     return f"hasn't run since {s['finished']}" if s else "has never run"
 

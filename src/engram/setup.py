@@ -17,6 +17,7 @@ session-start check in the owner's own Claude Code settings that keeps it runnin
 What setup found before it changed anything is kept in the data folder, so teardown restores it exactly. Every hourly
 run and every session start checks the pieces and re-installs a missing or stale one; each repair is recorded."""
 import contextlib
+import errno
 import fcntl
 import functools
 import json
@@ -129,8 +130,11 @@ def _editing(p: Path):
 def _write(p: Path, text: str):
     """The file written whole or not at all: a session starting meanwhile reads the old one or the new, never half.
     A link stays a link, the file it points at written, and the file keeps its mode, which the new text has from its
-    first byte: a 0600 file's contents never sit beside it readable by others."""
+    first byte: a 0600 file's contents never sit beside it readable by others. One the owner made read-only is left
+    as it is, as a write in place would: the rename needs only the folder writable."""
     p = p.resolve()
+    if p.exists() and not os.access(p, os.W_OK):
+        raise PermissionError(errno.EACCES, "read-only", str(p))
     tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
     mode = p.stat().st_mode & 0o7777 if p.exists() else None
     try:

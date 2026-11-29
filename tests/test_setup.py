@@ -1,5 +1,8 @@
+import json
 import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -48,15 +51,12 @@ def test_a_launcher_whose_first_line_leaves_a_quote_open_runs_no_engram(tmp_path
 
 
 def test_session_starts_repairing_the_same_settings_at_once_never_see_or_leave_it_half_written(tmp_path):
-    import json
-    import subprocess
-    import time
     sp = tmp_path / "repo/.claude/settings.json"
     sp.parent.mkdir(parents=True)
     mine = {f"key{i}": "x" * 200 for i in range(2000)}  # a big file, so a write takes a while
     sp.write_text(json.dumps(mine))
     starts = ("import json, sys, time\nfrom pathlib import Path\nfrom engram import setup\n"
-              "time.sleep(float(sys.argv[2]) - time.time())\n"
+              "time.sleep(max(0, float(sys.argv[2]) - time.time()))\n"
               "for _ in range(30):\n"
               "    setup.install_settings(Path(sys.argv[1]), {})\n"
               "    p = Path(sys.argv[1]) / '.claude/settings.json'\n"
@@ -97,3 +97,46 @@ def test_a_settings_write_that_stops_partway_leaves_no_copy_readable_wider_than_
         os.umask(old)
     assert sp.read_text() == "{}\n"
     assert all(p.stat().st_mode & 0o077 == 0 for p in sp.parent.iterdir()), [(p.name, oct(p.stat().st_mode)) for p in sp.parent.iterdir()]
+
+
+REPAIR = "import sys\nfrom pathlib import Path\nfrom engram import setup\nsetup.install_settings(Path(sys.argv[1]), {})\n"
+
+
+def _repairs_once_released(held: Path, repo: Path, written: Path):
+    """While one process edits `held`, another's repair of `repo` neither writes `written` nor finishes; then it does."""
+    before = written.read_text()
+    with setup._editing(held):
+        p = subprocess.Popen([sys.executable, "-c", REPAIR, str(repo)], stderr=subprocess.PIPE, text=True)
+        time.sleep(1.5)
+        waiting = p.poll()
+        assert (waiting, written.read_text()) == (None, before)
+    assert (p.wait(timeout=30), p.stderr.read()[-300:]) == (0, "")
+    assert setup.ALLOW in written.read_text()
+
+
+def test_a_repair_waits_for_a_settings_file_another_process_is_editing(tmp_path):
+    sp = tmp_path / "repo/.claude/settings.json"
+    sp.parent.mkdir(parents=True)
+    sp.write_text("{}\n")
+    _repairs_once_released(sp, tmp_path / "repo", sp)
+
+
+def test_two_repos_linking_one_settings_file_wait_for_each_other(tmp_path):
+    real = tmp_path / "dotfiles/settings.json"
+    real.parent.mkdir()
+    real.write_text("{}\n")
+    for r in ("a", "b"):
+        (tmp_path / r / ".claude").mkdir(parents=True)
+        (tmp_path / r / ".claude/settings.json").symlink_to(real)
+    _repairs_once_released(tmp_path / "a/.claude/settings.json", tmp_path / "b", real)
+
+
+@pytest.mark.fast
+def test_a_settings_file_the_owner_made_read_only_is_left_as_it_is(tmp_path):
+    sp = tmp_path / "repo/.claude/settings.json"
+    sp.parent.mkdir(parents=True)
+    sp.write_text("{}\n")
+    sp.chmod(0o444)
+    with pytest.raises(PermissionError):
+        setup.install_settings(tmp_path / "repo", {})
+    assert sp.read_text() == "{}\n" and sp.stat().st_mode & 0o777 == 0o444

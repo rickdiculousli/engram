@@ -1342,3 +1342,70 @@ def test_a_check_for_a_rebase_that_times_out_after_a_failed_push_keeps_gits_line
             raise subprocess.TimeoutExpired("git", 1)
     spy_git(monkeypatch, slow)
     assert not Store(mine).push() and "gone" in w["failure"]()[1]
+
+
+def test_a_rebase_waits_for_the_repos_write_lock_so_a_commit_made_meanwhile_is_kept(two_clones):
+    import fcntl
+    import threading
+    import time
+    from engram import store
+    w, mine = two_clones, two_clones["mine"]
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
+    (mine / "own.md").write_text("mine\n")
+    git(mine, "add", "own.md")
+    git(mine, "commit", "-qm", "mine, unpushed")
+    head = git(mine, "rev-parse", "HEAD")
+    with open(store.lock_file(mine), "w") as fh:  # another engram writer holds the repo
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        pushing = threading.Thread(target=lambda: Store(mine).push())
+        pushing.start()
+        time.sleep(1.5)
+        assert git(mine, "rev-parse", "HEAD") == head  # no rebase under a writer
+        (mine / "filed.md").write_text("filed meanwhile\n")
+        git(mine, "add", "filed.md")
+        git(mine, "commit", "-qm", "filed meanwhile")
+        fcntl.flock(fh, fcntl.LOCK_UN)
+    pushing.join(30)
+    assert w["failure"]() is None
+    assert git(w["hub"], "log", "--format=%s", "main").split("\n")[:3] == ["filed meanwhile", "mine, unpushed", "theirs"]
+
+
+@pytest.mark.parametrize("why", ["index.lock", "timeout"])
+def test_an_abort_that_fails_says_the_repo_is_mid_rebase(two_clones, monkeypatch, why):
+    from engram import store
+    w, mine = two_clones, two_clones["mine"]
+    def blocked(self, a):
+        if a[:2] == ("rebase", "--abort"):
+            if why == "timeout":
+                raise subprocess.TimeoutExpired("git", 1)
+            (mine / ".git/index.lock").write_text("")  # another git holds the index, and keeps it
+    spy_git(monkeypatch, blocked)
+    monkeypatch.setattr(store, "ABORT_WAIT", 1)
+    said = conflicting(w)
+    assert "notes.md conflicts" in said and "mid-rebase" in said and "left as it was" not in said
+    assert (mine / ".git/rebase-merge").exists()
+    assert not Store(mine).push()  # the hourly retry, HEAD detached: engram's line, not git's advice on branches
+    assert w["failure"]()[1] == "a rebase is under way here, so the branch can't be pushed; finish or abort it"
+
+
+@pytest.mark.parametrize("held", [0, 1])
+def test_an_abort_waits_a_few_seconds_for_another_gits_index_lock(two_clones, monkeypatch, held):
+    """Another git holds the index as the abort is first tried: for a second, or only for that moment."""
+    import threading
+    w, mine, real = two_clones, two_clones["mine"], Store._git
+    lock, tried = mine / ".git/index.lock", []
+    def git_(self, *a):
+        if a[:2] != ("rebase", "--abort") or tried:
+            return real(self, *a)
+        tried.append(a)
+        lock.write_text("")
+        if held:
+            threading.Timer(held, lock.unlink).start()
+            return real(self, *a)
+        try:
+            return real(self, *a)
+        finally:
+            lock.unlink()  # gone before engram's next git call
+    monkeypatch.setattr(Store, "_git", git_)
+    assert "left as it was" in conflicting(w)
+    assert not (mine / ".git/rebase-merge").exists() and git(mine, "status", "--porcelain") == ""

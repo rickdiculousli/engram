@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import subprocess
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +34,16 @@ def lock_file(root: Path) -> Path:
     if g.is_file():
         g = (Path(root) / g.read_text().split("gitdir:", 1)[1].strip()).resolve()
     return g / "engram.lock"
+
+
+@contextlib.contextmanager
+def locked(root: Path):
+    """The repo's write lock, held: every engram write to it takes it."""
+    lock = lock_file(root)
+    lock.parent.mkdir(exist_ok=True)
+    with open(lock, "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
 
 
 @dataclass
@@ -153,15 +164,12 @@ class Store:
         fails before the commit lands, what the transaction wrote is taken back (its event files deleted, the links
         file cut back to its old length, new extra files removed), so no orphan entry is left for a later run to file
         again under a new id. A push that fails is recorded (pushes()); the hourly job retries it."""
-        lock = lock_file(self.root)
-        lock.parent.mkdir(exist_ok=True)
         links = self.root / self.events_dir / LINKS
         docs = self.root / self.events_dir / DOCS
         paths: list[str] = []
         if message is not None:  # a message carrying an amount is refused before anything is written
             message = commitmsg.check(message)
-        with open(lock, "w") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+        with locked(self.root):
             self._events = None  # another writer may have filed since this store last read
             before = {e.id for e in self.events()}
             links_size = links.stat().st_size if links.exists() else None
@@ -185,8 +193,6 @@ class Store:
             except BaseException:
                 self._take_back(before, links_size)
                 raise
-            finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
         if paths and self.config.domain.push and not os.environ.get("ENGRAM_SANDBOX"):
             self.push()
 
@@ -238,7 +244,8 @@ class Store:
         if rebasing:
             err = "a rebase is under way here, so the branch can't be pushed; finish or abort it"
         elif err and "[rejected]" in err:
-            err = self._rebase() or self._push()
+            with locked(self.root):  # a rebase moves HEAD and the files: never under another engram write
+                err = self._rebase() or self._push()
         record_push(self.root, err is None, err)
         return err is None
 
@@ -274,16 +281,29 @@ class Store:
             if (r := self._git("rebase", "-q", "@{u}")).returncode == 0:
                 return None
             why, conflict = self._failed(f"{r.stdout}\n{r.stderr}")
-            self._git("rebase", "--abort")
+            if not self._abort():
+                return f"push rejected: {why}, and the rebase couldn't be aborted: the repo is mid-rebase; finish or abort it"
             err = f"push rejected: {why}; the rebase was aborted, the repo left as it was"
             if conflict:
                 record_rebase_tried(self.root, " ".join(sides), err)
             return err
         except subprocess.TimeoutExpired:
-            if started:
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    self._git("rebase", "--abort")
-            return f"push rejected, then a git call timed out after {PUSH_TIMEOUT}s"
+            if started and not self._abort():
+                return f"push rejected, then rebasing timed out after {PUSH_TIMEOUT}s and couldn't be aborted: the repo is mid-rebase"
+            return f"push rejected, then a git call timed out after {PUSH_TIMEOUT}s; the repo left as it was"
+
+    def _abort(self) -> bool:
+        """The rebase this push started undone; False when git leaves it under way. While another git holds the index
+        (git's refusal names index.lock, the likely cause), the abort is tried again for up to ABORT_WAIT seconds."""
+        until = time.monotonic() + ABORT_WAIT
+        try:
+            while (r := self._git("rebase", "--abort")).returncode:
+                if "index.lock" not in r.stderr or time.monotonic() > until:
+                    return self._underway() != "rebase"
+                time.sleep(0.2)
+            return True
+        except subprocess.TimeoutExpired:
+            return False
 
     def _underway(self) -> str | None:
         """The git operation stopped part way in this repo, if any: a rebase, an am (git's rebase-apply with HEAD on its
@@ -312,6 +332,7 @@ class Store:
 
 
 PUSH_TIMEOUT = 120  # seconds; a push to a reachable hub takes a few
+ABORT_WAIT = 5  # seconds an abort waits for another git's index lock
 UNDERWAY = (("rebase-merge", "rebase"), ("rebase-apply", "rebase or am"), ("MERGE_HEAD", "merge"),
             ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"))  # what git leaves in its dir, and whose
 PUSH = "CREATE TABLE IF NOT EXISTS push (root TEXT PRIMARY KEY, at TEXT, ok INTEGER, error TEXT, failed_since TEXT)"

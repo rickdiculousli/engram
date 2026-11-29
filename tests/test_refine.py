@@ -242,6 +242,7 @@ status: {status}
 - **Value to the user:** fewer notes to read
   - one a day
 - **Cost:** an hour
+of reading
 - **Recommendation:** yes
 - **Evidence:** you asked twice
 - **Plan:** merge them
@@ -267,7 +268,7 @@ def test_a_page_brings_each_spec_waiting_on_the_owner_and_each_change_once(serve
     assert "Spec a" in page and "Spec b" in page and "Spec d" in page and "Spec c" not in page  # deferred: left out
     assert "You said yes; it waits: it would rewrite the record" in page and "the week's pass didn't finish it" in page
     a = page[page.index("Spec a"):page.index("Spec b")]
-    for label, text in (("What it changes for you", "fewer notes to read"), ("What it costs", "an hour"),
+    for label, text in (("What it changes for you", "fewer notes to read"), ("What it costs", "an hour of reading"),
                         ("Recommendation", "yes"), ("Evidence", "you asked twice")):
         assert a.index(f"<h4>{label}</h4>") < a.index(text)
     assert "one a day</li>" in a and "merge them" not in page and a.count("Yes · No · Defer · Tell me more") == 1

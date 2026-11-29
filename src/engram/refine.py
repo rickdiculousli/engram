@@ -557,13 +557,16 @@ def _inline(text: str) -> str:
 
 
 def _fields(body: str) -> dict[str, str]:
-    """A spec's `- **Name:** text` lines, each with the lines indented under it."""
+    """A spec's `- **Name:** text` lines, each with the lines indented under it, and an unindented line straight after a
+    line of text joined to it, as Markdown continues a paragraph."""
     out, name = {}, None
     for line in body.splitlines():
         if m := re.match(r"- \*\*([^*]+?):\*\*\s*(.*)", line):
             name, out[m[1]] = m[1], [m[2]]
         elif name and (line.startswith((" ", "\t")) or not line.strip()):
             out[name].append(line)
+        elif name and out[name][-1].strip() and not re.match(r"([-*+>#]|\d+[.)])(\s|$)", line):
+            out[name][-1] += " " + line.strip()
         else:
             name = None
     return {k: "\n".join(v).strip() for k, v in out.items()}

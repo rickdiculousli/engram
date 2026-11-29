@@ -1444,6 +1444,31 @@ def test_a_summaries_run_that_stops_is_the_runs_error(world, monkeypatch):
     assert "out of quota" in out["error"]
 
 
+def test_one_areas_unreadable_summary_leaves_every_other_areas_summarized_indexed_and_searchable(world, env, monkeypatch):
+    from engram import search, summarize
+    from test_summarize import GOOD
+    env["set_repo"]("garden", make_repo(env["tmp"] / "repos/garden", {"beds.md": "# Beds\n"}), summaries=True)
+    beds = world["path"].parent.parent / "-Users-x-repos-garden" / "g1.jsonl"
+    beds.parent.mkdir()
+    beds.write_text("\n".join([said("my knee is 6/10 since Tuesday, worse than 2026-10-01"), reply("Ice tonight.")]) + "\n")
+    for p in (world["path"], beds):
+        os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
+    summarize.store_dir("medical").mkdir(parents=True)
+    (summarize.store_dir("medical") / "s1.json").write_text("{")  # a stored summary that doesn't read
+
+    def read(prompt, model):
+        out = json.loads(json.dumps(GOOD))
+        line = int(prompt.split("<<<\n[L")[1].split(" ")[0])
+        out["claims"], out["decisions"], out["filed"] = out["claims"][:1], [], []
+        for item in out["claims"] + out["reported"] + out["complaints"] + out["tenor"]["quotes"]:
+            item["line"] = line
+        return json.dumps(out), 0.001
+    monkeypatch.setattr(summarize, "_claude", read)
+    out = hourly.run(ask=fake([], []), now=LATER)
+    assert any(h["ref"] == "summary:g1" for h in search.search("knee", ["garden"], limit=5))
+    assert "summaries medical: JSONDecodeError" in out["error"] and "garden" not in out["error"]
+
+
 def test_the_hourly_run_summarizes_the_records_of_an_area_it_files_for(world, monkeypatch):
     got = []
     monkeypatch.setattr(hourly.recsum, "run", lambda d: got.append(d) or {})

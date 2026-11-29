@@ -6,7 +6,7 @@ session started in a repo set up that has grown since it was last filed and has 
 documents (`narrow.run`), compiles onto the map, summarizes long records and runs the value review; then, after the
 filing, so a session part a note holds is never summarized, indexes the changed sessions (under "DO NOT STORE GARBAGE"
 that means their checked summaries, kept current for the repos set up and any domain whose config says `summaries =
-true`, which files nothing; raw transcripts are never indexed); re-checks theory
+true`, which files nothing; raw transcripts are never indexed), each area's apart; re-checks theory
 changes whose re-check never ran, syncs each repo's document ids, repairs each repo's settings and hook (never a
 job's file, which a Mac's reload would stop mid-run: the session start and the release do that), retries a failed push, and
 re-reads every domain's record into its index, what's built by searching it included (`ingest.record`), so no question
@@ -184,20 +184,17 @@ def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, s
     for d, root in repos.items():
         with llm.on(area=d):
             _area(out, d, root, ask, dry_run, now)
-    try:  # after the filing, so a session part a note holds is never summarized
-        if summaries and not dry_run:
-            # without raw transcripts in the index, a session is searchable through its summary
-            for d in [*repos, *(n for n, v in config.load().items() if v.summaries and n not in repos)]:
-                if stopped := summarize.run(d, held=_unfiled(d, repos.get(d), now))["stopped"]:
-                    _error(out, f"summaries {d} stopped: {stopped}")
-                else:
-                    summed.add(d)
-        summarize.index_all()
-    except llm.Outage:
-        raise
-    except FAILED as e:
-        summed.clear()
-        _error(out, f"indexing summaries: {type(e).__name__}: {e}")
+    if summaries and not dry_run:  # after the filing, so a session part a note holds is never summarized; without raw
+        # transcripts in the index, a session is searchable through its summary
+        for d in [*repos, *(n for n, v in config.load().items() if v.summaries and n not in repos)]:
+            got = _step(out, f"summaries {d}", "summary", lambda: summarize.run(d, held=_unfiled(d, repos.get(d), now)))
+            if got and got["stopped"]:
+                _error(out, f"summaries {d} stopped: {got['stopped']}")
+            elif got:
+                summed.add(d)
+    for d in config.load():  # each area's apart: one that can't be read or indexed leaves the others searchable
+        if _step(out, f"indexing summaries {d}", "summary", lambda: summarize.index(d)) is None:
+            summed.discard(d)
     if not dry_run:
         for cid in relink.pending():  # a theory change whose background re-check never ran
             _step(out, f"relink {cid}", "relink", lambda: relink.run(cid, force=True))

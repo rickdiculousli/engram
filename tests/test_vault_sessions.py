@@ -276,6 +276,14 @@ def test_a_run_that_fails_part_way_leaves_the_pages_shown_as_they_were(garden, m
     assert not vaultpages.last_runs()["garden"]["ok"]
 
 
+def test_another_areas_summaries_that_cant_be_read_leave_the_vaults_pages_written(world, garden):
+    summarize.store_dir("medical").mkdir(parents=True)
+    (summarize.store_dir("medical") / "s1.json").write_text("{")  # a stored summary that doesn't read
+    out = hourly_run()
+    assert "indexing summaries medical: JSONDecodeError" in out["error"] and "garden" not in out["error"]
+    assert (garden["vault"] / PAGE).exists() and vaultpages.last_runs()["garden"]["ok"]
+
+
 # 9. Written only on change
 @pytest.mark.fast
 def test_a_page_is_rewritten_only_on_change_and_a_rename_obsidian_made_settles_as_it_left_it(garden):

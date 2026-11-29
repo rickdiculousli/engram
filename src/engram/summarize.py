@@ -1004,18 +1004,34 @@ def docs_for(data: dict) -> list[Doc]:
 
 
 def index_all() -> dict:
-    """Index every stored summary whose stitched summary passed lint, in its session's domain. A summary follows its
-    session when the session is refiled, and is deleted when the session stops being indexed (eval work holds answer keys)."""
+    """Index every area's stored summaries (`index`), each apart: one area's that can't be read or indexed is the error
+    raised once every other area is indexed."""
+    counts, failed = {}, []
+    for dom in config.load():
+        try:
+            counts[dom] = index(dom)
+        except Exception as e:
+            failed.append(f"{dom}: {type(e).__name__}: {e}")
+    if failed:
+        raise RuntimeError("; ".join(failed))
+    return counts
+
+
+def index(domain: str) -> int:
+    """Index each stored summary whose stitched summary passed lint into its session's area, here `domain`, and say how
+    many. A summary follows its session when the session is refiled, and is deleted when the session stops being indexed
+    (eval work holds answer keys). Only this area's summaries are read, so another area's that can't be read costs it
+    nothing."""
     st = sqlite3.connect(data_path("sessions-state.sqlite"), timeout=30)
     filed = {Path(p).stem: d for p, d in st.execute("SELECT path, domain FROM file WHERE path NOT LIKE '%/subagents/%'")}
     st.close()
-    want: dict[str, dict[str, dict]] = {d: {} for d in config.load()}
+    items: dict[str, dict] = {}
     for p in sorted((data_path("summaries")).glob("*/*.json")):
         dom = filed.get(p.stem)
         if dom == "skipped":
-            p.unlink()
+            p.unlink(missing_ok=True)
             continue
-        if dom not in want:
+        if dom != domain:
             continue
         data = json.loads(p.read_text())
         if dom != p.parent.name:
@@ -1023,22 +1039,19 @@ def index_all() -> dict:
             _write(store_dir(dom) / p.name, data)
             p.unlink()
         if data["stitch"].get("summary") and not data["stitch"]["flagged"]:
-            want[dom][p.stem] = data
-    counts = {}
-    for dom, items in want.items():
-        idx = open_index(index_path(dom))
-        try:
-            have = {r[0] for r in idx.db.execute("SELECT DISTINCT source FROM doc WHERE source LIKE 'sessions:%:summary'")}
-            for stem, data in items.items():
-                idx.sync_source(f"sessions:{stem}:summary", docs_for(data))
-            for src in have - {f"sessions:{s}:summary" for s in items}:
-                idx.sync_source(src, [])
-                idx.db.execute("DELETE FROM ingest_state WHERE source = ?", (src,))
-                idx.db.commit()
-        finally:
-            idx.close()
-        counts[dom] = len(items)
-    return counts
+            items[p.stem] = data
+    idx = open_index(index_path(domain))
+    try:
+        have = {r[0] for r in idx.db.execute("SELECT DISTINCT source FROM doc WHERE source LIKE 'sessions:%:summary'")}
+        for stem, data in items.items():
+            idx.sync_source(f"sessions:{stem}:summary", docs_for(data))
+        for src in have - {f"sessions:{s}:summary" for s in items}:
+            idx.sync_source(src, [])
+            idx.db.execute("DELETE FROM ingest_state WHERE source = ?", (src,))
+            idx.db.commit()
+    finally:
+        idx.close()
+    return len(items)
 
 
 def status() -> dict:

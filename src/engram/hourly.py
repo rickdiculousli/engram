@@ -11,7 +11,7 @@ re-reads every domain's record into its index, what's built by searching it incl
 waits for that; then writes the session pages of each vault that asks for them (`vaultpages`).
 
 The install's health: the SessionStart hook checks the install and repairs it, the box's jobs included (it's the only
-thing that notices a dead job), printing one line if a repair fails; then, where setup widened Claude's Bash window, that engram's output is read
+thing that notices a dead job), printing one line only when this box's background jobs still fail after that (`failing`); then, where setup widened Claude's Bash window, that engram's output is read
 whole; then, in a repo with notes, where the last session stopped and whether the latest chat is saved yet; then where things stand (`engram now`), cut from its end to fit what Claude Code shows whole; then the weekly
 refinement's files that won't parse. `engram capture status` shows the record's side of it (`record_state`). State
 lives in the data folder, never in the repo.
@@ -31,7 +31,12 @@ from engram.paths import data_path
 from engram.sources import sessions, vault
 
 IDLE = timedelta(hours=1)  # a session is filed once its last message is this old
-STALE = timedelta(hours=3)  # the job runs hourly; three missed runs is a dead job
+# The job runs hourly: three runs in a row that failed is a failing job, and three hours up with none a dead one. Why
+# runs and not hours since the last clean one: a box asleep runs none, and one failed run is the next one's to retry.
+FAILS, STALE = 3, timedelta(hours=3)
+# A run holding the lock longer than this has hung, and the job reads as stopped. Why a day: it's past the longest run,
+# the catch-up after a pause, whose calls each stop at ten minutes, and a hung run is still told the next day.
+HUNG = timedelta(days=1)
 # How one of the run's jobs fails: an error, or an exit, as a job written for the command line refuses (a pack with no
 # words for it). Either is that job's, recorded; the run goes on, and logs itself. An outage (`llm.Outage`: signed out,
 # or a usage limit) is the whole run's instead: no job after it calls a model, in any area, so no later mark moves.
@@ -54,8 +59,9 @@ def due(domain: str, now: datetime | None = None, root: Path | None = None) -> l
 @contextlib.contextmanager
 def lock(wait: bool = False):
     """One run at a time; a second one finds the lock taken and skips. Teardown waits for it instead, so a run that
-    started before can't file into a repo after it's torn down; it yields whether it had to wait."""
-    with open(data_path("capture.lock"), "w") as fh:
+    started before can't file into a repo after it's torn down; it yields whether it had to wait. The lock file's
+    time is when its holder took it (`running`), which a start that finds it taken leaves alone."""
+    with open(data_path("capture.lock"), "a") as fh:
         try:
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
             got = True
@@ -65,8 +71,19 @@ def lock(wait: bool = False):
                 return
             fcntl.flock(fh, fcntl.LOCK_EX)
             got = "waited"
+        os.utime(fh.fileno())
         yield got
         fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def running() -> bool:
+    """Whether a run holds the lock now, and took it less than HUNG ago: one holding it longer has hung."""
+    with open(data_path("capture.lock"), "a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return datetime.now().timestamp() - os.fstat(fh.fileno()).st_mtime < HUNG.total_seconds()
+        return False
 
 
 def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime | None = None) -> dict:
@@ -279,33 +296,28 @@ def record_state(root: Path) -> list[str]:
     return out
 
 
-def problems(domain: str) -> list[str]:
-    """What's wrong with capture for a repo set up for it, after repairing what can be, the box's timed jobs included;
-    empty when healthy."""
-    out = [f"couldn't repair {r['what']} ({r['error']})" for r in setup.repair(domain) + setup.repair_jobs()
-           if r["ok"] is False]
+def failing() -> list[str]:
+    """What still fails in this box's background jobs once self-repair has had its go: one of the box's timed jobs
+    that a repair (made here first) couldn't put back; the hourly job's last FAILS runs since its file was last written
+    all failed, with the last one's error (a push that keeps failing is one); and the hourly job with no run at all for
+    STALE since its file was written or the box last came up, and none going. Empty when all is well."""
     with contextlib.closing(capture.db()) as c:
-        row = c.execute("SELECT at FROM repo WHERE domain = ?", (domain,)).fetchone()
-        if not row:
-            return out
-        last = c.execute("SELECT at, ok, error FROM run ORDER BY rowid DESC LIMIT 1").fetchone()
-        last_ok = c.execute("SELECT at FROM run WHERE ok = 1 ORDER BY rowid DESC LIMIT 1").fetchone()
-    since = datetime.fromisoformat(last_ok[0]) if last_ok else datetime.fromisoformat(row[0]) if row[0] else None
-    if since and capture._now() - since > STALE:
-        out.append(f"the hourly job hasn't run since {since:%Y-%m-%d %H:%M}")
-    if last and not last[1]:
-        out.append(f"the last run failed: {last[2]}")
-    root = row and _root(domain)
-    failed = store.push_failure(root) if root else None
-    if failed:
-        out.append(f"the record's last push failed (since {failed[0]}): {failed[1][:120]}")
+        runs = c.execute("SELECT at, ok, error FROM run ORDER BY rowid DESC LIMIT ?", (FAILS,)).fetchall()
+    out = [f"{r['what']}, and repairing it failed: {r['error']}" for r in setup.repair_jobs() if r["ok"] is False]
+    if written := setup.job_written():
+        ended = [(datetime.fromisoformat(at), ok, error) for at, ok, error in runs]
+        mine = [r for r in ended if r[0] >= written]  # a rewritten job's runs start afresh
+        if len(mine) == FAILS and not any(ok for _, ok, _ in mine):
+            out.append(f"the hourly job's last {FAILS} runs failed" + (f" ({mine[0][2][:200]})" if mine[0][2] else ""))
+        elif capture._now() - max([written, jobs.up_since(), *(r[0] for r in ended[:1])]) > STALE and not running():
+            out.append(f"the hourly job hasn't run since {max([written, *(r[0] for r in ended[:1])]):%Y-%m-%d %H:%M}")
     return out
 
 
-def _root(domain: str) -> Path | None:
-    with contextlib.closing(capture.db()) as c:
-        row = c.execute("SELECT root FROM repo WHERE domain = ?", (domain,)).fetchone()
-    return Path(row[0]) if row else None
+def needs_fixing(bad: list[str]) -> str:
+    """The one line a session starts with when something of engram's on this box is still broken."""
+    return (f"engram's background jobs need fixing: {'; '.join(bad)}. `engram capture status` and `engram health` say "
+            f"more; tell {config.owner()} in one line.") if bad else ""
 
 
 READ_WHOLE = "Read engram's output whole, one engram command per Bash call."
@@ -372,7 +384,8 @@ def last_session(root: Path, current: str) -> list[str]:
 def vault_start(payload: dict) -> str:
     """The session-start check `engram capture install` puts in the owner's own settings, run in every folder: silent
     unless the session starts in a vault whose summaries are on, where a missing hourly job is put back and any of the
-    box's timed jobs that's stale put right, with one line only when that fails."""
+    box's timed jobs that's stale put right, with one line only when that or another of the box's background jobs
+    still fails (`failing`)."""
     cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")
     try:
         if not cwd or not any(d.summaries and vault.is_vault(d.repo) and Path(cwd).resolve().is_relative_to(d.repo.resolve())
@@ -383,17 +396,15 @@ def vault_start(payload: dict) -> str:
             if capture.repo_of(cwd):
                 return ""
         return broken(e)
-    bad = [f"{r['what']}, and repairing it failed: {r['error']}" for r in setup.repair_jobs() if r["ok"] is False]
-    return (f"engram's jobs aren't all running, so this vault's sessions may not be remembered ({'; '.join(bad)}): run "
-            f"`engram capture status` and tell {config.owner()} in one line.") if bad else ""
+    return needs_fixing(failing())
 
 
 def session_start(payload: dict) -> str:
-    """The SessionStart hook: check the install and repair it, saying one line only if something couldn't be fixed;
-    then, where setup's Bash window is in place, that engram's output fits it whole; then, for a record whose entries
-    are read straight from events, where things stand (`engram now`); then, for the agent, any weekly-refinement file
-    that won't parse (`engram refine surface`). Only the picture is cut, to what HOOK_BUDGET leaves it. A config engram
-    can't use is the one line instead."""
+    """The SessionStart hook: check the install and repair it, saying one line only if something on this box still
+    fails after that (`failing`); then, where setup's Bash window is in place, that engram's output fits it whole;
+    then, for a record whose entries are read straight from events, where things stand (`engram now`); then, for the
+    agent, any weekly-refinement file that won't parse (`engram refine surface`). Only the picture is cut, to what
+    HOOK_BUDGET leaves it. A config engram can't use is the one line instead."""
     try:
         found = capture.repo_of(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR"))
         if not found:
@@ -402,10 +413,11 @@ def session_start(payload: dict) -> str:
         config.record(found[1])
     except config.ConfigError as e:
         return broken(e)
-    bad = problems(found[0])
+    bad = [f"{found[0]}'s {r['what']}, and repairing it failed: {r['error']}" for r in setup.repair(found[0])
+           if r["ok"] is False] + failing()
     if why := pack.problem(found[0]):
         bad.append(f"its pack didn't load, so nothing is filed: {why}")
-    out = [f"engram capture needs fixing ({'; '.join(bad)}): run `engram capture status` and tell {config.owner()} in one line."] if bad else []
+    out = [line] if (line := needs_fixing(bad)) else []
     if copy := daily.stalled():  # not capture's: its own line, so it never reads as capture broken
         out.append(f"engram's daily copy {copy}: run `engram health` and tell {config.owner()} in one line.")
     if isinstance(w := setup.settings(found[1]).get(setup.WINDOW_KEY), int) and w >= setup.BASH_BUDGET:  # only a window that wide holds a long timeline whole

@@ -12,6 +12,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
+from datetime import datetime
 from xml.parsers.expat import ExpatError
 from pathlib import Path
 
@@ -31,7 +33,8 @@ def path(d: Path, label: str) -> Path:
 
 
 AWAKE = ["/usr/bin/caffeinate", "-i"]
-LAUNCHCTL = "/bin/launchctl"  # by its path, as caffeinate is: a job's or a session's PATH may not reach it
+# Run by their paths, as caffeinate is: a job's or a session's PATH may not reach them
+LAUNCHCTL, SYSCTL = "/bin/launchctl", "/usr/sbin/sysctl"
 # What a job carries from the shell that installs it, beside PATH and HOME: where engram's data and config are and where
 # Claude Code keeps its sign-in, each only when set. Never a secret: a unit file is readable, so a job signs in as Claude
 # Code's own stored login does.
@@ -158,6 +161,21 @@ def running(label: str) -> bool:
         said = _run(LAUNCHCTL, "print", f"gui/{os.getuid()}/{label}").stdout  # the job's own state, one tab in
         return bool(re.search(r"^\tstate = running$", said, re.M))
     return _run("systemctl", "--user", "is-active", f"{label}.service").stdout.strip() in ("activating", "deactivating")
+
+
+def up_since() -> datetime:
+    """When the box last booted or woke: a run missed asleep starts then, so the time before it isn't a stopped job."""
+    if KIND == "launchd":
+        try:  # one line each, `{ sec = <epoch>, usec = ... } <date>`
+            said = _run(SYSCTL, "-n", "kern.boottime", "kern.waketime").stdout
+        except OSError:
+            said = ""
+        boot = 0.0
+    else:  # the last resume is when systemd's sleep.target last stopped
+        said = (_run("systemctl", "show", "sleep.target", "-P", "ActiveExitTimestamp", "--timestamp=unix").stdout
+                if shutil.which("systemctl") else "")
+        boot = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+    return datetime.fromtimestamp(max([boot, *map(float, re.findall(r"(?:\bsec = |@)(\d+)", said))])).astimezone()
 
 
 def loaded(label: str) -> bool:

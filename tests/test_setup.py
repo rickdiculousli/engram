@@ -3,11 +3,13 @@ import os
 import subprocess
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
-from engram import setup
+from engram import capture, hourly, setup
+from engram.paths import data_path
 
 
 @pytest.fixture(autouse=True)
@@ -289,3 +291,66 @@ def test_on_linux_a_job_whose_run_is_going_is_still_put_right(world, monkeypatch
         c.execute("UPDATE repo SET setup = json_set(setup, '$.load', json('true'))")
     assert [(d["what"], d["ok"]) for d in setup.repair_jobs()] == [("the hourly job is missing", True)]
     assert (world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.timer").exists()
+
+
+# What still fails in the box's background jobs reaches the owner as one line at a session start, once a retry hasn't
+# cleared it
+
+
+def test_the_hourly_job_failing_is_said_only_once_three_runs_in_a_row_have_failed(world, monkeypatch):
+    plist = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist"
+    os.utime(plist, (LATER.timestamp() - 3600,) * 2)  # installed an hour before
+    monkeypatch.setattr(hourly.summarize, "run", lambda d: {"summarized": 0, "stopped": "out of quota"})
+    for _ in range(hourly.FAILS - 1):
+        assert "out of quota" in hourly.run(ask=fake([], []), now=LATER)["error"]
+        assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # the next run retries it
+    assert hourly.run(ask=fake([], []), now=LATER)["error"]
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith(f"engram's background jobs need fixing: the hourly job's last {hourly.FAILS} runs failed (")
+    assert "out of quota" in line and "tell Sam in one line" in line
+    assert hourly.run(ask=fake([], []), summaries=False, now=LATER)["error"] is None  # a clean run
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+
+
+def asleep(world, monkeypatch, hours: float):
+    """A clean run at LATER, the hourly job's file written before it, then the box's clock `hours` on."""
+    os.utime(world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist", (LATER.timestamp() - 3600,) * 2)
+    monkeypatch.setattr(capture, "_now", lambda: LATER)
+    assert hourly.run(ask=fake([], []), summaries=False, now=LATER)["error"] is None
+    monkeypatch.setattr(capture, "_now", lambda: LATER + timedelta(hours=hours))
+    return LATER + timedelta(hours=hours)
+
+
+def test_one_failed_run_after_a_night_asleep_isnt_a_failing_job(world, monkeypatch):
+    woke = asleep(world, monkeypatch, 8)
+    monkeypatch.setattr(hourly.jobs, "up_since", lambda: woke - timedelta(minutes=2))
+    monkeypatch.setattr(hourly.summarize, "run", lambda d: {"summarized": 0, "stopped": "offline"})
+    assert "offline" in hourly.run(ask=fake([], []), now=woke)["error"]  # the run missed asleep, on wake
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # the next run retries it
+
+
+def test_a_run_going_or_a_box_just_woken_isnt_a_stopped_job_and_one_really_stopped_is(world, monkeypatch):
+    now = asleep(world, monkeypatch, 8)
+    monkeypatch.setattr(hourly.jobs, "up_since", lambda: now - timedelta(minutes=1))  # woke a minute ago
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # the run missed asleep hasn't started yet
+    monkeypatch.setattr(hourly.jobs, "up_since", lambda: LATER - timedelta(days=1))  # up all along
+    with hourly.lock():  # a run that's going: its row is written when it ends
+        assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith(f"engram's background jobs need fixing: the hourly job hasn't run since {LATER:%Y-%m-%d %H:%M}")
+
+
+def test_a_run_that_hangs_holding_the_lock_reads_as_a_stopped_job_once_it_has_held_it_past_a_day(world, monkeypatch):
+    asleep(world, monkeypatch, 30)
+    monkeypatch.setattr(hourly.jobs, "up_since", lambda: LATER - timedelta(days=1))  # up all along
+    with hourly.lock():  # a run that took the lock an hour ago is going
+        took = time.time() - 3600
+        os.utime(data_path("capture.lock"), (took, took))
+        assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+        took = time.time() - (hourly.HUNG + timedelta(hours=1)).total_seconds()  # one that took it past HUNG has hung
+        os.utime(data_path("capture.lock"), (took, took))
+        line = hourly.session_start(world["payload"]).split("\n\n")[0]
+        assert line.startswith(f"engram's background jobs need fixing: the hourly job hasn't run since {LATER:%Y-%m-%d %H:%M}")
+        with hourly.lock() as got:  # a second start finds it taken and leaves its time alone
+            assert not got
+        assert os.stat(data_path("capture.lock")).st_mtime == took

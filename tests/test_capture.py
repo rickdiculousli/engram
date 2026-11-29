@@ -1249,9 +1249,11 @@ def test_a_failed_push_is_recorded_shown_and_retried(world):
     git(repo, "config", "branch.main.merge", "refs/heads/main")
     run([], ACHE)  # the hub isn't there: the push fails
     assert store.push_failure(repo)
-    assert any("last push failed" in l for l in hourly.problems("medical"))
-    assert "last push failed" in hourly.session_start(world["payload"])
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # the next hourly run retries it
     assert any("last push failed" in l for l in setup.status(repo))
+    for _ in range(hourly.FAILS - 1):  # every retry failing too: the session start says so
+        assert "push health_notes:" in run([])["error"]
+    assert "push health_notes:" in hourly.session_start(world["payload"]).split("\n\n")[0]
     git(bare.parent, "init", "-q", "--bare", str(bare))
     out = hourly.run(ask=fake([], []), summaries=False, now=LATER)  # the next hourly run retries
     assert store.push_failure(repo) is None and out["error"] is None
@@ -1343,14 +1345,13 @@ def test_a_run_longer_than_three_hours_isnt_read_as_a_stalled_job(world, monkeyp
         clock[0] = LATER + timedelta(hours=4)
         return json.dumps({"facts": []}), 0.01
     assert hourly.run(ask=slow, summaries=False, now=LATER)["sessions"] == 1
-    assert not any("hasn't run since" in line for line in hourly.problems("medical"))
+    assert not any("hourly job" in line for line in hourly.failing())
 
 
 def test_a_summaries_run_that_stops_is_the_runs_error(world, monkeypatch):
     monkeypatch.setattr(hourly.summarize, "run", lambda d: {"summarized": 0, "stopped": "out of quota"})
     out = hourly.run(ask=fake([], []), now=LATER)
     assert "out of quota" in out["error"]
-    assert any("out of quota" in l for l in hourly.problems("medical"))
 
 
 def test_the_hourly_run_summarizes_the_records_of_an_area_it_files_for(world, monkeypatch):
@@ -1395,13 +1396,13 @@ def test_the_session_start_cuts_only_the_picture_at_a_line_to_fit_the_hooks_wind
     toml.write_text(TOML + "[index]\nevents = true\n")
     picture = "\n".join(f"- thing {n}: taking since 2026-01-01; 10mg [{n:04d}]" for n in range(400))
     monkeypatch.setattr(hourly.now_mod, "text", lambda repo, mark_shown=False: picture)
-    monkeypatch.setattr(hourly, "problems", lambda d: ["the hourly job hasn't run since 2026-10-01 00:00"])
+    monkeypatch.setattr(hourly, "failing", lambda: ["the hourly job hasn't run since 2026-10-01 00:00"])
     surface = "For you, not the owner: " + "x" * 1500
     monkeypatch.setattr(hourly.refine, "surface", lambda root: surface)
     out = hourly.session_start(world["payload"])
     parts = out.split("\n\n")
     assert hourly.HOOK_BUDGET - 100 < len(out) <= hourly.HOOK_BUDGET
-    assert parts[0].startswith("engram capture needs fixing") and parts[1] == hourly.READ_WHOLE and parts[3] == surface
+    assert parts[0].startswith("engram's background jobs need fixing") and parts[1] == hourly.READ_WHOLE and parts[3] == surface
     shown = parts[2].splitlines()
     assert shown[-1] == hourly.MORE and shown[:-1] == picture.splitlines()[:len(shown) - 1]
     monkeypatch.setattr(hourly.now_mod, "text", lambda repo, mark_shown=False: "- one thing: taking")
@@ -1712,4 +1713,4 @@ def test_a_paused_box_files_nothing_and_logs_an_ok_run(world, monkeypatch):
     assert "medical" in read  # the index still takes in the record's own changes
     with contextlib.closing(capture.db()) as c:
         assert c.execute("SELECT ok, sessions, filed FROM run ORDER BY rowid DESC LIMIT 1").fetchone() == (1, 0, 0)
-    assert not hourly.problems("medical")
+    assert not hourly.failing()

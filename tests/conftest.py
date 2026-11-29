@@ -2,12 +2,15 @@ import os
 import shutil
 import subprocess
 import traceback
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+from engram import jobs
 from engram.rewire import jobs_id, jobs_section
 
+UP_SINCE = jobs.up_since  # the real one, which every test but its own sees stubbed
 NOTES_PACK = Path(__file__).resolve().parents[1] / "examples/notes/.engram"  # the words a test's area is filed in
 PAGE_MD = '## Jobs\n1. **Keep what I say.** "keep it"\n'  # a test record's page with its jobs, and the rewiring setup asks for
 REWIRE = f'\n[rewire]\nat = "{jobs_id(jobs_section(PAGE_MD.encode()))}"\n'
@@ -49,6 +52,7 @@ def box_config(tmp_path, monkeypatch):
     for v in GIT_LOCAL:  # run from a git hook, these would point every repo a test makes at the repo committing
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr("engram.jobs.KIND", "launchd")  # the same job files on every platform; test_jobs covers systemd
+    monkeypatch.setattr("engram.jobs.up_since", lambda: datetime.fromtimestamp(0).astimezone())  # never this box's clock
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: tmp_path / "box-data")  # never this box's real install
 
 

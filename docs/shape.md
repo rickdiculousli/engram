@@ -75,7 +75,7 @@ A kind of knowledge takes its pattern from who writes it. Decide it per kind: an
 - **Evidence for and against the theory is swept from the whole record,** what engram filed included: a machine read proposes, code checks, and a second, independent call confirms each link before it's filed, as Claude's placement, never the owner's claim. A record whose theory isn't a set of claims to weigh (inner work) names its own link kinds instead, each saying what happened (the belief showed up, he did differently), and may have them linked hourly.
 - **What the owner says about himself can be kept as a trail** (`[beliefs]`): the filer saves each statement in his words with what the guide had just said, and links it to every belief it expresses, by meaning, so `engram theory trail <belief>` returns every time he said it, oldest first, however he worded it ([technical](technical.md#stated-beliefs)).
 - **Emotional talk stays out** unless the owner asks for it kept.
-- **Filings are committed and pushed;** any failure is shown in one line at the next session start until fixed.
+- **Filings are committed and pushed;** a failure the hourly retries don't clear is shown in one line at a session start until fixed.
 
 ## What reaches the owner
 

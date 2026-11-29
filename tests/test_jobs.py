@@ -123,3 +123,15 @@ def test_a_mac_jobs_run_is_read_from_launchctls_own_state_line(monkeypatch):
     assert not jobs.running("engram.daily")
     said["out"] = GOING
     assert jobs.running("engram.daily")
+
+
+@pytest.mark.fast
+def test_a_mac_reads_when_it_last_woke_from_sysctls_two_lines(monkeypatch):
+    from datetime import datetime
+    from conftest import UP_SINCE
+    monkeypatch.setattr(jobs, "KIND", "launchd")
+    said = ("{ sec = 1795122350, usec = 923136 } Thu Nov 19 13:05:50 2026\n"  # kern.boottime, as a Mac prints it
+            "{ sec = 1795912401, usec = 783620 } Sat Nov 28 16:33:21 2026\n")  # kern.waketime
+    asked = ("/usr/sbin/sysctl", "-n", "kern.boottime", "kern.waketime")
+    monkeypatch.setattr(jobs, "_run", lambda *a: jobs.subprocess.CompletedProcess(a, 0, said if a == asked else "", ""))
+    assert UP_SINCE() == datetime.fromtimestamp(1795912401).astimezone()

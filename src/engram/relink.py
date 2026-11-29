@@ -551,6 +551,8 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
     if (state.get("adding") or {}).get("targets") != added:
         state["adding"] = {"targets": added, "read": {}}
     adding = state["adding"]
+    for waiting in ("pending", "confirmed"):  # a link whose record, target or kind went since it was found isn't filed
+        state[waiting] = [ln for ln in state[waiting] if ln["from"] in text_of and ln["to"] in tg and ln["rel"] in k.rels]
     have |= {(x["from"], x["to"], rel) for x in state["pending"] + state["confirmed"] for rel in held_as(x["rel"])}
     unread = [r for r in recs if state["read"].get(r[0]) != sig(r[2])]
     unread_added = [r for r in recs if added and state["read"].get(r[0]) == sig(r[2]) and adding["read"].get(r[0]) != sig(r[2])]
@@ -584,10 +586,6 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
             break
         if state["pending"]:
             ln = state["pending"][0]
-            if ln["from"] not in text_of or ln["to"] not in tg or ln["rel"] not in k.rels:  # the record, target or kind is gone
-                state["pending"].pop(0)
-                save()
-                continue
             d, t = text_of[ln["from"]]
             prompt = config.voice(p.prompts["sweep_confirm"]).format(
                 record=f"[{ln['from']}] date {d or 'undated'}\n{t}", passage=ln["why"], target=about(tg[ln["to"]]),
@@ -620,7 +618,7 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
     if added and all(adding["read"].get(i) == sig(t) for i, _, t in recs if state["read"].get(i) == sig(t)):
         state["targets"], state["adding"] = sorted(tg), {"targets": [], "read": {}}  # read against it: one of the rest
     out["proposed"] = len(out["links"]) + len(out["dropped"])
-    out["left"] = {"unread": sum(len(b) for b in work), "pending": len(state["pending"])}
+    out["left"] = {"unread": sum(len(b) for b, _ in work), "pending": len(state["pending"])}
     if state["confirmed"] and not dry_run:
         _file(st, g, reg, state["confirmed"], commitmsg.message(k.template, n=len(state["confirmed"]),
               records="record" if len(state["confirmed"]) == 1 else "records"), "evidence sweep", SWEPT, k)

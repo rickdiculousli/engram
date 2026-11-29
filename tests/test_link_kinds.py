@@ -304,6 +304,25 @@ def test_a_run_that_stops_at_its_cap_waits_a_day_before_the_hourly_job_links_aga
     assert relink.hourly(w.repo, dear, now=LATER + timedelta(hours=25)) is not None and len(calls) == 2
 
 
+def test_a_run_that_stops_at_its_cap_says_how_many_records_are_left_unread(inner, monkeypatch):
+    w = inner()
+    monkeypatch.setattr(relink, "SWEEP_BUDGET", 1)  # each record a call of its own
+    out = relink.sweep(w.repo, ask=lambda prompt: (json.dumps({"links": []}), 1.0), cap=1.5)  # room for one call
+    assert out["stopped"] and out["batches"] == 1 and out["left"]["unread"] == out["unread"] - 1 > 0
+
+
+def test_a_confirmed_link_whose_record_went_before_it_was_filed_is_dropped_and_the_rest_are_filed(inner):
+    w = inner()
+    e = moment(w, NOBODY)
+    sweep(w, [])
+    progress = relink._progress(store.Store(w.repo), dry_run=False)
+    state = json.loads(progress.read_text())
+    kept = {"from": e, "to": "belief/unlikable", "rel": "showed-up", "why": NOBODY, "moved_from": "", "date": "2026-11-07"}
+    state["confirmed"] = [{**kept, "from": "gym/deleted.md"}, kept]  # confirmed by a run that stopped before filing them
+    progress.write_text(json.dumps(state))
+    sweep(w, [])
+    assert [x.fm["from"] for x in filed(w, "showed-up")] == [e]
+
 
 def test_an_entry_of_his_links_only_on_his_own_lines_never_on_the_question_he_answers(inner):
     """Not only inside a note or for "eased": in an entry of his, the guide's question his reply answers is the guide's."""

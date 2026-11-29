@@ -1512,5 +1512,7 @@ def test_a_merge_made_by_hand_is_never_rebased_and_is_named(two_clones, monkeypa
     assert (mine / "notes.md").read_text() == ("# Notes\nmain\n" if how == "ours" else "# Notes\nboth\n")
     assert (mine / "side.md").exists() == (how == "edited") and git(mine, "status", "--porcelain") == ""
     why = (w["failure"]() or ("", ""))[1]
-    assert f"merge {merge[:10]}" in why and "pull and push it by hand" in why and "conflict" not in why
+    assert f"merge {merge[:10]}" in why and "merge the upstream in (git pull --no-rebase) and push" in why and "conflict" not in why
     assert not [a for a in calls if a[0] == "rebase"]
+    git(mine, "pull", "-q", "--no-rebase", "--no-edit")  # as the line says, whatever the owner's pull config
+    assert Store(mine).push() and git(w["hub"], "rev-parse", "main~2").strip() == merge  # their merge, as they made it

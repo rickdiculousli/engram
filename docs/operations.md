@@ -86,7 +86,7 @@ How the pass behaves is each repo's rules section of `.engram/README.md` and `sk
 - while `[daily]` is set, the daily copy's last run, or that it has never run; two failed runs in a row, or none for two days since its last run or its job file's write, is also named in the session-start line ([technical](technical.md#setup))
 - this week's weekly pass on each repo: landed, running or stopped, or failed and why; a failure is told here and never at session start
 - a weekly page a Mac couldn't open, and where it is
-- any push left failing, with why: a rebase onto the upstream that conflicted and was aborted (or left mid-rebase), an unpushed merge made by hand, or uncommitted changes or a git operation in its way
+- any push left failing, with why: a rebase onto the upstream that conflicted and was aborted (or left mid-rebase), an unpushed merge a rebase can't make again, or uncommitted changes or a git operation in its way
 - what the hourly job set aside after it failed twice in a row on the same input, in one line naming `engram capture retry`, which tries each again ([technical](technical.md#set-aside))
 - each entry at the top of the data folder that `paths.DATA` doesn't list: a leftover to clear, or a writer missing from the table
 

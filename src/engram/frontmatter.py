@@ -5,7 +5,7 @@ import yaml
 def split(text: str) -> tuple[dict | None, str]:
     if not text.startswith("---\n"):
         return None, text
-    end = text.find("\n---\n", 4)
+    end = (text if text.endswith("\n") else text + "\n").find("\n---\n", 4)  # the closing line may end the file
     if end == -1:
         return None, text
     fields = yaml.load(text[4:end], Loader=yaml.BaseLoader) or {}

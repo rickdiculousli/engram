@@ -139,6 +139,14 @@ def test_a_malformed_entry_or_link_line_names_itself(repo):
 
 
 @pytest.mark.fast
+def test_an_entry_whose_closing_dashes_end_the_file_without_a_newline_is_in_the_record(repo):
+    p = repo / "events/2026/03/20260302-000000-symptom-0000.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("---\nid: knee-cleared\ntitle: Knee cleared\ndate: 2026-03-02\nkind: symptom\n---")  # an editor dropped it
+    assert [(e.id, e.fm["title"], e.body) for e in Store(repo).events()] == [("knee-cleared", "Knee cleared", "")]
+
+
+@pytest.mark.fast
 def test_a_hit_arrives_with_its_story_neighbours(repo, env):
     from engram import config, search
     from engram.cli import main

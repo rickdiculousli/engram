@@ -281,10 +281,7 @@ def regroup(domain: str, root: Path, ask=None, dry_run: bool = False) -> dict:
     dom = st.config.domain.name
     with st.transaction(message=commitmsg.message("regroup", n=len(res["added"]))) as tx:
         for where, text in files:
-            (root / where).parent.mkdir(parents=True, exist_ok=True)
-            with (root / where).open("x") as f:
-                f.write(text)
-            tx.extra.append(where)
+            tx.write(where, text, new=True)
         for fm, body in writes:
             tx.add({**fm, "domain": dom}, body)
     return res

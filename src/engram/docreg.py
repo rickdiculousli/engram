@@ -373,12 +373,11 @@ def sync(root: Path, dry_run: bool = False) -> dict:
     out = {"documents": len(new_docs), "anchors": len(want)}
     if dry_run or not (new_docs or want):
         return out
-    with st.transaction(message=commitmsg.message("ids", docs=len(new_docs), headings=len(want))) as tx:
+    with st.transaction(message=commitmsg.message("ids", docs=len(new_docs), headings=len(want))):
         for p in new_docs:
             reg.doc_id(p, thing_of(p, patterns))
         for path, heading in want:
             reg.anchor(reg.doc_id(path, thing_of(path, patterns)), heading)
-        tx.extra.append(reg.rel)
     return out
 
 
@@ -465,9 +464,8 @@ def moved(root: Path, old: str, new: str) -> str:
         if rows:
             subprocess.run(["git", "-C", str(root), "add", "--", reg.rel], check=True)
         return f"recorded {old} → {new} ({len(rows)} line{'s' * (len(rows) != 1)}), staged with your change"
-    with st.transaction(message=commitmsg.message("moved", old=old, new=new)) as tx:
+    with st.transaction(message=commitmsg.message("moved", old=old, new=new)):
         rows = record_move(reg, root, old, new, st.config.nodes)
-        tx.extra.append(reg.rel)
     return f"recorded {old} → {new} ({len(rows)} line{'s' * (len(rows) != 1)}), committed"
 
 

@@ -85,14 +85,11 @@ def fetch(url: str) -> tuple[str, str]:
     return page_text(markup)
 
 
-def keep(st: store.Store, path: Path) -> str:
-    """Copy a handed-over file into `events/files/`, named by its content, and return its path in the repo."""
+def keep(tx: store.Store, path: Path) -> str:
+    """Copy a handed-over file into `events/files/`, named by its content, in the transaction; its path in the repo."""
     data = Path(path).expanduser().read_bytes()
-    rel = f"{st.events_dir}/{store.FILES}/{hashlib.sha256(data).hexdigest()}{Path(path).suffix.lower()}"
-    dest = st.root / rel
-    if not dest.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+    rel = f"{tx.events_dir}/{store.FILES}/{hashlib.sha256(data).hexdigest()}{Path(path).suffix.lower()}"
+    tx.write(rel, data)
     return rel
 
 
@@ -116,7 +113,6 @@ def add(st: store.Store, kind: str, text: str, title: str = "", by: str = "", ur
         fm.update(kind="source", form=kind, by=f"other:{by}" if by else "", url=url, transcribed_by=transcribed_by)
     with st.transaction() as tx:
         if file:
-            fm["file"] = keep(st, file)
-            tx.extra.append(fm["file"])
+            fm["file"] = keep(tx, file)
         e = tx.add(fm, text.strip() + "\n")
     return e

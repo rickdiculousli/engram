@@ -89,7 +89,7 @@ class Store:
         self.config = config.record(self.root)
         self.events_dir = self.config.domain.events_dir
         self._events: list[Event] | None = None
-        self.extra: list[str] = []  # files a transaction also commits (a thread file a theory revision creates)
+        self._kept: dict[str, bytes | None] = {}  # what a transaction's `write` or `remove` found at each path first
 
     # events
     def events(self, kind: str | None = None, about: str | None = None) -> list[Event]:
@@ -158,76 +158,95 @@ class Store:
         return e
 
     # writing
+    def write(self, rel: str, data: str | bytes, new: bool = False):
+        """A file a transaction writes and commits beside its entries (a page, a note, engram.toml); `new` refuses one
+        already there. What the path held first is kept, so a failed transaction puts back that and only that."""
+        p = self.root / rel
+        if new and p.exists():
+            raise FileExistsError(f"{rel} exists")
+        self._kept.setdefault(rel, p.read_bytes() if p.exists() else None)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def remove(self, rel: str):
+        """A file a transaction deletes, the deletion committed with it."""
+        p = self.root / rel
+        self._kept.setdefault(rel, p.read_bytes() if p.exists() else None)
+        p.unlink(missing_ok=True)
+
     @contextlib.contextmanager
     def transaction(self, message: str | None = None):
-        """One lock, the adds, one commit of exactly those paths; then push outside the lock. If anything
-        fails before the commit lands, what the transaction wrote is taken back (its event files deleted, the links
-        file cut back to its old length, new extra files removed), so no orphan entry is left for a later run to file
-        again under a new id. A push that fails is recorded (pushes()); the hourly job retries it."""
-        links = self.root / self.events_dir / LINKS
-        docs = self.root / self.events_dir / DOCS
+        """One lock, the writes, one commit of exactly those paths; then push outside the lock. If anything fails before
+        the commit lands, the transaction takes back what it wrote and nothing else (`_take_back`): no orphan entry is
+        left for a later run to file again under a new id, and no edit or staged change of the owner's is touched. A
+        push that fails is recorded (pushes()); the hourly job retries it."""
+        grown = [self.root / self.events_dir / f for f in (LINKS, DOCS)]  # only ever appended to
         paths: list[str] = []
         if message is not None:  # a message carrying an amount is refused before anything is written
             message = commitmsg.check(message)
         with locked(self.root):
             self._events = None  # another writer may have filed since this store last read
             before = {e.id for e in self.events()}
-            links_size = links.stat().st_size if links.exists() else None
-            self._docs_size = docs.stat().st_size if docs.exists() else None
-            self.extra = []
+            sizes = {p: p.stat().st_size if p.exists() else None for p in grown}
+            self._kept = {}
             try:
                 yield self
                 added = [e for e in self.events() if e.id not in before]
-                grew = [f"{self.events_dir}/{DOCS}"] if docs.exists() and docs.stat().st_size != self._docs_size else []
-                paths = list(dict.fromkeys([e.path.split(":", 1)[0] for e in added] + self.extra + grew))  # a link's path is links.jsonl:<line>
+                paths = list(dict.fromkeys([e.path.split(":", 1)[0] for e in added] + list(self._kept) +  # a link's path is links.jsonl:<line>
+                                           [p.relative_to(self.root).as_posix() for p in grown if p.exists() and p.stat().st_size != sizes[p]]))
                 dom = self.config.domain
                 if paths and dom.commit != "none":
                     first = added[0] if added else None
-                    msg = message or commitmsg.message("write", dom.commit_message,
-                                                       kind=first.kind if first else "render", date=first.date if first else "")
-                    subprocess.run(["git", "-C", str(self.root), "add", "--", *paths], check=True, capture_output=True)
-                    r = subprocess.run(["git", "-C", str(self.root), "commit", "-q", "--only", "-m", msg, "--", *paths],
-                                       capture_output=True, text=True)
-                    if r.returncode:
-                        raise RuntimeError(f"commit failed: {(r.stderr or r.stdout).strip()[:300]}")
+                    self._commit(paths, message or commitmsg.message(
+                        "write", dom.commit_message, kind=first.kind if first else "render", date=first.date if first else ""))
             except BaseException:
-                self._take_back(before, links_size)
+                self._take_back(before, sizes)
                 raise
         if paths and self.config.domain.push and not os.environ.get("ENGRAM_SANDBOX"):
             self.push()
 
-    def _take_back(self, before: set[str], links_size: int | None):
-        """Undo an uncommitted transaction's writes: its new event files, the lines it appended to links.jsonl, extra
-        files git doesn't know yet (a tracked one it rewrote goes back to HEAD); staged copies are unstaged first."""
-        links = self.root / self.events_dir / LINKS
-        docs = self.root / self.events_dir / DOCS
-        self.extra = [x for x in self.extra if x != f"{self.events_dir}/{DOCS}"]  # cut back below, never checked out
-        new_files = [e.path for e in (self._events or []) if e.id not in before and e.kind != "link"]
-        known = {x: not subprocess.run(["git", "-C", str(self.root), "ls-files", "--error-unmatch", "--", x],
-                                       capture_output=True).returncode for x in self.extra}
-        new_files += [x for x, tracked in known.items() if not tracked]
-        touched = new_files + [f"{self.events_dir}/{f}" for f, p in ((LINKS, links), (DOCS, docs)) if p.exists()]
-        if touched:
-            subprocess.run(["git", "-C", str(self.root), "reset", "-q", "--", *touched], capture_output=True)
-        if tracked := [x for x, t in known.items() if t]:  # a tracked file the transaction rewrote: back to HEAD
-            subprocess.run(["git", "-C", str(self.root), "checkout", "-q", "HEAD", "--", *tracked], capture_output=True)
-        for rel in new_files:
-            (self.root / rel).unlink(missing_ok=True)
-        if links.exists():
-            if links_size is None:
-                links.unlink()
-            elif links.stat().st_size > links_size:
-                with links.open("r+b") as f:
-                    f.truncate(links_size)
-        size = getattr(self, "_docs_size", None)
-        if docs.exists():
-            if size is None:
-                docs.unlink()
-            elif docs.stat().st_size > size:
-                with docs.open("r+b") as f:
+    def _commit(self, paths: list[str], msg: str):
+        """Commit exactly `paths` as they are on disk (`git commit --only`), whatever else is staged left as it is. A path
+        git doesn't know yet is first marked to be added (`git add -N`), and unmarked again if the commit fails, so the
+        index gets no content of engram's until the commit holds it."""
+        known = set(self._index("ls-files", "-z", "--with-tree=HEAD", "--", *paths).stdout.split("\0"))
+        new = [x for x in paths if x not in known and (self.root / x).exists()]
+        if not (paths := [x for x in paths if x in known or x in new]):  # only removed what git never knew
+            return
+        try:
+            for step in [["add", "-N", "--", *new]] * bool(new) + [["commit", "-q", "--only", "-m", msg, "--", *paths]]:
+                if (r := self._index(*step)).returncode:
+                    raise RuntimeError(f"commit failed: {(r.stderr or r.stdout).strip()[:300]}")
+        except BaseException:
+            if new:
+                self._index("reset", "-q", "--", *new)
+            raise
+
+    def _index(self, *a: str) -> subprocess.CompletedProcess:
+        """A git call on the index, its paths read literally."""
+        return subprocess.run(["git", "-C", str(self.root), "--literal-pathspecs", *a], capture_output=True, text=True)
+
+    def _take_back(self, before: set[str], sizes: dict[Path, int | None]):
+        """Undo an uncommitted transaction's writes and nothing else: its new entry files deleted, links.jsonl and
+        docs.jsonl cut back to their lengths before it, and each file it wrote or removed put back as it found it."""
+        for e in self._events or []:
+            if e.id not in before and e.kind != "link":
+                (self.root / e.path).unlink(missing_ok=True)
+        for p, size in sizes.items():
+            if p.exists() and size is None:
+                p.unlink()
+            elif p.exists() and p.stat().st_size > size:
+                with p.open("r+b") as f:
                     f.truncate(size)
+        for rel, data in self._kept.items():
+            p = self.root / rel
+            if data is None:
+                p.unlink(missing_ok=True)
+            else:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(data)
         self._events = None
-        self.extra = []
+        self._kept = {}
 
     def push(self) -> bool:
         """Push to the upstream; the outcome is recorded either way, so a failure shows until a later push succeeds. A

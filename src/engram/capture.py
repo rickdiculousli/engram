@@ -1034,11 +1034,8 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
             commitmsg.message("facts", n=len(entries), session=path.stem[:8])
         with st.transaction(message=msg) as tx:
             dom = st.config.domain.name
-            for where, text in ([(note["path"], note["text"])] if note else []) + files:  # never over an existing file
-                (root / where).parent.mkdir(parents=True, exist_ok=True)
-                with (root / where).open("x") as f:
-                    f.write(text)
-                tx.extra.append(where)
+            for where, text in ([(note["path"], note["text"])] if note else []) + files:
+                tx.write(where, text, new=True)
             for (fm, body), w in zip(entries, places):
                 eid = tx.add({**fm, "domain": dom}, body).id
                 for lfm, why in links_for(eid, fm, w[0], w[1], fm.get("source", ""), st) if w else []:

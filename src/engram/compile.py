@@ -380,13 +380,9 @@ def write(root: Path, pages: dict[str, str], message: str, register: str = "", r
         if register:
             docreg.Registry(root).doc_id(register)
         for rel, text in pages.items():
-            p = Path(root) / rel
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
-            tx.extra.append(rel)
+            tx.write(rel, text)
         for rel in removed:
-            (Path(root) / rel).unlink(missing_ok=True)
-            tx.extra.append(rel)
+            tx.remove(rel)
     return sorted([*pages, *removed])
 
 

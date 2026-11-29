@@ -1146,6 +1146,50 @@ def test_a_transaction_sees_what_another_writer_added_since_its_store_last_read(
     assert len(Store(repo).events(kind="link")) == 1
 
 
+TOML = '[domain]\nname = "medical"\nevents_dir = "events"\n'
+OBSERVED = {"title": "x", "date": "2026-10-18", "kind": "observation", "about": ["story/knee"]}
+
+
+def hook(repo: Path, script: str) -> Path:
+    """The repo's pre-commit, outside its tree."""
+    hooks = repo.parent / f"{repo.name}-hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "pre-commit").write_text(f"#!/bin/sh\n{script}\n")
+    (hooks / "pre-commit").chmod(0o755)
+    git(repo, "config", "core.hooksPath", str(hooks))
+    return hooks / "pre-commit"
+
+
+def owners(repo: Path) -> tuple[str, str, str]:
+    """What the owner has staged, what they've edited beyond it, and the status."""
+    return git(repo, "diff", "--cached"), git(repo, "diff"), git(repo, "status", "--porcelain", "--untracked-files=all")
+
+
+def test_a_failed_transaction_takes_back_its_own_writes_and_leaves_the_owners_edits_and_staging(tmp_path, env):
+    from engram import setup
+    repo = make_repo(tmp_path / "r", {".engram/engram.toml": TOML, "notes.md": "# Notes\n", "old.md": "old\n"})
+    cfg = repo / ".engram/engram.toml"
+    cfg.write_text(TOML + "# staged by hand\n")
+    (repo / "notes.md").write_text("# Notes\nstaged\n")
+    git(repo, "add", ".engram/engram.toml", "notes.md")
+    cfg.write_text(TOML + "# staged by hand\n# and edited again\n")
+    (repo / "old.md").write_text("old\nedited by hand\n")
+    was, refusing = owners(repo), hook(repo, "exit 1")
+    with pytest.raises(RuntimeError, match="commit failed"):
+        setup.exclude(Store(repo), "data/x.csv")
+    assert owners(repo) == was and cfg.read_text() == TOML + "# staged by hand\n# and edited again\n"
+    with pytest.raises(RuntimeError, match="commit failed"):
+        with Store(repo).transaction() as tx:
+            tx.add(OBSERVED, "- x\n")
+            tx.write("wiki/new.md", "# New\n")
+            tx.remove("old.md")
+    assert owners(repo) == was and (repo / "old.md").read_text() == "old\nedited by hand\n"
+    refusing.unlink()
+    assert setup.exclude(Store(repo), "data/x.csv")
+    assert git(repo, "show", "--name-only", "--format=", "HEAD").split() == [".engram/engram.toml"]
+    assert git(repo, "diff", "--cached", "--name-only").split() == ["notes.md"]  # still the owner's to commit
+
+
 @pytest.fixture
 def two_clones(tmp_path, env):
     """A record that pushes, cloned twice from one hub: `mine` files through engram, `theirs` is another box."""

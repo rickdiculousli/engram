@@ -747,8 +747,7 @@ def exclude(st, path: str, dry_run: bool = False) -> bool:
         text = text.rstrip("\n") + "\n\n[index]\n" + line + "\n"
     config.parse_record(text, str(cfg))  # the file it writes reads back, checked
     with st.transaction(message=commitmsg.message("exclude", path=path)) as tx:
-        cfg.write_text(text)
-        tx.extra.append(RECORD_TOML)
+        tx.write(RECORD_TOML, text)
     return True
 
 

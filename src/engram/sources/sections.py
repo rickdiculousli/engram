@@ -142,8 +142,7 @@ def prune_nodes(repo: Path, dry_run: bool = False) -> list[str]:
     if drop and not dry_run:
         st = Store(repo)
         with st.transaction(message=commitmsg.message("nodes", n=len(drop))) as tx:
-            (repo / node_list(repo)).write_text("".join(l + "\n" for l in keep))
-            tx.extra.append(node_list(repo))
+            tx.write(node_list(repo), "".join(l + "\n" for l in keep))
     return drop
 
 

@@ -234,15 +234,12 @@ def apply(repo: Path, ops: list[dict], by: str = "with-claude", why: str = "", s
         for w in writes:
             if w[0] == "thing":
                 t, about = w[1], w[2]
-                p = repo / t.file
-                if p.exists():
+                if (repo / t.file).exists():
                     raise ChangeError(f"{t.file} exists")
-                p.parent.mkdir(parents=True, exist_ok=True)
                 fm = {"id": t.id, "kind": t.kind, "short": t.short, "stories": t.stories, "say": t.say, "since": day, "by": by}
                 text = about.strip() or f"{t.title}. Part of the working model; its loops and connections: `engram theory`."
-                p.write_text(frontmatter.dump({k: v for k, v in fm.items() if v not in (None, "", [])}) +
-                             f"# {t.title}\n\n{text}\n" + (f"\nWhy it was added: {why.strip()}\n" if why.strip() else ""))
-                tx.extra.append(t.file)
+                tx.write(t.file, frontmatter.dump({k: v for k, v in fm.items() if v not in (None, "", [])}) +
+                         f"# {t.title}\n\n{text}\n" + (f"\nWhy it was added: {why.strip()}\n" if why.strip() else ""))
                 res.written.append(t.file)
             elif w[0] == "edge":
                 e = w[1]

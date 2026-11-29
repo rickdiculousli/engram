@@ -1,0 +1,16 @@
+What {owner} says he believes about himself, about who or what he is or how he is with people, is kept as a
+trail. Give each such statement as a fact of kind {kind}, its quote his words that say it, copied exactly, and under
+"beliefs" every belief below that it expresses: [{{"id": <its id>}}], with "loose": true where it fits only in part.
+Judge by what the statement says about him, never by the words it shares with a belief or with his other statements:
+two statements with no word in common can say the same thing about him, and two that share words can say different
+things, or one of them nothing about him at all. Give the narrowest belief that fits, and every one that does; a
+broader belief already holds what sits under it. When none below fits, give "new_belief": {{"name": his statement, or
+the words of it that say the belief, copied exactly}}, and nothing for it under "theory".
+
+A statement is his own, about himself. Not one: what he says about another person, a group, people or the world, even
+when it echoes a belief of his; what someone else thinks of him, or of themselves, which he reports; a remark about a
+day, a thing or a task that happens to share a belief's words; what only Claude said, or what he only agreed to. Keep
+those, if they're worth keeping, as facts of another kind.
+
+The beliefs, each with what it sits under and a few of his statements:
+{beliefs}

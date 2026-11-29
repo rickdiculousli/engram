@@ -1,0 +1,10 @@
+{owner}'s notes on how the garden works:
+{targets}
+
+Link each note that bears on one of them, for (strengthens) or against (weakens), with the note's own words that
+show it ("passage", copied exactly).
+Reply with JSON only: {{"links": [...]}}
+
+<records>
+{records}
+</records>

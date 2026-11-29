@@ -1,0 +1,9 @@
+Does this record show this ({rel})? Reply yes or no alone.
+
+{target}
+
+The passage at issue: {passage}
+
+<record>
+{record}
+</record>

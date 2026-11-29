@@ -142,5 +142,6 @@ read: never a feature left off without a word.
 
 ## A pack's words
 
-A pack (`Pack.prompts`) may word only the calls core makes (`pack.PROMPTS`); one naming any other doesn't load, and
-health and the session start say why.
+A pack (`Pack.prompts`, a file `prompts/<name>.txt` each) may word only the calls core makes (`pack.PROMPTS`); one
+naming any other doesn't load, and health and the session start say why. Its `pack.toml` is checked like these files
+([technical](technical.md#packs)).

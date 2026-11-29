@@ -1,0 +1,8 @@
+
+How things work underneath for {owner}: change it only when {owner} says so after line {upto}, in his own words, with a
+status (one of: {statuses}), a stage for a thing that has stages ("status": {{"id", "stage"}}: how far along the change
+is, apart from how sure it is) or a link (one of: {rels}; strength one of: {strengths}). A belief, part or insight he
+names himself that isn't below is "add": {{"kind", "id": <kind>/<a few words, lower case, joined by dashes>, "name":
+his words for it, copied exactly}}. A thing marked as the guide's suggestion is Claude's idea, not his.
+
+{graph}

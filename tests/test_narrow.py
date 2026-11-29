@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from conftest import NOTES_PACK, PAGE_MD, REWIRE, git, make_repo, health
+from conftest import PAGE_MD, REWIRE, git, make_repo, health, write_pack
 from engram import capture, hourly, narrow, now, setup, store, units
 
 TOML = """[domain]
@@ -283,16 +283,21 @@ def test_an_entry_whose_widening_reaches_past_the_calendars_first_day_leaves_the
 
 
 CURRENT = """
-from engram.pack import Current
-pack.current = Current(entity_kind="med-change", entity_prefix="med", detail="dose", statuses=("taking", "stopped"),
-                       repeats={"taking": {"taking"}, "stopped": {"stopped"}}, group="medications", sections=("medications",))
+[current]
+entity_kind = "med-change"
+entity_prefix = "med"
+detail = "dose"
+statuses = ["taking", "stopped"]
+group = "medications"
+sections = ["medications"]
+[current.repeats]
+taking = ["taking"]
+stopped = ["stopped"]
 """
 
 
 def tracked(env):
-    (env["tmp"] / "pack").mkdir()
-    (env["tmp"] / "pack/__init__.py").write_text((NOTES_PACK / "__init__.py").read_text() + CURRENT)
-    return record(env, pack=env["tmp"] / "pack")
+    return record(env, pack=write_pack(env["tmp"] / "pack", CURRENT))
 
 
 def test_a_narrowed_tracked_thing_stays_on_its_chain_at_the_documents_date(env):

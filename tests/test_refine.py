@@ -128,7 +128,7 @@ def test_engrams_hooks_read_the_boxs_own_config_under_a_pass_fence(served):
     tmp = served["tmp"]
     box = tmp / "box"
     (box / "engram").mkdir(parents=True)
-    pack = make_repo(tmp / "packed", {".engram/__init__.py": "", ".engram/tests/test_it.py": "def test_it():\n    assert False\n"})
+    pack = make_repo(tmp / "packed", {".engram/pack.toml": "", ".engram/tests/test_it.py": "def test_it():\n    assert False\n"})
     pin = git(pack, "rev-parse", "HEAD").strip()
     (box / "engram/config.toml").write_text(f'[domains.packed]\nrepo = "{pack}"\npack = "{pin}"\n'
                                             '[domains.notes]\nrepo = "~/notes-kept-elsewhere"\n')

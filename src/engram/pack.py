@@ -1,10 +1,13 @@
-"""A domain's pack: the words its area speaks in and a few small functions, kept in its own record repo under
-`.engram/` (docs/shape.md, "A pack"). Core does the work; the pack says what the area's things are called.
+"""A domain's pack: the words its area speaks in, and what "where things stand" follows there, kept in its own record repo
+under `.engram/` (docs/shape.md, "A pack"). Core does the work; the pack says what the area's things are called.
 
-A pack is one `__init__.py` that sets `pack = Pack(...)`, plus its tests under `tests/`. It imports only the standard
-library, pyyaml and `engram.pack`, so a change in core's internals can't break it from underneath. The box's config
-names it per domain: `[domains.<name>] pack = "<commit>"`, the commit of the record repo whose `.engram/` runs, or an
-absolute directory (a worktree, a scratch clone, a test). No key, no pack: the domain is searched, never filed for.
+A pack is `pack.toml`, its settings (every field of `Pack` and `Current` below but the prompts); `prompts/<name>.txt`, the
+words of each model call it words, the file's bytes exactly (a final newline is kept or absent as written); and,
+only where the area keeps what core can't read, `readers.py`, the functions `pack.toml` names. Its tests sit under
+`tests/`. `readers.py` imports only the standard library, pyyaml and `engram.pack`, so a change in core's internals
+can't break it from underneath. The box's config names it per domain: `[domains.<name>] pack = "<commit>"`, the commit
+of the record repo whose `.engram/` runs, or an absolute directory (a worktree, a scratch clone, a test). No key, no
+pack: the domain is searched, never filed for.
 
 A pinned commit is extracted once, read-only, into the data folder (`packs/<name>/<commit>/`): written to a temporary
 folder and renamed into place, so two processes extracting at once never see half a pack. Nothing in the record's
@@ -37,12 +40,22 @@ PROMPTS = frozenset({"compile", "compile_post", "compile_spark", "correct_confir
                      "narrow_confirm", "note", "record", "recsum_system", "regroup", "relink", "relink_system", "renew",
                      "stated", "structure", "suggest", "sweep", "sweep_confirm", "theory", "verify"})
 NOT_PACK = {Path(p).name for p in (PAGE, SPECS, RECORD_TOML, HOOKS)}  # what else `.engram/` holds
+SETTINGS, WORDS, READERS = "pack.toml", "prompts", "readers.py"
+SUMMARY = ("summary_rules", "summary_audit")  # the prompt files holding `summary_rules`' two texts
 
 
 def _git_env() -> dict:
     """The environment for git on a record repo: inside a git hook, git's own variables point at the repo committing,
     and would send `git -C <record repo>` there."""
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+@dataclass(frozen=True)
+class Forms:
+    """What a name loses for its plainer forms: a pattern cut out of it (a strength, "10 mg") and words that don't
+    count (a form, "cream"). `now.name_forms` applies it."""
+    strip: str = ""
+    drop: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -54,7 +67,7 @@ class Current:
     names: tuple[str, ...] = ()  # fields of an entity entry that also name its thing, besides `entity` and `aliases`
     detail: str = ""  # the field (or "- <field>:" body line) of an entity entry that its line shows
     statuses: tuple[str, ...] = ()  # the statuses an entity entry may be filed with
-    repeats: dict[str, set[str]] = field(default_factory=dict)  # a status filed -> the standing statuses it repeats
+    repeats: dict[str, frozenset[str]] = field(default_factory=dict)  # a status filed -> the standing statuses it repeats
     groups: dict[str, str] = field(default_factory=dict)  # an entity entry's `group` -> the section it shows in
     group: str = ""  # the section of an entity with no group of its own
     threads: dict[str, str] = field(default_factory=dict)  # a status about <prefix>/... joins that chain; prefix -> section
@@ -65,7 +78,7 @@ class Current:
     ahead: tuple[str, ...] = ()  # entry kinds dated ahead of today that show as upcoming
     ahead_dir: str = ""  # a folder whose documents are named by a date ahead
     team: tuple[str, str] = ("", "")  # the `by:` prefix of the people the owner sees, and what the picture calls them
-    name_forms: Callable[[str], list[set[str]]] | None = None  # an entity's name, its forms strictest first
+    name_forms: Forms | None = None  # how an entity's name gives its plainer forms; none, it's only as written
     ongoing: frozenset[str] = frozenset({"taking", "prn", "active"})  # the statuses of a thing still going
     finished: frozenset[str] = frozenset({"stopped", "done", "concluded", "ruled out", "resolved", "replaced", "inactive"})
     whole_names: bool = False  # a name is whole: never split at a bracket into brand and generic, and a way in at any length
@@ -123,6 +136,18 @@ class Pack:
 NONE = Pack()
 
 
+@config.table
+class Settings:  # pack.toml: Pack's fields as written, a function named by its name in readers.py
+    current: Current = field(default_factory=Current)
+    kinds: tuple[str, ...] = ()
+    occurrence_kinds: frozenset[str] = frozenset()
+    relink_skip: tuple[str, ...] = ()
+    read: dict[str, str] = field(default_factory=dict)
+    on_request: frozenset[str] = frozenset()
+    summary_rules: str = ""  # the rules' version; their two texts are the prompt files SUMMARY names
+    health: str = ""
+
+
 def app_kind(root: Path) -> str:
     """The entry kind the record saves the owner's app rows as (`[app] kind`); empty, none are saved."""
     return config.record(root).app.kind
@@ -156,26 +181,30 @@ def imports(path: Path) -> list[str]:
 
 
 def load_dir(name: str, path: Path) -> Pack:
-    """The pack in a directory, imported as `engram_pack_<name>` so two domains' packs never collide."""
-    if not (path / "__init__.py").exists():
-        raise ImportError(f"no pack in {path}")
-    if bad := imports(path):
-        raise ImportError("a pack imports only the standard library, pyyaml and engram.pack: " + ", ".join(bad))
-    mod_name = f"engram_pack_{name}"
-    spec = importlib.util.spec_from_file_location(mod_name, path / "__init__.py")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[mod_name] = mod
-    try:
-        spec.loader.exec_module(mod)
-    except BaseException:
-        sys.modules.pop(mod_name, None)
-        raise
-    p = getattr(mod, "pack", None)
-    if not isinstance(p, Pack):
-        raise ImportError(f"{path}/__init__.py sets no `pack = Pack(...)`")
-    if unread := sorted(set(p.prompts) - PROMPTS):
+    """The pack in a directory: its settings, its prompt files, and the readers it names, `readers.py` imported as
+    `engram_pack_<name>` so two domains' packs never collide."""
+    s = config.parse(Settings, path / SETTINGS)
+    prompts = {f.stem: f.read_bytes().decode() for f in sorted((path / WORDS).glob("*.txt"))}
+    rules = (s.summary_rules, *(prompts.pop(k) for k in SUMMARY)) if s.summary_rules else None
+    if unread := sorted(set(prompts) - PROMPTS):
         raise ImportError(f"the pack has words for calls engram never makes: {', '.join(unread)}")
-    return p
+    fns = {}
+    if s.read or s.health:
+        if bad := imports(path):
+            raise ImportError("a pack imports only the standard library, pyyaml and engram.pack: " + ", ".join(bad))
+        mod_name = f"engram_pack_{name}"
+        spec = importlib.util.spec_from_file_location(mod_name, path / READERS)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except BaseException:
+            sys.modules.pop(mod_name, None)
+            raise
+        fns = vars(mod)
+    return Pack(prompts=prompts, current=s.current, kinds=s.kinds, occurrence_kinds=s.occurrence_kinds,
+                relink_skip=s.relink_skip, read={src: fns[fn] for src, fn in s.read.items()}, on_request=s.on_request,
+                summary_rules=rules, health=fns[s.health] if s.health else None)
 
 
 def needs(p: Pack, rec: config.Record) -> list[str]:

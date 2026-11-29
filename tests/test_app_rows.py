@@ -83,14 +83,14 @@ def test_89_a_reader_that_passes_none_of_his_words_saves_nothing(inner):
 
 
 def reader(**doc) -> str:
-    """Pack code adding a reader `notes` that passes one record, the given fields over one of the owner's own rows."""
+    """A reader `read_notes` that passes one record, the given fields over one of the owner's own rows."""
     row = {"ref": "notes#n1", "source": "notes", "cls": "said", "kind": "app-row", "title": "a note", "body": "walked home slowly",
            "pointer": "notes", "author": "{owner_id}", "date": "2026-11-02", "stories": "practice/speak-first-in-meetings", **doc}
-    return f"pack.read['notes'] = lambda repo: Source([Doc(**{row!r})])"
+    return f"def read_notes(repo):\n    return Source([Doc(**{row!r})])"
 
 
 def test_a_row_of_his_from_any_reader_is_saved(inner):
-    w = inner(pack_tail=reader())
+    w = inner(reader=reader())
     w.run(Model())
     assert [e.body.count("walked home slowly") for e in w.events() if "notes" in str(e.fm.get("source", ""))] == [1]
 
@@ -99,7 +99,7 @@ def test_a_row_of_his_from_any_reader_is_saved(inner):
                          ids=["by-anyone-else", "not-said", "no-words", "undated"])
 def test_a_row_that_isnt_his_own_dated_words_is_never_saved(inner, doc):
     """Only a record of class `said`, by him, with words and a date, is his to keep."""
-    w = inner(pack_tail=reader(**doc))
+    w = inner(reader=reader(**doc))
     w.run(Model())
     assert not [e for e in w.events() if "notes" in str(e.fm.get("source", ""))]
 
@@ -140,7 +140,7 @@ def test_a_row_entry_he_corrected_in_a_chat_is_not_saved_again(inner):
 
 def test_a_reader_that_fails_is_the_runs_error(inner):
     """Its record of the run says so; nothing is saved from any reader that run, and the run goes on to its other steps."""
-    w = inner(pack_tail="def _broken(repo):\n    raise OSError('the app is away')\npack.read['notes'] = _broken")
+    w = inner(reader="def read_notes(repo):\n    raise OSError('the app is away')")
     out = w.run(Model())
     assert "app rows inner-work: OSError: the app is away" in out["error"] and not from_app(w)
 
@@ -164,7 +164,7 @@ def test_a_row_saved_as_his_entry_is_found_as_the_entry_alone(inner):
 
 def test_a_source_read_only_on_request_is_never_read_for_his_rows(inner):
     """It's too big to read before each search, so too big to read hourly: `engram ingest --source` reads it."""
-    w = inner(pack_tail=reader() + "\npack.on_request = frozenset({'notes'})")
+    w = inner(reader=reader(), settings='on_request = ["notes"]\n')
     w.run(Model())
     assert from_app(w) and not [e for e in w.events() if "notes" in str(e.fm.get("source", ""))]
 
@@ -175,7 +175,7 @@ def test_his_rows_in_a_source_read_only_on_request_stay_in_its_index(inner):
     from engram import ingest
     from engram.index import open_index
     from engram.paths import index_path
-    w = inner(pack_tail=reader() + "\npack.on_request = frozenset({'notes'})")
+    w = inner(reader=reader(), settings='on_request = ["notes"]\n')
     w.run(Model())
     ingest.asked(D, ["notes"])
     with contextlib.closing(open_index(index_path(D), readonly=True)) as idx:

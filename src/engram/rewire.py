@@ -396,7 +396,7 @@ def check(repo: Path, run: Path, canon: Path = CANON, design: tuple[str, ...] = 
         conf = config.parse_record(record_toml(repo).read_text(), RECORD_TOML)
     except config.ConfigError as e:
         return {"ok": False, "problems": problems + [str(e)], "drift": []}
-    if (repo / pack.DIR / "__init__.py").exists():
+    if (repo / pack.DIR / pack.SETTINGS).exists():
         try:
             pack.load_dir("rewire_check", repo / pack.DIR)
         except Exception as e:  # any failure to import is the pack's

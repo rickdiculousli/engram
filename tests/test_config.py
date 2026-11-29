@@ -199,9 +199,11 @@ def test_the_hourly_run_skips_a_repo_whose_config_is_broken_names_it_and_runs_th
 
 
 def test_a_pack_wording_a_call_engram_never_makes_or_missing_words_a_switch_needs_does_not_load(env, garden, tmp_path):
-    for name, prompts in (("typo", '{"file": "x", "flie": "y"}'), ("plain", '{"file": "x"}')):
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "__init__.py").write_text(f"from engram.pack import Pack\npack = Pack(prompts={prompts})\n")
+    for name, prompts in (("typo", ("file", "flie")), ("plain", ("file",))):
+        (tmp_path / name / "prompts").mkdir(parents=True)
+        (tmp_path / name / "pack.toml").write_text("")
+        for p in prompts:
+            (tmp_path / name / "prompts" / f"{p}.txt").write_text("x")
     (env["tmp"] / "config.toml").write_text(f'[domains.garden]\nrepo = "{garden}"\npack = "{tmp_path / "typo"}"\n')
     assert "flie" in pack.problem("garden")
     (env["tmp"] / "config.toml").write_text(f'[domains.garden]\nrepo = "{garden}"\npack = "{tmp_path / "plain"}"\n')

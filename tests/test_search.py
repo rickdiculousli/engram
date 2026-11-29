@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from conftest import NOTES_PACK, git, make_repo, health
+from conftest import git, make_repo, health, write_pack
 from engram import config, evalset, ingest, search, usage
 from engram.cli import main
 from engram.index import cut, open_index
@@ -145,17 +145,20 @@ def test_ingest_twice_changes_nothing(medical, env):
 
 
 CURRENT = """
-from engram.pack import Current
-pack.current = Current(entity_kind="med-change", entity_prefix="med", detail="dose", statuses=("taking", "stopped"),
-                       group="medications", sections=("medications", "stopped"))
+[current]
+entity_kind = "med-change"
+entity_prefix = "med"
+detail = "dose"
+statuses = ["taking", "stopped"]
+group = "medications"
+sections = ["medications", "stopped"]
 """
 
 
 @pytest.fixture
 def entries(env):
     """A record whose entries are indexed as themselves, with where things stand and ways in drawn from them."""
-    (env["tmp"] / "pack").mkdir()
-    (env["tmp"] / "pack/__init__.py").write_text((NOTES_PACK / "__init__.py").read_text() + CURRENT)
+    write_pack(env["tmp"] / "pack", CURRENT)
     toml = ('[domain]\nname = "medical"\nevents_dir = "events"\n[index]\nevents = true\nexclude = ["events/"]\n'
             '[about]\nprefixes = ["series", "story"]\n[ways.treatment]\nentities = "med-change"\nseries_about = true\n')
     repo = make_repo(env["tmp"] / "med", {".engram/engram.toml": toml, "notes/plan.md": "# Plan\n\nWalk daily.\n"})

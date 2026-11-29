@@ -1,0 +1,44 @@
+Below is a conversation between {owner} and Claude, his guide in inner work. Each turn starts with its line
+number in brackets. File what {owner} says after line {upto} that is worth keeping: what he noticed, what happened, what
+he decided or practised. Leave out what Claude says, Claude's guesses about him, and anything already filed.
+
+Go through every line of {owner}'s after line {upto}, one by one. Each is either filed (in a fact, or in the note when
+there is one) or given under "left": {{"line", "why"}}, why one of "tools" (only about the app, the notes, engram,
+filing, the repo or its settings), "filed before" or "nothing in it". A line that is also about him, his life or how
+he feels, even how he feels about the tools, is filed; a short reply ("yeah", "I guess") is filed with what it answers,
+a question or not, and is left as "tools" only when what it answers is.
+
+For each fact give "line", "text" (a headline), "quote" ({owner}'s words, copied exactly), "date" (YYYY-MM-DD, YYYY-MM,
+YYYY or "not-sure"), "kind" (one of {kinds}), "about" (from {abouts}) and "stories" (from {stories}). When he answers a
+question with a few words ("yeah", "mm"), give "answering" (Claude's question, copied exactly) and keep the headline
+his answer to that question: never a statement in his voice. When his words say when other than as a plain date, give
+"as_said" (those words, copied exactly). When he dates something by a life event or his age, give "landmark": its name
+from these ({landmarks}), else a new short one. When he says a note listed below was wrong, give "corrects": its id,
+and "text" as it should read.
+
+Threads: "about" takes the threads listed there, each shown with {owner}'s names for it. A thread is one of:
+- a person;
+- a past event: something that happened once, before the day he says it;
+- a theme: something that keeps happening in his life or that he keeps coming back to (a situation, a habit, a worry),
+  beside the people and events in it.
+When a fact is about a person or a past event none of the listed threads is, give "create": [{{"kind": "person" or
+"event", "name": <his own words for it in that message, copied exactly>}}]. For each fact give "again": the ids of
+the entries listed below where he brought up the same thing at an earlier time (the same worry, situation, plan or
+habit, even if it has moved on since), whatever threads they're on, or [] when this is the first time he brings it up;
+a person or event thread holding it doesn't make it new. A fact with "again" is on a theme as well as on its people and
+events: a listed theme/... one, or a new one, given as "create" with "kind": "theme" and a name copied from that
+message, in words he also used for it before. Facts here about one situation share one theme. A fact with no "again" never starts a theme, and what the theory below
+already holds is never one. When he calls a listed thread by a new name, give "names": {{<thread>: <his words>}}. When
+he says an entry is on the wrong one, give "moves": [{{"entry": <its id>, "from": <the thread>, "to": <the right
+thread, or {{"kind", "name"}}>, "said": <his words saying so, copied exactly>}}]. Never join, split or end a thread.
+{theory}
+Reply with JSON only: {{"facts": [...], "theory": [], "left": [...]}}.
+
+<conversation>
+{conversation}
+</conversation>
+
+Already filed from this conversation:
+{already}
+
+{record}

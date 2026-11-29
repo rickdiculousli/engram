@@ -476,6 +476,10 @@ def _value(t, v, path: tuple, bad: list):
         if len(v) != len(args):
             raise _Bad(path, f"is a list of {len(args)}")
         return tuple(_value(a, x, path, bad) for a, x in zip(args, v))
+    if origin is frozenset:
+        if not isinstance(v, list):
+            raise _Bad(path, "is a list")
+        return frozenset(_value(args[0], x, path, bad) for x in v)
     if origin is dict:
         if not isinstance(v, dict):
             raise _Bad(path, "is a table")
@@ -563,6 +567,11 @@ def parse_record(text: str, name: str) -> Record:
     if problems := _check_record(r):
         raise ConfigError(f"{name}: {'; '.join(problems)}")
     return r
+
+
+def parse(cls, p: Path):
+    """Another TOML file engram reads (a pack's `pack.toml`), checked as these two are, as `cls`."""
+    return _build(cls, _toml(_text(p), str(p)), str(p))
 
 
 _read: dict[tuple, tuple] = {}  # what each file, or the box's pair of files, read as last: (stamps, value or error)

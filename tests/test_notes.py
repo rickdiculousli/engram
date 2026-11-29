@@ -297,7 +297,7 @@ def test_a_file_with_no_front_matter_in_the_notes_folder_is_read_whole(inner):
 
 def test_a_return_to_a_chat_whose_note_doesnt_read_makes_no_call_of_any_kind_and_is_renewed_once_mended(inner):
     from inner_work import add
-    w = inner(record=False, pack_tail='pack.prompts["renew"] = "Did {owner} say he\'s still on these?\\n{things}\\n{exchanges}"')
+    w = inner(record=False, prompts={"renew": "Did {owner} say he's still on these?\n{things}\n{exchanges}"})
     add(w, {"title": "Started saying the sentence", "date": "2026-07-01", "kind": "practice", "entity": "the sentence",
             "status": "started", "about": ["practice/the-sentence"], "by": "sam"}, "- Sam: “I'll say the sentence”\n")
     w.chat(1, upto=40)
@@ -320,7 +320,7 @@ def test_a_session_that_files_beside_a_later_one_held_in_the_same_run_is_renewed
     though the later session's note is refused and that one is read again next run."""
     from engram import now
     from inner_work import add, chat_id
-    w = inner(record=False, pack_tail='pack.prompts["renew"] = "Did {owner} say he\'s still on these?\\n{things}\\n{exchanges}"')
+    w = inner(record=False, prompts={"renew": "Did {owner} say he's still on these?\n{things}\n{exchanges}"})
     add(w, {"title": "Started saying the sentence", "date": "2026-07-01", "kind": "practice", "entity": "the sentence",
             "status": "started", "about": ["practice/the-sentence"], "by": "sam"}, "- Sam: “I'll say the sentence”\n")
     still, work = "I'm still saying the sentence at dinner.", "today I want to talk about work."
@@ -516,7 +516,7 @@ def test_a_line_of_the_owners_is_kept_whole_however_long(inner):
 def test_31_a_pack_with_no_note_settings_writes_nothing_and_leaves_the_summaries(inner):
     """True today: no repo has note settings engram reads."""
     text = (SAMPLE / ".engram/engram.toml").read_text()
-    w = inner(toml=text[:text.index("[notes]")] + text[text.index("[threads]"):], pack_tail='pack.prompts.pop("note")')
+    w = inner(toml=text[:text.index("[notes]")] + text[text.index("[threads]"):], prompts={"note": None})
     summaries = summarize.store_dir(D)
     before = sorted((p.name, p.read_bytes()) for p in summaries.glob("*.json")) if summaries.exists() else []
     w.chat(1, upto=40)

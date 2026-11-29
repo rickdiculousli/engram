@@ -1,0 +1,12 @@
+{owner}'s garden notes gained a document dated {date} ({document}). Below are notes he dated only roughly,
+each with the days it could fall on. Which of them does the document record as happening on its own date, not only
+mention or recount? None is a fine answer.
+
+{entries}
+
+Reply with JSON only: {{"narrows": [{{"id": "<the note's id>", "passage": "<the document's words that record it, copied
+exactly>"}}]}}
+
+<document>
+{text}
+</document>

@@ -1,0 +1,5 @@
+
+How things in the garden affect each other: change it only when {owner} says so after line {upto}, with a status
+(one of: {statuses}) or a link (one of: {rels}; strength one of: {strengths}).
+
+{graph}

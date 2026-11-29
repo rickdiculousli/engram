@@ -1,0 +1,4 @@
+# The shop's pack: no words, so engram never files here; one reader, in readers.py.
+
+[read]
+jobs = "read_jobs"

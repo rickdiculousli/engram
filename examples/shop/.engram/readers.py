@@ -1,9 +1,10 @@
 """The shop's pack: the smallest that reads a tool's rows. Its tool writes `jobs.jsonl` and answers what it computes,
-engram finds a job by its name or client, and with no `file` words engram never files here."""
+engram finds a job by its name or client (pack.toml names the reader), and with no `file` words engram never files
+here."""
 import json
 from pathlib import Path
 
-from engram.pack import Doc, Pack, Source, Way
+from engram.pack import Doc, Source, Way
 
 
 def read_jobs(repo: Path) -> Source:
@@ -16,6 +17,3 @@ def read_jobs(repo: Path) -> Source:
                         pointer=f"{repo}/jobs.jsonl:{n}", date=job["since"]))
         ways.append(Way("job", job["id"], [job["job"], job["client"]], [ref]))
     return Source(docs, ways=ways)
-
-
-pack = Pack(read={"jobs": read_jobs})

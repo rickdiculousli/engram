@@ -5,33 +5,52 @@ from pathlib import Path
 
 import pytest
 
-from conftest import PAGE_MD, NOTES_PACK, REWIRE, git, make_repo, health
+from conftest import PAGE_MD, NOTES_PACK, REWIRE, git, make_repo, health, write_pack
 from engram import config, hourly, pack, search, setup
 from engram.cli import main
+
+NOTE_WORDS = [f.stem for f in (NOTES_PACK / "prompts").glob("*.txt")]
 
 
 def notes_repo(path, name="notes"):
     """A record whose `.engram/` is the notes pack, committed."""
+    own = {f".engram/{f.relative_to(NOTES_PACK)}": f.read_text() for f in [NOTES_PACK / "pack.toml", *(NOTES_PACK / "prompts").glob("*")]}
     repo = make_repo(path, {".engram/engram.toml": f'[domain]\nname = "{name}"\nevents_dir = "events"\n' + REWIRE,
-                            ".engram/README.md": PAGE_MD, ".engram/__init__.py": (NOTES_PACK / "__init__.py").read_text()})
+                            ".engram/README.md": PAGE_MD, **own})
     return repo, git(repo, "rev-parse", "HEAD").strip()
 
 
 @pytest.mark.fast
 def test_a_pinned_commit_loads_read_only_and_the_working_tree_never_runs(env):
     repo, sha = notes_repo(env["tmp"] / "notes")
-    (repo / ".engram/__init__.py").write_text("raise SystemExit('the working tree ran')\n")  # inert until committed and pinned
+    (repo / ".engram/prompts/file.txt").write_text("the working tree's words")  # inert until committed and pinned
     env["set_repo"]("notes", repo, pack=sha)
     p = pack.load("notes")
     assert p.prompts["file"].startswith("Below is a conversation") and pack.problem("notes") is None
     dest = env["data"] / "packs/notes" / sha
-    assert (dest / "__init__.py").exists() and not (dest / "__init__.py").stat().st_mode & stat.S_IWUSR
+    assert (dest / "pack.toml").exists() and not (dest / "prompts/file.txt").stat().st_mode & stat.S_IWUSR
     assert pack.extract("notes", repo, sha) == dest  # extracted once
+
+
+@pytest.mark.fast
+def test_a_pack_is_its_settings_and_each_prompt_its_files_bytes(tmp_path):
+    from engram import now
+    words = {"theory": "How it works, {owner}:\n", "file": "File it\n\nthen stop", "verify": "Déjà vu — “quoted” {owner}"}
+    write_pack(tmp_path / "p", 'kinds = ["visit"]\n[current]\nentity_kind = "med-change"\nstatuses = ["on", "off"]\n'
+               '[current.repeats]\non = ["on"]\n[current.starts]\nseries = ["visit", ["call", "visit"]]\n'
+               '[current.name_forms]\nstrip = \'(?i)\\b\\d+\\s*mg\\b\'\ndrop = ["cream"]\n', words)
+    p = pack.load_dir("p", tmp_path / "p")
+    assert {k: p.prompts[k] for k in words} == words  # a final newline kept or absent, other characters as written
+    assert p.kinds == ("visit",) and p.current.repeats == {"on": {"on"}} and p.current.starts == {"series": ("visit", ("call", "visit"))}
+    assert now.name_forms("Zorvane 10 MG (zorvanol) cream", p.current) == [
+        {"zorvane 10 mg (zorvanol) cream", "zorvane 10 mg", "zorvanol"}, {"zorvane (zorvanol) cream", "zorvane", "zorvanol"},
+        {"zorvane (zorvanol)", "zorvane", "zorvanol"}]
 
 
 def test_the_pack_tree_covers_the_packs_own_files_and_nothing_else_in_engram(env):
     repo, sha = notes_repo(env["tmp"] / "notes")
-    own = subprocess.run(["git", "-C", str(repo), "mktree"], input=f"100644 blob {git(repo, 'rev-parse', f'{sha}:.engram/__init__.py').strip()}\t__init__.py\n",
+    at = lambda rel: git(repo, "rev-parse", f"{sha}:.engram/{rel}").strip()
+    own = subprocess.run(["git", "-C", str(repo), "mktree"], input=f"100644 blob {at('pack.toml')}\tpack.toml\n040000 tree {at('prompts')}\tprompts\n",
                          capture_output=True, text=True, check=True).stdout.strip()
     assert pack.tree(repo, sha) == own  # git's own id for the pack's files alone
     for rel, text in {".engram/README.md": "## Jobs\n1. **New.** \"x\"\n", ".engram/specs/a.md": "---\nstatus: open\n---\n# A\n",
@@ -59,10 +78,7 @@ def test_a_pin_extracts_inside_another_repos_git_hook(env, monkeypatch):
 
 def test_a_broken_pack_is_its_domains_alone_and_says_why(env, tmp_path):
     good, sha = notes_repo(tmp_path / "good")
-    bad = tmp_path / "bad-pack"
-    shutil.copytree(NOTES_PACK, bad)
-    (bad / "__init__.py").write_text((bad / "__init__.py").read_text().replace("from engram.pack import Pack",
-                                                                            "from engram.pack import Pack\nfrom engram import capture"))
+    bad = write_pack(tmp_path / "bad-pack", '[read]\nrows = "rows"\n', readers="from engram import capture\n\n\ndef rows(repo):\n    pass\n")
     env["set_repo"]("notes", good, pack=sha)
     env["set_repo"]("other", make_repo(tmp_path / "other", {".engram/engram.toml": '[domain]\nname = "other"\n'}), pack=bad)
     assert pack.load("other") is pack.NONE and "engram.capture" in pack.problem("other")
@@ -80,7 +96,7 @@ def test_a_pin_the_repo_lacks_stops_only_filing_and_shows_at_session_start(env, 
     assert "its pack didn't load" in hourly.session_start({"cwd": str(repo)})
 
 
-ROWS_PACK = '''from engram.pack import Doc, Link, Pack, Source, Way
+ROWS = '''from engram.pack import Doc, Link, Source, Way
 
 
 def rows(repo):
@@ -96,9 +112,10 @@ def loose(repo):
                        pointer=str(repo))])
 
 
-pack = Pack(read={"views": rows, "loose": loose}, on_request=frozenset({"loose"}), summary_rules=("g1", "\\nRULES {owner}\\n", "AUDIT\\n"),
-            health=lambda repo: "rows newer than this pack" if (repo / "NEWER").exists() else None)
+def health(repo):
+    return "rows newer than this pack" if (repo / "NEWER").exists() else None
 '''
+ROWS_TOML = 'on_request = ["loose"]\nsummary_rules = "g1"\nhealth = "health"\n[read]\nviews = "rows"\nloose = "loose"\n'
 
 
 def test_a_pack_reads_what_core_cant_and_core_indexes_it_like_any_source(env, tmp_path, capsys):
@@ -107,8 +124,8 @@ def test_a_pack_reads_what_core_cant_and_core_indexes_it_like_any_source(env, tm
     from engram.paths import index_path
     repo = make_repo(tmp_path / "garden", {".engram/engram.toml": '[domain]\nname = "garden"\n[index]\nspines = ["beds/"]\n',
                                            "beds/beds/plan.md": "# Plan\nWhere the beds go.\n"})
-    (tmp_path / "rows-pack").mkdir()
-    (tmp_path / "rows-pack/__init__.py").write_text(ROWS_PACK)
+    write_pack(tmp_path / "rows-pack", ROWS_TOML, {n: None for n in NOTE_WORDS} | {"summary_rules": "\nRULES {owner}\n",
+                                                                                  "summary_audit": "AUDIT\n"}, ROWS)
     env["set_repo"]("garden", repo, pack=tmp_path / "rows-pack")
     cli.main(["ingest", "--repo", "garden"])
     idx = open_index(index_path("garden"), readonly=True)
@@ -149,3 +166,4 @@ def test_the_example_shop_is_read_through_its_pack_and_never_filed_for(env, tmp_
     assert hits and hits[0]["ref"] == "jobs.jsonl#oak-table"
     with pytest.raises(SystemExit, match="can't file"):
         setup.setup(shop)
+

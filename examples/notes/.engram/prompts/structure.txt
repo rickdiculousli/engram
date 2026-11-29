@@ -1,0 +1,10 @@
+{owner} agreed at line {line} to change how the garden's things affect each other. Write the change as
+operations (rels: {rels}; strengths: {strengths}; statuses: {statuses}; stories: {stories}).
+
+{graph}
+
+Already run: {ran}
+
+<conversation>
+{conversation}
+</conversation>

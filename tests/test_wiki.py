@@ -30,41 +30,39 @@ PAGE = """<html><head><title>Habits stick by cue</title><style>p {color: red}</s
 <p>Missing a single day did not reset the habit.</p><script>track()</script></body></html>"""
 
 
-PACK = '''from engram.pack import Pack
-
-FILE = """{owner} talks about essays. File each thought of {owner}'s own after line {upto} as a spark: give "line",
+WORDS = {}
+WORDS["file"] = """{owner} talks about essays. File each thought of {owner}'s own after line {upto} as a spark: give "line",
 "text", "quote", "date" and "kind" (one of {kinds}).
 <conversation>
 {conversation}
 </conversation>
 {already} {record}"""
 
-VERIFY = """Which of these does a record already state? {candidates}"""
+WORDS["verify"] = """Which of these does a record already state? {candidates}"""
 
-COMPILE = """Source {title} by {by} ({kind}): {text}
+WORDS["compile"] = """Source {title} by {by} ({kind}): {text}
 Concepts: {concepts}
 Pillars: {pillars}"""
 
-POST = """Post {title} ({path}): {text}
+WORDS["compile_post"] = """Post {title} ({path}): {text}
 Concepts: {concepts}
 Pillars: {pillars}"""
 
-SPARK = """Spark: {text}
+WORDS["compile_spark"] = """Spark: {text}
 Concepts: {concepts}"""
 
-HEALTH = """Concepts: {concepts}
+WORDS["health"] = """Concepts: {concepts}
 Sparks: {sparks}"""
 
-pack = Pack(prompts={"file": FILE, "verify": VERIFY, "record": "{entries}", "compile": COMPILE, "compile_post": POST,
-                     "compile_spark": SPARK, "health": HEALTH},
-            kinds=("spark",))
-'''
+WORDS["record"] = "{entries}"
 
 
 @pytest.fixture
 def area(env, tmp_path):
-    (tmp_path / "pack").mkdir()
-    (tmp_path / "pack/__init__.py").write_text(PACK)
+    (tmp_path / "pack/prompts").mkdir(parents=True)
+    (tmp_path / "pack/pack.toml").write_text('kinds = ["spark"]\n')
+    for name, text in WORDS.items():
+        (tmp_path / f"pack/prompts/{name}.txt").write_text(text)
     repo = make_repo(tmp_path / "essays", {".engram/engram.toml": TOML, ".engram/README.md": PAGE_MD,
                                            "drafts/streaks.md": "title: Streaks\n___\nA streak is a story we tell.\n",
                                            "posts/cues.md": "title: Cues\n___\nCues beat willpower.\n"})

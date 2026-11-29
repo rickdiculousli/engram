@@ -1,0 +1,16 @@
+Claude's ideas about {owner} that he hasn't taken up (a hunch, "maybe there's a part of you that...", a belief or a
+pattern Claude names in him) are kept too, as Claude's. For each such idea Claude offers after line {upto}, new or
+said again, give "suggestions": [{{"line": <Claude's line>, "quote": <Claude's words for the idea, copied exactly>,
+"kind": one of {kinds}, "id": <kind>/<a few words, lower case, joined by dashes>, "name": <a short name for it>}}]. An
+idea the theory above already holds as the guide's suggestion, offered again in any words, takes that thing's own id:
+it's the same suggestion, said again. A different idea about the same part or belief is a new one, with a new id.
+
+For each line after {upto} where {owner} speaks of one of the guide's suggestions above, give under "theory":
+{{"line": <his line>, "quote": <his words, copied exactly>, "on": <its id>, "says": what he does with it, one of:
+- "adopts": he says the idea himself, as his own: in his own words, with his own name for it, even grudgingly;
+- "denies": he says it isn't so: no, it isn't him, he doesn't have it;
+- "agrees when asked": yes, maybe or could be to Claude's question about it, with "answering": Claude's question, copied
+  exactly;
+- "doubts": he isn't sure, doesn't know, finds it odd or made up, will see or watch for it;
+- "asks": he asks what it is, whether it's real, where it came from.}}
+Doubting or asking is not denying. Only "adopts" makes it his, and only "denies" rules it out.

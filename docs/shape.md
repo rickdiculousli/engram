@@ -99,13 +99,13 @@ Everything engram and its weekly pass keep in a repo, and nothing else, except t
 |---|---|---|---|
 | `README.md` | the one page: Jobs, Decisions, Design (if any), and how the weekly pass may change the repo | rewiring, from [`page.md`](../skills/engram-rewire/page.md); the agent when the owner decides | rewiring and its drift check (Jobs), the weekly pass (Jobs and rules), agents |
 | `engram.toml` | the record's data, its rewiring (`[rewire]`, `[departures]`), `[refine] paused` | rewiring, `engram exclude`, the agent | every command |
-| `__init__.py`, `tests/` | the pack (below) | the agent, in a release | engram at the pinned commit |
+| `pack.toml`, `prompts/`, `readers.py`, `tests/` | the pack (below) | the agent, in a release | engram at the pinned commit |
 | `hooks/` | git's pre-commit: `engram lint` ([data model](data-model.md#the-pre-commit)) | `engram setup` | git |
 | `specs/` | the weekly pass's proposals, one file each | the weekly pass | its page, the owner's sessions |
 
 ## A pack
 
-What makes engram speak an area's language, kept in the area's own repo in `.engram/` with its `engram.toml`, so it's versioned and pushed with the record it describes. `engram.toml` is the record's data (kinds, link families, nodes, lenses, ways in, people); the pack is the area's words and a few small functions ([technical](technical.md#packs)):
+What makes engram speak an area's language, kept in the area's own repo in `.engram/` with its `engram.toml`, so it's versioned and pushed with the record it describes. `engram.toml` is the record's data (kinds, link families, nodes, lenses, ways in, people); the pack is the area's words: its settings in `pack.toml`, each model call's words in a file of its own under `prompts/`, and Python only for what engram can't read itself, in `readers.py` ([technical](technical.md#packs)):
 - **What's worth writing down,** in the words of each model call engram makes there: the filer, the repeat check, the theory revision and the evidence re-check, the record summaries, the compiler (for a source, a post and a spark) and the wiki's health check; and the entry kinds the filer may write. An area with no filing words is searched, never filed for.
 - **What "where things stand" follows:** which entries change a thing, which of their statuses mean still going and which stopped, whether a name is kept whole, what a followed thing must name to be followed, which threads have a status, the sections they show in, what counts as upcoming, the people seen, and how the area's names are said.
 - **What engram can't read itself,** read by the pack: rows the area's own tools keep, or text outside git, given to engram as records with their links and ways in; where the record names a kind for them, what the owner typed in his own app is saved as his entries.

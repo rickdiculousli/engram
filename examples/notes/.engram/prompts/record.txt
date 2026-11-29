@@ -1,0 +1,8 @@
+Notes dated within {window} days of the days spoken on ({span}){titles}:
+{entries}
+
+Where things stand:
+{standing}
+
+Search hits:
+{hits}

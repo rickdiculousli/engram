@@ -4,26 +4,34 @@ from datetime import date
 
 import pytest
 
-from conftest import NOTES_PACK, PAGE_MD, REWIRE, git, make_repo
+from conftest import PAGE_MD, REWIRE, git, make_repo, write_pack
 from engram import capture, now
 from engram.cli import main
 from engram.store import Store
 
 CURRENT = """
-from engram.pack import Current
-pack.current = Current(entity_kind="med-change", entity_prefix="med", detail="dose", statuses=("taking", "stopped"),
-                       repeats={"taking": {"taking"}, "stopped": {"stopped"}}, groups={"supplement": "supplements"},
-                       group="medications", sections=("medications", "supplements", "stopped"), ahead=("visit",))
-pack.prompts["renew"] = "Did {owner} say he's still on these?\\n{things}\\n{exchanges}"
+[current]
+entity_kind = "med-change"
+entity_prefix = "med"
+detail = "dose"
+statuses = ["taking", "stopped"]
+group = "medications"
+sections = ["medications", "supplements", "stopped"]
+ahead = ["visit"]
+[current.repeats]
+taking = ["taking"]
+stopped = ["stopped"]
+[current.groups]
+supplement = "supplements"
 """
+RENEW = {"renew": "Did {owner} say he's still on these?\n{things}\n{exchanges}"}
 TOML = '[domain]\nname = "notes"\nevents_dir = "events"\n[about]\nprefixes = ["series", "story"]\n'
 
 
 @pytest.fixture
 def quiet(env):
     """A supplement started in March and not mentioned since, and a medication started in October."""
-    (env["tmp"] / "pack").mkdir()
-    (env["tmp"] / "pack/__init__.py").write_text((NOTES_PACK / "__init__.py").read_text() + CURRENT)
+    write_pack(env["tmp"] / "pack", CURRENT, RENEW)
     repo = make_repo(env["tmp"] / "notes", {".engram/engram.toml": TOML})
     st = Store(repo)
     n = iter(range(10, 99))

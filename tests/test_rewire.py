@@ -162,8 +162,8 @@ def test_check_passes_a_sound_proposal_and_fails_each_planted_defect(tmp_path):
         ["job 'plan the beds' quotes none of the owner's words"]
     assert problems_after(".engram/README.md", "what I picked and when", "quotes a secret")[0].startswith("job 'keep")
     assert problems_after(".engram/engram.toml", "[rewire]", "[rewire")[0].startswith(".engram/engram.toml doesn't load")
-    assert problems_after(".engram/__init__.py", "pack = Pack(", "pack = None and Pack(") == \
-        [".engram/ doesn't load as a pack: .engram/__init__.py sets no `pack = Pack(...)`".replace(".engram/__init__.py", str(repo / ".engram/__init__.py"))]
+    assert problems_after(".engram/pack.toml", "# The notes", 'kinds = "note"\n# The notes') == \
+        [f".engram/ doesn't load as a pack: {repo / '.engram/pack.toml'}: kinds is a list"]
     assert problems_after(".engram/engram.toml", '"aggregate"', '"vibes"')[0].startswith("kind of ask 'harvest so far': axis 'vibes'")
     assert problems_after(".engram/engram.toml", 'piece = "Current"', 'piece = "Dashboard"') == \
         ["kind of ask 'harvest so far': piece 'Dashboard' is no anchor in the canon"]

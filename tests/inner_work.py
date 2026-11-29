@@ -210,13 +210,16 @@ def zone():
 def inner(env, monkeypatch, zone):
     """Makes a copy of the sample record, committed and pushed to a bare remote, set up for filing in the owner's zone,
     with the given chats (by number) to read; `record=False` keeps only `.engram/`, an empty record, `toml` replaces its
-    engram.toml and `pack_tail` is code added to its pack. The box's config names the owner's zone."""
+    engram.toml, `prompts` are laid over its pack's words (None drops one) and `reader` is a reader `read_notes`
+    added to its pack, for the source `notes`, with
+    `settings` put first in its pack.toml. The box's config names the owner's zone."""
     box = env["tmp"] / "xdg/engram/config.toml"
     box.write_text(box.read_text() + f'zone = "{ZONE}"\n')
     # the hourly run summarizes the notes it writes, and the model gives none
     monkeypatch.setattr("engram.recsum._ask", lambda prompt, system: (json.dumps({"summaries": []}), 0.0))
 
-    def make(*chats: int, record: bool = True, toml: str | None = None, pack_tail: str = "") -> Inner:
+    def make(*chats: int, record: bool = True, toml: str | None = None, prompts: dict | None = None, reader: str = "",
+             settings: str = "") -> Inner:
         tmp = env["tmp"]
         repo = tmp / "repos/inner-work"
         shutil.copytree(SAMPLE, repo, ignore=shutil.ignore_patterns("__pycache__"))
@@ -226,8 +229,13 @@ def inner(env, monkeypatch, zone):
                     shutil.rmtree(p) if p.is_dir() else p.unlink()
         if toml is not None:
             (repo / ".engram/engram.toml").write_text(toml)
-        if pack_tail:
-            (repo / ".engram/__init__.py").write_text((repo / ".engram/__init__.py").read_text() + "\n" + pack_tail + "\n")
+        for name, text in (prompts or {}).items():
+            f = repo / f".engram/prompts/{name}.txt"
+            f.unlink() if text is None else f.write_text(text)
+        if reader:
+            (repo / ".engram/readers.py").write_text((repo / ".engram/readers.py").read_text() + "\n\n" + reader + "\n")
+            f = repo / ".engram/pack.toml"
+            f.write_text(settings + f.read_text().replace('gym = "read_gym"\n', 'gym = "read_gym"\nnotes = "read_notes"\n'))
         (repo / ".claude").mkdir()
         (repo / ".claude/settings.json").write_text('{\n    "hooks": {}\n}\n')
         remote = tmp / "remote.git"

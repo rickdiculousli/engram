@@ -85,11 +85,18 @@ def chain_id(e, cur: pack.Current) -> str:
 
 
 def name_forms(name: str, cur: pack.Current) -> list[set[str]]:
-    """An entity name's forms, strictest first: the pack's, else the name as written."""
-    if cur.name_forms:
-        return cur.name_forms(name)
-    n = " ".join(name.lower().split())
-    return [{n}, {n}, {n}]
+    """An entity name's forms, strictest first: as written (whole, the part before a bracket, each bracketed part);
+    with the pack's pattern cut out ("Pataday 0.7%" -> "pataday"); with its words dropped too ("ketotifen eye drops" ->
+    "ketotifen"). A pack that names no forms: the name as written, at every step."""
+    if not (f := cur.name_forms):
+        n = " ".join(name.lower().split())
+        return [{n}, {n}, {n}]
+    name = " ".join(str(name).lower().replace("’", "'").replace("®", "").replace("™", "").split())
+    parts = {name, name.split("(")[0].strip(), *re.findall(r"\(([^)]*)\)", name)}
+    parts = {p.strip(" ,;-") for p in parts if p.strip(" ,;-")}
+    bare = {" ".join(re.sub(f.strip, " ", p).split()) if f.strip else p for p in parts}
+    core = {" ".join(w for w in b.split() if w not in f.drop) for b in bare}
+    return [parts, bare - {""}, core - {""}]
 
 
 def _entities(st: Store, cur: pack.Current) -> list:

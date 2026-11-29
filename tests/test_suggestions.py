@@ -426,12 +426,11 @@ def test_the_theory_is_read_only_where_its_words_or_kinds_are(env, monkeypatch):
     """A record with no theory words and no kinds of its own files and prints where things stand without reading the
     theory more than `engram now`'s one read of its Discoveries."""
     from test_now import CURRENT, TOML  # noqa: F401
-    from conftest import NOTES_PACK
+    from conftest import write_pack
     reads = []
     real = theory.load
     monkeypatch.setattr(theory, "load", lambda *a, **k: reads.append(1) or real(*a, **k))
-    (env["tmp"] / "pack").mkdir()
-    (env["tmp"] / "pack/__init__.py").write_text((NOTES_PACK / "__init__.py").read_text() + CURRENT)
+    write_pack(env["tmp"] / "pack", CURRENT)
     repo = make_repo(env["tmp"] / "notes", {".engram/engram.toml": TOML})
     env["set_repo"]("notes", repo, pack=env["tmp"] / "pack")
     from engram import now

@@ -18,6 +18,19 @@ REWIRE = f'\n[rewire]\nat = "{jobs_id(jobs_section(PAGE_MD.encode()))}"\n'
 GIT_LOCAL = subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True).stdout.split()
 
 
+def write_pack(path: Path, toml: str = "", prompts: dict[str, str | None] | None = None, readers: str = "") -> Path:
+    """A pack in `path`: the notes pack's words, `toml` its settings, `prompts` laid over them (None drops one) and
+    `readers` its readers.py."""
+    shutil.copytree(NOTES_PACK / "prompts", path / "prompts", dirs_exist_ok=True)
+    (path / "pack.toml").write_text(toml)
+    for name, text in (prompts or {}).items():
+        f = path / "prompts" / f"{name}.txt"
+        f.unlink() if text is None else f.write_text(text)
+    if readers:
+        (path / "readers.py").write_text(readers)
+    return path
+
+
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
 

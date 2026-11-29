@@ -1,0 +1,9 @@
+Does this note {rel} this idea about the garden? Reply yes or no alone.
+
+{target}
+
+The passage at issue: {passage}
+
+<record>
+{record}
+</record>

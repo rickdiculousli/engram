@@ -1,0 +1,16 @@
+Below is every statement {owner} has made about himself, each with the beliefs it is linked to, and the beliefs,
+each with what it sits under. Read them all at once and propose, by what each statement means, not by shared words:
+- "links": a statement to a belief it expresses that it isn't linked to yet, {{"from": <the statement's id>, "to": <a
+  belief's id>, "loose": true where it fits only in part}};
+- "beliefs": a new belief for statements that say the same thing and fit none below, {{"id": "belief/<a few words,
+  lower case, joined by dashes>", "name": <one of his statements, or the words of it that say the belief, copied
+  exactly>, "from": <that statement's id>}}, with a link from each statement that expresses it;
+- "under": a belief that sits under a broader one, {{"from": <the narrower>, "to": <the broader>}}; a broader one may
+  be new, named in your words.
+Never remove a link or a belief. Reply with JSON only: {{"beliefs": [...], "links": [...], "under": [...]}}.
+
+Statements:
+{statements}
+
+Beliefs:
+{beliefs}

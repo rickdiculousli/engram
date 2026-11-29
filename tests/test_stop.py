@@ -164,6 +164,7 @@ def test_a_stopped_hourly_run_ends_every_call_in_every_thread_and_what_it_starte
         [("file", 1, 0.01)] * 2 + [("summary", 0, llm.CAP)] * len(calls)  # no call of a later step started
     with contextlib.closing(capture.db()) as c:
         assert {s for (s,) in c.execute("SELECT session FROM filed")} == {"s1", "s2"}  # filed before the stop
+        assert not c.execute("SELECT * FROM run").fetchall() and "sessions read" not in out  # and it went no further
     assert not list(summarize.store_dir("medical").glob("*.json"))
     r = subprocess.run(CAPTURE_RUN, env={**stand_in["env"], "FAKE_MODE": "ok"}, capture_output=True, text=True, timeout=120)
     assert sorted(p.name for p in summarize.store_dir("medical").glob("*.json")) == ["s1.json", "s2.json"], r.stderr[-800:]
@@ -187,7 +188,7 @@ def test_a_stop_while_a_timed_out_call_is_being_ended_still_ends_everything_it_s
     env = {**stand_in["env"], "FAKE_HANGS": "You file what", "FAKE_STOPS_JOB": "1"}  # the filer's call, in the main thread
     r = subprocess.run([sys.executable, "-c", "from engram import cli, llm; llm.TIMEOUT = 2; cli.main(['capture', 'run'])"],
                        env=env, capture_output=True, text=True, timeout=180)
-    assert r.returncode == 143, r.stdout + r.stderr[-800:]
+    assert r.returncode == 143 and "sessions read" not in r.stdout, r.stdout + r.stderr[-800:]
     calls = stand_in["calls"]()
     assert len(calls) == 1 and not alive(calls)  # the command that ignores SIGTERM got its SIGKILL; no session after
 
@@ -268,6 +269,8 @@ def test_systemd_stopping_the_hourly_run_ends_every_call_and_the_next_run_files_
     calls = stand_in["calls"]()
     assert not alive(calls) and calls == running
     assert [(r["ok"], r["usd"]) for r in llm.calls(job="hourly")] == [(0, llm.CAP)] * len(calls)
+    with contextlib.closing(capture.db()) as c:
+        assert not c.execute("SELECT * FROM run").fetchall()  # it went no further than the stop
     files_both_next(stand_in)
 
 

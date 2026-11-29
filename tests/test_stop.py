@@ -160,10 +160,14 @@ def test_a_stopped_hourly_run_ends_every_call_in_every_thread_and_what_it_starte
     assert job.returncode == {"launchd": 143, "ctrl-c": 130, "hangup": 129}[stop], err[-800:]
     calls = stand_in["calls"]()
     assert not alive(calls) and calls == running  # none started after the stop
-    assert [(r["ok"], r["usd"]) for r in llm.calls(job="hourly", stage="summary")] == [(0, llm.CAP)] * len(calls)
+    assert [(r["stage"], r["ok"], r["usd"]) for r in llm.calls(job="hourly")] == \
+        [("file", 1, 0.01)] * 2 + [("summary", 0, llm.CAP)] * len(calls)  # no call of a later step started
     with contextlib.closing(capture.db()) as c:
         assert {s for (s,) in c.execute("SELECT session FROM filed")} == {"s1", "s2"}  # filed before the stop
-    assert not list(summarize.store_dir("medical").glob("*.json"))  # the next run reads both
+    assert not list(summarize.store_dir("medical").glob("*.json"))
+    r = subprocess.run(CAPTURE_RUN, env={**stand_in["env"], "FAKE_MODE": "ok"}, capture_output=True, text=True, timeout=120)
+    assert sorted(p.name for p in summarize.store_dir("medical").glob("*.json")) == ["s1.json", "s2.json"], r.stderr[-800:]
+    assert len(llm.calls(stage="file")) == 2  # the next run summarizes both and files neither again
 
 
 def test_a_call_past_its_timeout_ends_what_it_started_and_the_run_goes_on_to_the_next_session(world, stand_in):

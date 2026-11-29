@@ -201,7 +201,7 @@ def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, s
     if summaries and not dry_run:  # after the filing, so a session part a note holds is never summarized; without raw
         # transcripts in the index, a session is searchable through its summary
         for d in [*repos, *(n for n, v in config.load().items() if v.summaries and n not in repos)]:
-            got = _step(out, f"summaries {d}", "summary", lambda: summarize.run(d, held=_unfiled(d, repos.get(d), now)))
+            got = _step(out, f"summaries {d}", "summary", lambda: summarize.run(d, unfiled=_unfiled(d, repos.get(d), now)))
             if got and got["stopped"]:
                 _error(out, f"summaries {d} stopped: {got['stopped']}")
             elif got:

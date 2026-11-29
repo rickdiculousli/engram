@@ -931,8 +931,8 @@ def _unreadable(d: config.Domain) -> bool:
 
 
 def run(domain: str | None = None, stems: list[str] | None = None, limit: int | None = None, workers: int = 4,
-        sample: int | None = None, seed: str = "", held: set[str] = frozenset()) -> dict:
-    """Summarize every session whose stored summary is missing or out of date, but for the sessions `held` (the
+        sample: int | None = None, seed: str = "", unfiled: set[str] = frozenset()) -> dict:
+    """Summarize every session whose stored summary is missing or out of date, but for the sessions `unfiled` (the
     hourly run's, which its filer didn't file to their end). A failed call stops the run; the sessions finished
     before it are kept, and the next run picks up the rest. An outage, once the run has stopped, is raised, for its
     caller to stop too. Any other failure past a paid call counts against its session, which after a second on the
@@ -941,7 +941,7 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
     doms = config.load()
     broken = {n for n, d in doms.items() if pack.problem(n) or _unreadable(d)}  # its rules are missing: its sessions wait
     unasked = {n for n, d in doms.items() if vault.unasked(d)}  # a vault's owner turns summaries on; until then none is made
-    todo = [x for x in known_sessions(domain, stems, broken | unasked) if x[0].stem not in held]
+    todo = [x for x in known_sessions(domain, stems, broken | unasked) if x[0].stem not in unfiled]
     if sample:
         todo = sorted(todo, key=lambda x: _sha(seed + x[0].stem))
     counts = {"summarized": 0, "current": 0, "flagged": 0, "stopped": None}

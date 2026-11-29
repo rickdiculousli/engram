@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from engram import capture, hourly, setup
+from engram import capture, hourly, pack, setup
 from engram.paths import data_path
 
 
@@ -413,9 +413,12 @@ def test_a_repair_that_fails_in_another_area_is_one_line_at_the_start_of_a_sessi
     assert start[1:] == [hourly.READ_WHOLE]
 
 
-def test_a_set_up_repo_whose_folder_is_gone_is_left_gone_and_said_once(world, env):
-    other = another_area(world, env)  # its pack narrows, which needs the folder
+def test_a_set_up_repo_whose_folder_is_gone_is_left_gone_and_said_once(world, env, monkeypatch):
+    from conftest import NOTES_PACK
+    shutil.copytree(NOTES_PACK, world["tmp"] / "repos/inner/.engram")
+    other = another_area(world, env, pack=world["tmp"] / "repos/inner/.engram")  # its pack in its folder, as shop's is
     shutil.rmtree(other)
+    monkeypatch.setattr(pack, "_loaded", {})  # a session start is a fresh process
     line = hourly.session_start(world["payload"]).split("\n\n")[0]
     parts = line.removeprefix("engram's background jobs need fixing: ").split(". `engram capture status`")[0].split("; ")
     assert parts[0] == f"inner's folder {other} is gone, and repairing it failed: {setup.GONE}" and len(parts) == 1

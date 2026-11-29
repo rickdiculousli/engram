@@ -209,6 +209,30 @@ def test_a_session_is_summarized_stored_indexed_and_withdrawn_with_its_session(w
     assert not list(data_path("summaries").glob("*/*.json"))
 
 
+def test_engram_summarize_stopped_by_an_outage_makes_what_it_summarized_before_it_searchable(world, monkeypatch):
+    from engram import cli
+    root = world["root"]
+    monkeypatch.setattr(sessions, "ROOT", root)
+    for stem, words in (("m1", "my knee is 6/10 since Tuesday, worse than 2026-10-01"), ("m2", "my elbow clicks")):
+        p = write_session(root, "-Users-x-repos-health-notes", stem, [turn("user", words), reply("Ice tonight.")])
+        os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
+    sessions.ingest(world["doms"], root)
+
+    def fake(prompt, model):
+        if "elbow" in prompt:
+            raise llm.UsageLimit("You've hit your weekly limit")
+        out = json.loads(json.dumps(GOOD))
+        line = int(prompt.split("<<<\n[L")[1].split(" ")[0])
+        out["claims"], out["decisions"], out["filed"] = out["claims"][:1], [], []
+        for item in out["claims"] + out["reported"] + out["complaints"] + out["tenor"]["quotes"]:
+            item["line"] = line
+        return json.dumps(out), 0.001
+    monkeypatch.setattr(summarize, "_claude", fake)
+    with pytest.raises(SystemExit, match="UsageLimit"):
+        cli.main(["summarize", "--workers", "1"])
+    assert any(h["ref"] == "summary:m1" for h in search.search("knee", ["medical"], limit=5))
+
+
 @pytest.mark.fast
 def test_a_failed_call_stops_the_run(world, monkeypatch):
     root = world["root"]

@@ -264,7 +264,7 @@ class Store:
     def _rebase(self) -> str | None:
         """After a rejected push, this repo's commits, merges kept, rebased onto the upstream's: None once done, else why
         not; never over a merge made by hand. A rebase that conflicted is tried again only once the upstream moves or
-        the HEAD it stopped on leaves the branch, so a conflict left for the owner doesn't reset their working tree
+        the HEAD it ran from leaves the branch, so a conflict left for the owner doesn't reset their working tree
         every hour or at every filing."""
         started = False
         try:

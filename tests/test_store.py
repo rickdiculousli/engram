@@ -1211,9 +1211,26 @@ def test_a_conflict_already_recorded_isnt_redone_by_the_next_filing(two_clones, 
     assert w["failure"]()[1] == first and not [a for a in calls if a[0] == "rebase"]
 
 
+def test_a_recorded_conflict_is_tried_again_once_the_head_it_ran_from_leaves_the_branch(two_clones, monkeypatch):
+    w, mine = two_clones, two_clones["mine"]
+    conflicting(w)
+    git(mine, "reset", "-q", "--hard", "HEAD~2")  # the owner drops their conflicting commit and the filing on it
+    (mine / "other.md").write_text("unrelated\n")
+    git(mine, "add", "other.md")
+    git(mine, "commit", "-qm", "unrelated")
+    calls = spy_git(monkeypatch)
+    assert Store(mine).push() and w["failure"]() is None  # the upstream hasn't moved, but HEAD left it: rebased, landed
+    assert [a for a in calls if a[0] == "rebase"]
+    assert git(w["hub"], "log", "--format=%s", "main").split("\n")[:2] == ["unrelated", "theirs"]
+
+
 def test_a_file_whose_name_isnt_utf8_is_named_when_it_conflicts(two_clones):
     w, mine = two_clones, two_clones["mine"]
     name = os.fsdecode(b"caf\xe9.md")
+    try:
+        (mine / name).write_text("mine\n")
+    except OSError as e:  # APFS, say, refuses a name that isn't UTF-8, so no such name reaches git there
+        pytest.skip(f"this file system refuses a name that isn't UTF-8: {e}")
     for side, text in ((mine, "mine\n"), (w["theirs"], "theirs\n")):
         (side / name).write_text(text)
         git(side, "add", name)

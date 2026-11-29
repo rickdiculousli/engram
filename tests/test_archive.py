@@ -5,8 +5,6 @@ import pytest
 
 from engram import archive
 
-pytestmark = pytest.mark.fast
-
 
 def write(p, text, mtime=None):
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -15,6 +13,7 @@ def write(p, text, mtime=None):
         os.utime(p, (mtime, mtime))
 
 
+@pytest.mark.fast
 def test_archive_keeps_new_lines_and_every_version(tmp_path):
     m, db = tmp_path / "mirror", tmp_path / "a.sqlite"
     store = m / "_harness/store/price/yahoo.jsonl"
@@ -42,6 +41,7 @@ def test_archive_keeps_new_lines_and_every_version(tmp_path):
     assert archive.verify(m, db)["missing_files"] == 1
 
 
+@pytest.mark.fast
 def test_backup_keeps_the_newest(tmp_path):
     db = tmp_path / "a.sqlite"
     archive.connect(db).close()

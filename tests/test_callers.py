@@ -4,11 +4,10 @@ import pytest
 from conftest import make_repo
 from engram import callers
 
-pytestmark = pytest.mark.fast
-
 GONE = "_harness/shop/render/oldmap.py"
 
 
+@pytest.mark.fast
 def test_code_prose_and_history_are_told_apart(tmp_path):
     repo = make_repo(tmp_path / "shop", {
         "_harness/shop/flows/scout.py": "from shop.render import away, oldmap\n",
@@ -26,6 +25,7 @@ def test_code_prose_and_history_are_told_apart(tmp_path):
                   ("docs/plan.md", "mention"), ("_harness/runs/2026-09-26/summary.json", "history")}
 
 
+@pytest.mark.fast
 def test_the_deleted_file_itself_is_not_its_own_caller(tmp_path):
     repo = make_repo(tmp_path / "shop", {GONE: '"""python -m shop.render.oldmap ZQX"""\n'})
     assert callers.find([repo], [GONE]) == []

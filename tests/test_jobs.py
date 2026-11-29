@@ -2,9 +2,8 @@ import pytest
 
 from engram import jobs, refine
 
-pytestmark = pytest.mark.fast
 
-
+@pytest.mark.fast
 def test_a_linux_job_is_a_systemd_service_and_timer_that_reads_back(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "KIND", "systemd")
     monkeypatch.setenv("ENGRAM_DATA", str(tmp_path / "my data"))

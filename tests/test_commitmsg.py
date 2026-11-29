@@ -8,8 +8,6 @@ from conftest import git, make_repo
 from engram import commitmsg, figures, fix
 from engram.store import Store
 
-pytestmark = pytest.mark.fast
-
 MONEY = [  # each form, and the value it reads as
     ("$1.5k", "1500", "money"), ("1,500", "1500", "number"), ("1.5k USD", "1500", "money"), ("$1,500", "1500", "money"),
     ("1.5 thousand dollars", "1500", "money"), ("$1.5M", "1500000", "money"), ("1.5 million", "1500000", "scaled"),
@@ -20,12 +18,14 @@ MONEY = [  # each form, and the value it reads as
 ]
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("text,value,kind", MONEY)
 def test_a_money_form_reads_as_its_value(text, value, kind):
     (f,) = figures.figures(text)
     assert f.value == Decimal(value) and f.kind == kind
 
 
+@pytest.mark.fast
 def test_a_range_counts_by_its_parts_and_ids_are_not_figures():
     assert [(f.part, f.value) for f in figures.figures("$1-2M")] == [("1", Decimal("1E+6")), ("2", Decimal("2E+6"))]
     assert figures.figures("Q3 and FY26") == []  # a label, not a figure
@@ -33,6 +33,7 @@ def test_a_range_counts_by_its_parts_and_ids_are_not_figures():
                            "ideas.jsonl:12 https://x.example/a/123 commit 9b1975c0") == []
 
 
+@pytest.mark.fast
 def test_amounts_are_money_and_share_counts_only():
     assert [f.kind for f in figures.amounts("sold 40 shares for $1,200 at 3% of a 6M plan, 3 facts")] == ["shares", "money"]
     assert figures.strip("engram: 3 facts about $1,200 and 40 shares") == "engram: 3 facts about [amount] and [amount]"
@@ -69,6 +70,7 @@ RENEWALS = [("renewals", dict(n=2, session="ab12cd34"), "engram: Sam still on 2 
             ("rows", dict(n=2), "engram: 2 rows Sam typed in an app")]
 
 
+@pytest.mark.fast
 def test_each_template_writes_medicals_message_byte_for_byte():
     assert {name for name, *_ in TODAY + SWEEP + WIKI + RENEWALS} == set(commitmsg.TEMPLATES)
     for name, fields, want in TODAY + SWEEP + WIKI + RENEWALS:
@@ -76,6 +78,7 @@ def test_each_template_writes_medicals_message_byte_for_byte():
     assert commitmsg.message("write", "rec: {kind} on {date}", kind="lab", date="2026-10-03") == "rec: lab on 2026-10-03"
 
 
+@pytest.mark.fast
 def test_an_amount_is_stripped_on_the_hourly_path_and_refused_elsewhere():
     assert commitmsg.message("facts", n="$1,200", session="ab12cd34") == "engram: [amount] facts Sam said in session ab12cd34"
     with pytest.raises(commitmsg.AmountInMessage):
@@ -92,6 +95,7 @@ def rec(tmp_path, env):
 FM = {"kind": "symptom", "date": "2026-10-01", "recorded": "2026-10-01T10:00:00-07:00"}
 
 
+@pytest.mark.fast
 def test_the_store_strips_its_own_message_and_refuses_a_given_one_before_writing(rec):
     st = Store(rec)
     with st.transaction() as tx:
@@ -103,6 +107,7 @@ def test_the_store_strips_its_own_message_and_refuses_a_given_one_before_writing
     assert len(Store(rec).events()) == 1 and not git(rec, "status", "--porcelain")
 
 
+@pytest.mark.fast
 def test_a_fix_with_an_amount_in_its_why_is_refused_and_changes_nothing(rec):
     st = Store(rec)
     with st.transaction() as tx:

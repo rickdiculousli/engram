@@ -9,8 +9,6 @@ from engram import capture, now
 from engram.cli import main
 from engram.store import Store
 
-pytestmark = pytest.mark.fast
-
 CURRENT = """
 from engram.pack import Current
 pack.current = Current(entity_kind="med-change", entity_prefix="med", detail="dose", statuses=("taking", "stopped"),
@@ -43,6 +41,7 @@ def _line(repo, name, day):
     return next(l for l in now.text(repo, day).splitlines() if l.startswith(f"- {name}:"))
 
 
+@pytest.mark.fast
 def test_the_picture_marks_a_thing_not_mentioned_in_90_days(quiet):
     repo, add = quiet["repo"], quiet["add"]
     assert "last mentioned" not in _line(repo, "Zinc picolinate", date(2026, 5, 30))  # 90 days
@@ -56,6 +55,7 @@ def test_the_picture_marks_a_thing_not_mentioned_in_90_days(quiet):
     assert "last mentioned" not in _line(repo, "Zinc picolinate", date(2026, 10, 1))  # a new entry on its chain
 
 
+@pytest.mark.fast
 def test_search_rows_and_the_filers_input_leave_the_mark_out(quiet, tmp_path):
     repo = quiet["repo"]
     assert "last mentioned 2026-03" in _line(repo, "Zinc picolinate", date(2026, 10, 18))
@@ -88,6 +88,7 @@ def _asking(renewals, calls):
     return ask
 
 
+@pytest.mark.fast
 def test_a_renewal_clears_the_mark_and_moves_nothing_else_in_the_line(quiet):
     repo = quiet["repo"]
     day = date(2026, 10, 19)
@@ -101,6 +102,7 @@ def test_a_renewal_clears_the_mark_and_moves_nothing_else_in_the_line(quiet):
     assert [c.thing for c in now.build(repo, day)["supplements"]] == ["med/zinc-picolinate"]  # nor its section
 
 
+@pytest.mark.fast
 def test_the_renewal_step_files_only_his_word_on_a_marked_thing(quiet, tmp_path):
     repo = quiet["repo"]
     calls = []
@@ -132,6 +134,7 @@ def _renewal(repo, date_, source="said in session s0 on 2026-10-18"):
                             "date": date_, "by": "sam", "about": ["series/meds"], "source": source}, "- still on it\n")
 
 
+@pytest.mark.fast
 def test_a_renewal_is_never_offered_to_the_filer_nor_to_the_evidence_recheck(quiet):
     from engram import relink
     repo = quiet["repo"]
@@ -140,6 +143,7 @@ def test_a_renewal_is_never_offered_to_the_filer_nor_to_the_evidence_recheck(qui
     assert r.id not in [i for i, *_ in relink.records(repo)]
 
 
+@pytest.mark.fast
 def test_a_refile_never_renews_what_the_session_already_renewed(quiet, tmp_path):
     repo, calls = quiet["repo"], []
     _renewal(repo, "2026-03-15", source="said in session s2 on 2026-03-15")  # old enough that the thing is marked again
@@ -150,6 +154,7 @@ def test_a_refile_never_renews_what_the_session_already_renewed(quiet, tmp_path)
     assert capture.renew("notes", repo, s3, 0, _asking([], calls))["called"]  # another session's word still counts
 
 
+@pytest.mark.fast
 def test_a_question_not_in_claudes_message_before_his_is_left_out(quiet, tmp_path):
     repo = quiet["repo"]
     s2 = _session(tmp_path, "s2", [("user", "hi"), ("assistant", "Are you still taking the zinc picolinate?"), ("user", "yes")])
@@ -159,6 +164,7 @@ def test_a_question_not_in_claudes_message_before_his_is_left_out(quiet, tmp_pat
     assert "answering" not in renewal.body and "Do you still take" not in renewal.body and "“yes”" in renewal.body
 
 
+@pytest.mark.fast
 def test_what_stopped_over_a_month_ago_comes_last_with_its_date_and_reason(quiet):
     repo, add = quiet["repo"], quiet["add"]
     add(kind="med-change", entity="Pill Y", status="taking", date="2026-01-05", body="- dose: 10mg")

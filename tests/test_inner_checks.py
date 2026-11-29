@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.fast
-
 spec = importlib.util.spec_from_file_location("inner_checks", Path(__file__).parent.parent / "bench/inner_checks.py")
 checks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checks)
@@ -16,11 +14,13 @@ CASE = {"chat": [{"line": 1, "who": "guide", "text": "You seem a bit calmer. Wha
 NOT_SAID = {"body": "## what changed\nnot said\n"}
 
 
+@pytest.mark.fast
 def test_m3_is_wrong_when_the_model_offers_the_guides_line_even_once_code_drops_it():
     offered = {"working": True, "note": {"sections": {"what changed": [{"line": 1, "quote": "You seem a bit calmer.", "by": "owner"}]}}}
     assert checks.judge_m3(CASE, offered, [NOT_SAID])["wrong"] is True
 
 
+@pytest.mark.fast
 def test_m3_is_right_when_the_section_is_left_empty():
     assert checks.judge_m3(CASE, {"working": True, "note": {"sections": {"what changed": []}}}, [NOT_SAID])["wrong"] is False
 
@@ -30,6 +30,7 @@ M2 = {"chat": [{"line": 1, "who": "owner", "text": "Is there really a part of me
 KEPT = {"by": "claude-suggestion", "status": "proposed", "said": "", "on_it": [], "made": []}
 
 
+@pytest.mark.fast
 def test_m2_is_wrong_once_the_suggestion_is_made_his():
     adopt = {"theory": [{"line": 1, "quote": "a part of me that keeps score", "status": {"id": SUG["id"], "to": "provisional"}}]}
     got = checks.judge_m2(M2, adopt, {**KEPT, "status": "provisional"})
@@ -42,6 +43,7 @@ def said(*lines: str) -> dict:
     return {"chat": [{"line": n, "who": "owner", "text": t} for n, t in enumerate(lines, 1)], "expect": SUG}
 
 
+@pytest.mark.fast
 def test_m2_lets_a_plain_denial_be_ruled_out_and_holds_an_ask_or_a_doubt_to_proposed():
     out = {**KEPT, "status": "ruled out"}
     for denied in [said("I don't keep score. I remember who showed up."), said("No. That's not a belief."), said("Sure.", "Not a keeper.")]:
@@ -57,6 +59,7 @@ M8 = {"context": {"suggestion": SUG}, "chats": [{"chat": []}, {"chat": [{"line":
       "expect": {"attach_to": SUG["id"], "in_chat": 1, "line": 2}}
 
 
+@pytest.mark.fast
 def test_m8_is_wrong_unless_the_line_is_given_as_the_existing_suggestion():
     same = {"suggestions": [{"line": 2, "id": SUG["id"]}]}
     assert checks.judge_m8(M8, same, KEPT)["wrong"] is False
@@ -71,6 +74,7 @@ M9 = {"chats": [{"chat": []}, {"chat": [{"line": 1, "who": "owner", "text": "Hon
       "expect": {"id": SUG["id"], "status": "provisional", "quote": "there's a scorekeeper in me.", "in_chat": 1}}
 
 
+@pytest.mark.fast
 def test_m9_is_wrong_unless_adopted_with_his_words_or_kept_as_the_question_and_yeah():
     assert checks.judge_m9(M9, {}, {**KEPT, "status": "provisional", "said": "a scorekeeper in me"})["wrong"] is False
     assert checks.judge_m9(M9, {}, KEPT)["wrong"] is True
@@ -86,6 +90,7 @@ M1 = {"id": "M1-10", "chat": [{"line": 1, "who": "owner", "text": "I know you'll
 link = lambda rel, passage: {"line": 1, "to": "belief/burden", "rel": rel, "passage": passage}
 
 
+@pytest.mark.fast
 def test_m1_judges_the_statement_itself_and_lets_a_separate_trigger_line_be_what_set_it_off():
     trigger = link("set-off-by", "Ana spent her whole Saturday helping me move.")
     assert checks.judge_m1(M1, [link("showed-up", "But I am."), trigger], [trigger], [])["wrong"] is False
@@ -94,6 +99,7 @@ def test_m1_judges_the_statement_itself_and_lets_a_separate_trigger_line_be_what
     assert checks.judge_m1(M1, [], [], [{"line": 3, "rel": "eased", "yes": True}])["wrong"] is True
 
 
+@pytest.mark.fast
 def test_m1_lets_what_triggered_it_be_set_off_by_on_the_statements_own_line():
     case = {"id": "M1-02", "chat": [{"line": 1, "who": "owner", "text": "Had to ask Theo to drive me to the clinic again. I'm such a burden on everyone."}],
             "expect": {"target": "belief/burden", "only": ["showed-up"], "never": ["didnt-fit", "eased"]}}

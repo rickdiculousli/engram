@@ -7,8 +7,6 @@ import pytest
 from engram import wiki
 from engram.wiki import Answer, Concept, Says, Source, Spark, Steelman, Use
 
-pytestmark = pytest.mark.fast
-
 HABITS = "Cues beat willpower. A study of 96 people found a median of 66 days to form a habit."
 TALK = "[00:12] Willpower can be trained like a muscle.\n[01:30] Cues fade when life changes."
 DRAFT = "title: Streaks\n___\nA streak is a story we tell. Cues matter more than streaks.\n"
@@ -38,6 +36,7 @@ def cues():
         sparks=[Spark("2026-10-18", SPARK)], related=["Willpower"])
 
 
+@pytest.mark.fast
 def test_a_concept_and_a_source_page_read_back_byte_for_byte(cues):
     text = wiki.render_concept(cues)
     assert text.startswith('---\naliases: ["Triggers"]\ntags: ["concept", "habits"]\npillar: "habits"\n---\n\n> [!summary]\n')
@@ -55,10 +54,12 @@ def test_a_concept_and_a_source_page_read_back_byte_for_byte(cues):
     assert [l for l in stext.splitlines() if l.startswith("## ")] == ["## Key quotes", "## Concepts", "## Sparks it set off"]
 
 
+@pytest.mark.fast
 def test_a_good_page_passes(cues, vault):
     assert wiki.check_concept(cues, vault) == []
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("bad, why", [
     (dict(pillar="cooking"), "pillar 'cooking'"),
     (dict(summary="Just one sentence."), "1 sentences, not two to four"),
@@ -67,6 +68,7 @@ def test_properties_and_summary(cues, vault, bad, why):
     assert any(why in p for p in wiki.check_concept(replace(cues, **bad), vault))
 
 
+@pytest.mark.fast
 def test_a_source_entry_quotes_its_source_first_and_keeps_to_one_short_sentence(cues, vault):
     ok = cues.sources[0]
     for bad, why in ((replace(ok, quote="Cues always beat willpower."), "isn't in the source word for word"),
@@ -76,6 +78,7 @@ def test_a_source_entry_quotes_its_source_first_and_keeps_to_one_short_sentence(
         assert any(why in p for p in wiki.check_concept(replace(cues, sources=[bad]), vault)), why
 
 
+@pytest.mark.fast
 def test_a_steelman_is_a_source_s_words_or_claude_s_own_and_an_answer_must_check(cues, vault):
     cited, own = cues.against
     for bad, why in ((replace(own, quote="anything"), "Claude's own quotes nothing"),
@@ -88,11 +91,13 @@ def test_a_steelman_is_a_source_s_words_or_claude_s_own_and_an_answer_must_check
     assert not changed.answered(cited)  # the draft lost the words: it counts as unanswered
 
 
+@pytest.mark.fast
 def test_a_spark_is_the_owner_s_words(cues, vault):
     bad = replace(cues, sparks=[Spark("2026-10-18", "The reward is all that matters.")])
     assert "a spark isn't the owner's words" in wiki.check_concept(bad, vault)
 
 
+@pytest.mark.fast
 def test_every_link_resolves_as_obsidian_resolves_it(cues, vault):
     assert vault.resolve("concepts/Cues") == "wiki/concepts/Cues.md"  # the one file whose path ends with it
     assert vault.resolve("drafts/streaks.md") == "drafts/streaks.md" and vault.resolve("drafts/streaks.txt") is None
@@ -104,6 +109,7 @@ def test_every_link_resolves_as_obsidian_resolves_it(cues, vault):
     assert "the link 'drafts/gone' goes nowhere" in wiki.check_concept(bad, vault)
 
 
+@pytest.mark.fast
 def test_a_source_page_quotes_its_source(vault):
     src = Source("A habits study", "Ada Lane", "note", "2026-10-18", summary="It found 66 days.",
                  quotes=[("Cues beat willpower.", "")], concepts=["Cues"])
@@ -114,6 +120,7 @@ def test_a_source_page_quotes_its_source(vault):
     assert "the link 'wiki/concepts/Nowhere' goes nowhere" in got
 
 
+@pytest.mark.fast
 def test_a_splice_leaves_everything_outside_its_edits_as_it_was(cues):
     more = replace(cues, sources=cues.sources + [Says("wiki/sources/A talk on willpower", "Cues fade", "Cues fade.")])
     assert wiki.kept(cues, more, summary_may_change=False) == []

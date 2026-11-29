@@ -5,9 +5,8 @@ import pytest
 
 from engram import evalset
 
-pytestmark = pytest.mark.fast
 
-
+@pytest.mark.fast
 def test_eval_matching_rules():
     assert evalset.matches("logs/a.md#2026-09-12 — x", "logs/a.md#2026-09-12 — x@2")
     assert evalset.matches("logs/a.md#Heading", "logs/a.md#heading~2")
@@ -23,6 +22,7 @@ def test_eval_matching_rules():
     assert evalset.matches("ref/note.txt#@1", "ref/note.txt#@1") and not evalset.matches("ref/note.txt#@1", "ref/note.txt#@2")
 
 
+@pytest.mark.fast
 def test_single_fact_measure_counts_any_record_code_calls_the_same():
     pairs = {}
     for a, b in [("e1", "logs/a.md#2026-03-27 — Visit")]:
@@ -45,6 +45,7 @@ def test_single_fact_measure_counts_any_record_code_calls_the_same():
     assert not evalset.SOURCE_SECTION.match("migrated logs/sore-ankle.md:12")
 
 
+@pytest.mark.fast
 def test_single_fact_measure_falls_back_to_the_keys_values_strictly():
     assert evalset.key_values("~2026-02-26 (a week after the ZMC visit), 10 mg; Treadmill normal; OrvEx 40 mg; "
                               "Sam and Claude agreed. FluXor 03-22") == ["2026-02-26", "03-22", "10", "40", "ZMC", "OrvEx", "FluXor"]
@@ -59,6 +60,7 @@ def test_single_fact_measure_falls_back_to_the_keys_values_strictly():
     assert [q["id"] for q in evalset.live([{"id": "a"}, {"id": "b", "dropped": "Sam: he knows it"}])] == ["a"]
 
 
+@pytest.mark.fast
 def test_chain_links_and_grouping():
     q = {"links": [{"step": "visit", "refs": ["logs/a.md#V"]}, {"step": "test", "refs": ["ref/lab.txt", "logs/a.md#Lab"]}]}
     assert evalset.links_found(q, ["logs/a.md#V~2", "ref/lab.txt#Page 1"]) == [True, True]
@@ -69,6 +71,7 @@ def test_chain_links_and_grouping():
     assert g["ankle"] == {"n": 2, "pass": 1, "found": 2, "graded": 1, "links": 0, "of": 0} and g["nose"]["n"] == 1
 
 
+@pytest.mark.fast
 def test_a_usage_limit_leaves_questions_unrun_and_resumable(monkeypatch, tmp_path):
     limit = json.dumps({"type": "result", "is_error": True, "result": "You've hit your weekly limit"})
     monkeypatch.setattr(evalset.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, limit, ""))
@@ -92,6 +95,7 @@ def test_a_usage_limit_leaves_questions_unrun_and_resumable(monkeypatch, tmp_pat
     assert [r["id"] for r in done] == ["a"] and [q["id"] for q in todo] == ["b", "c", "d", "e"]
 
 
+@pytest.mark.fast
 def test_a_call_reports_its_tokens_and_what_it_read(monkeypatch):
     lines = [{"type": "assistant", "message": {"usage": {"input_tokens": 2, "cache_read_input_tokens": 1000}, "content": [
                  {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/r/logs/a.md"}},
@@ -110,6 +114,7 @@ def test_a_call_reports_its_tokens_and_what_it_read(monkeypatch):
     assert evalset.summarize([grep_row])["tokens_median"] == 2554
 
 
+@pytest.mark.fast
 def test_seal_holds_out_a_share_of_each_story_and_kind():
     qs = [{"id": f"q{i}", "stories": ["ankle"], "kind": "lookup"} for i in range(6)]
     qs += [{"id": "t1", "stories": ["nose"], "kind": "revision"}, {"id": "r", "stories": [f"s{i}" for i in range(10)]}, {"id": "g"}]
@@ -123,6 +128,7 @@ def test_seal_holds_out_a_share_of_each_story_and_kind():
     assert {h, t} <= {q["id"] for q in held2}
 
 
+@pytest.mark.fast
 def test_seal_by_story_holds_a_third_when_each_kind_has_one_question():
     qs = [{"id": f"q{i}", "stories": ["sol"], "kind": k} for i, k in enumerate(["lookup", "resume", "argument", "lineage", "due", "score"])]
     assert evalset.seal(qs, "seed")[1] == []
@@ -130,6 +136,7 @@ def test_seal_by_story_holds_a_third_when_each_kind_has_one_question():
     assert len(held) == 2 and len(tune) == 4 and evalset.seal(qs, "seed", by_kind=False) == (tune, held)
 
 
+@pytest.mark.fast
 def test_grep_reaches_an_entry_by_its_id_when_its_file_was_read_or_grepped(tmp_path, monkeypatch):
     info = {"reads": [str(tmp_path / "events/2026/10/20261022-010221-status-2b2f.md")],
             "greps": [f"{tmp_path}/notes/plan.md:3:Walk daily."], "tokens": 9, "context": 5, "base": 1}

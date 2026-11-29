@@ -8,8 +8,6 @@ from engram.cli import main
 from engram.index import open_index
 from engram.paths import index_path
 
-pytestmark = pytest.mark.fast
-
 CLAIM = textwrap.dedent("""\
     # The claim
     Lumber bottoms before builders do.
@@ -31,6 +29,7 @@ LEG = textwrap.dedent("""\
     """)
 
 
+@pytest.mark.fast
 def test_a_row_gets_its_short_name(env):
     repo = make_repo(env["tmp"] / "med", {"log.md": CLAIM + LEG, "rows.jsonl": '{"id": "x1", "date": "2026-07-17"}\n'})
     env["set_repo"]("medical", repo)

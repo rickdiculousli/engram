@@ -5,9 +5,8 @@ import pytest
 
 from engram import daily
 
-pytestmark = pytest.mark.fast
 
-
+@pytest.mark.fast
 def test_the_copy_stops_at_the_first_failing_step_and_health_names_it(env, monkeypatch):
     (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\ncopy = [["~/area/store", "mirror/area/"]]\n')
     ran = []
@@ -26,6 +25,7 @@ def test_the_copy_stops_at_the_first_failing_step_and_health_names_it(env, monke
     assert daily.status().startswith("daily copy to spare: last run ") and daily.status().endswith("FAILED at archive on the box")
 
 
+@pytest.mark.fast
 def test_the_copy_carries_where_moved_records_lived_and_never_deletes(env):
     (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
     (env["data"] / "moved").mkdir(parents=True)

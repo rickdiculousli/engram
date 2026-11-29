@@ -6,11 +6,10 @@ import pytest
 
 from engram import cli, paths
 
-pytestmark = pytest.mark.fast
-
 SRC = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.fast
 def test_every_entry_code_asks_for_is_in_the_table():
     asked = {m for f in [*(SRC / "src").rglob("*.py"), *(SRC / "bench").rglob("*.py")]
              for m in re.findall(r'data_path\("([^"]+)"', f.read_text())}
@@ -19,6 +18,7 @@ def test_every_entry_code_asks_for_is_in_the_table():
         paths.data_path("medical.sqlite.pre-3a")
 
 
+@pytest.mark.fast
 def test_health_names_each_stray_and_nothing_else(env, capsys):
     env["set_repo"]("medical", env["tmp"] / "medical")
     env["data"].mkdir()

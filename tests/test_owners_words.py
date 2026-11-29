@@ -10,8 +10,6 @@ from engram.sources import sessions
 from test_sessions import turn, world, write_session  # noqa: F401  (world is a fixture)
 from test_zone import server  # noqa: F401  (a fixture)
 
-pytestmark = pytest.mark.fast
-
 LEAD = ("You are the lead of spec 12, which the operator picked in `garden` (`/home/x/repos/garden`), dispatched 2026-11-01. "
         "You are in a fresh worktree on your own branch. Follow the `lead` skill.\n\n## This repo\n\n"
         + "The beds, the log and the seed list. " * 60 + "\n\n## The spec\n\n" + "Plant the tomatoes in bed two. " * 20)
@@ -32,6 +30,7 @@ def sams(s):
     return list(capture.owners(s).values()), [t.text for t in summarize.clean(s) if t.text.startswith("Sam: ")]
 
 
+@pytest.mark.fast
 def test_the_same_short_answer_to_two_questions_is_two_answers(tmp_path):  # test 10
     s = read(tmp_path, [turn("user", "can we go through the week?"), reply("Did you sleep?"), turn("user", "yeah"),
                         reply("And did you eat?"), turn("user", "yeah"), reply("Good.")])
@@ -41,11 +40,13 @@ def test_the_same_short_answer_to_two_questions_is_two_answers(tmp_path):  # tes
     assert capture.turn_before(s) == {1: "", 3: "Did you sleep?", 5: "And did you eat?"}
 
 
+@pytest.mark.fast
 def test_a_message_sent_again_with_nothing_between_keeps_only_the_second(tmp_path):  # test 11, true today
     s = read(tmp_path, [turn("user", "my knee is 6/10"), turn("user", "my knee is 6/10"), reply("Noted.")])
     assert [t.line for t in summarize.clean(s)] == [2]
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("words", ["You are the one who always says I'm lazy.",  # test 12
                                    "You are the voice that says I fail.\nIt shows up\n# at work",
                                    "Today is 2026-11-11 and I can't get up",  # test 13
@@ -56,6 +57,7 @@ def test_words_that_open_like_a_programs_prompt_mid_chat_are_his(tmp_path, words
     assert words in filed and f"Sam: {words}\n\nClaude: I hear you." in shown
 
 
+@pytest.mark.fast
 def test_a_chat_he_opens_with_act_as_the_is_his(tmp_path):  # test 14
     words = "Act as the father I needed for a minute."
     s = read(tmp_path, [turn("user", words), reply("I'm here."), turn("user", "thank you"), reply("Any time.")])
@@ -63,6 +65,7 @@ def test_a_chat_he_opens_with_act_as_the_is_his(tmp_path):  # test 14
     assert sams(s)[0] == [words, "thank you"]
 
 
+@pytest.mark.fast
 def test_a_delegates_brief_a_leads_brief_and_the_launchers_prompts_are_still_a_programs(tmp_path):  # test 15, true today
     delegated = read(tmp_path, [turn("user", DELEGATE), reply("Done.")], "d1")
     assert sessions.by_agent(delegated) and sams(delegated) == ([], [])
@@ -79,6 +82,7 @@ def test_a_delegates_brief_a_leads_brief_and_the_launchers_prompts_are_still_a_p
     assert summarize.clean(headless) == []
 
 
+@pytest.mark.fast
 def test_stored_summaries_stay_current_with_no_call(world, monkeypatch, server):  # test 16, true today
     server("UTC")  # a turn's time is in what its segment's id is made from
     root = world["root"]
@@ -100,6 +104,7 @@ def test_stored_summaries_stay_current_with_no_call(world, monkeypatch, server):
     assert [made["sha"]] == SHAS
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("quote, words, found", [("no", "I know", False), ("mm", "summer", False), ("I know", "well, I know.", True),
                                                  ("chest. tight.", "chest. tight.", True), ("no", "no, not that", True),
                                                  ("我很累", "今天我很累了", True), ("疲れた", "今日は疲れたよ", True),
@@ -126,6 +131,7 @@ def answered(qid, answers, error=False):
     return json.dumps(e)
 
 
+@pytest.mark.fast
 def test_an_answer_to_claudes_question_prompt_is_his_turn_after_the_question(tmp_path):
     picked, typed = "Should the new knee brace go on the list?", "How many km did you walk on 3 days ago?"
     s = read(tmp_path, [turn("user", "plan the week"), ask("q1", picked, typed),
@@ -143,6 +149,7 @@ def test_an_answer_to_claudes_question_prompt_is_his_turn_after_the_question(tmp
     assert capture.check(fact("Sam walked 6 km.", "about 4"), later, turns) == "number 6 not in the record"
 
 
+@pytest.mark.fast
 def test_a_prompt_left_unanswered_and_other_tools_results_are_never_his(tmp_path):
     q = "Book the physio for Friday?"
     other = json.loads(answered("r1", {q: "Yes"}))  # a result shaped like an answer, from a tool that isn't a question prompt

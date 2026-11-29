@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from datetime import datetime
+from datetime import date, datetime
 
 from engram import archive, config, dates, evalset, ingest, labels, lint, llm, search, store, summarize, usage
 from engram.index import open_index
@@ -1171,6 +1171,11 @@ def main(argv=None):
     s.set_defaults(fn=cmd_summarize)
 
     a = p.parse_args(argv)
+    if getattr(a, "as_of", None):  # one form of a day for git, the theory's dates and the period header
+        try:
+            a.as_of = date.fromisoformat(a.as_of).isoformat()
+        except ValueError:
+            sys.exit(f"engram: --as-of takes a day, YYYY-MM-DD, not {a.as_of!r}")
     try:
         try:
             config.use_zone()

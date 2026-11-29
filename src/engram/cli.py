@@ -640,7 +640,8 @@ def cmd_capture(a):
             sys.exit(f"engram capture repair: the box's jobs are left alone: {why}")
         done = setup.repair_jobs()
         for r in done:
-            print(f"repaired: {r['what']}" + ("" if r["ok"] else f" (failed: {r['error']})"))
+            print(f"{'repaired' if r['ok'] else 'left' if r['ok'] is None else 'failed'}: {r['what']}"
+                  + (f" ({r['error']})" if r["error"] else ""))
         if any(not r["ok"] for r in done):
             sys.exit(1)
     elif a.action == "check":

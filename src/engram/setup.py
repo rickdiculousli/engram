@@ -41,6 +41,7 @@ WINDOW_KEY, BASH_BUDGET = "bashOutputMaxChars", 100_000  # Claude Code's Bash wi
 HOOKS = {"SessionStart": "capture check"}
 VAULT_CHECK = "capture check --vault"  # the one hook `engram capture install` puts in the owner's own settings
 PRE_COMMIT = ("lint --staged",)  # what every commit in a record repo passes; drift is `engram health`'s to show
+LEFT = "a run of it is going; the next session start repairs it"  # a job `repair_jobs` leaves stale for now
 REPAIR = "CREATE TABLE IF NOT EXISTS repair (at TEXT, domain TEXT, what TEXT, ok INTEGER, error TEXT)"
 
 
@@ -334,7 +335,7 @@ def timed_job(agents: Path | None, label: str, load: bool) -> Path:
 def repair_jobs() -> list[dict]:
     """Re-install each of the box's timed jobs that's stale (`job_problem`): the hourly one while it serves anything,
     the daily and weekly ones where they're installed. Never one whose run is going, which a Mac's reload would stop,
-    and none `refused()` leaves alone. A repair keeps what the job carries (PATH, HOME and `jobs.CARRIED`), set when it
+    and none `refused()` leaves alone: one whose run is going is left, its `ok` None. A repair keeps what the job carries (PATH, HOME and `jobs.CARRIED`), set when it
     was installed, and puts only the rest right: a session start's environment depends on what started it, and a job
     that followed it would be rewritten and reloaded each time two of them alternate. Each attempt is recorded under
     the job's label."""
@@ -347,17 +348,19 @@ def repair_jobs() -> list[dict]:
         for label in timed_jobs():
             if label != LABEL and not jobs.path(d, label).exists() or not (why := job_problem(d, load, label)):
                 continue
-            if load and jobs.running(label):  # its run ends first; the next session start repairs it
-                continue
-            try:
-                _install(d, label, load, keep=True)
-                err = f"still: {still}" if (still := job_problem(d, load, label)) else None
-            except Exception as e:
-                err = f"{type(e).__name__}: {e}"[:300]
-            done.append({"what": why, "ok": err is None, "error": err})
+            if load and jobs.running(label):  # its run ends first: left, ok None, so a release can tell it's stale
+                ok, err = None, LEFT
+            else:
+                try:
+                    _install(d, label, load, keep=True)
+                    err = f"still: {still}" if (still := job_problem(d, load, label)) else None
+                except Exception as e:
+                    err = f"{type(e).__name__}: {e}"[:300]
+                ok = err is None
+            done.append({"what": why, "ok": ok, "error": err})
             with contextlib.closing(capture.db()) as c, c:
                 c.execute(REPAIR)
-                c.execute("INSERT INTO repair VALUES (?, ?, ?, ?, ?)", (stamp, label, why, int(err is None), err))
+                c.execute("INSERT INTO repair VALUES (?, ?, ?, ?, ?)", (stamp, label, why, None if ok is None else int(ok), err))
     return done
 
 
@@ -613,7 +616,7 @@ def status(root: Path | None = None) -> list[str]:
         reps = c.execute("SELECT what, ok, error FROM repair WHERE at = ? AND domain IN "
                          f"({','.join('?' * len(labels))})", (at, *labels)).fetchall()
         out.append(f"last job repair: {at}" if reps else "last job repair: none")
-        out += [f"  {w} — {'fixed' if ok else 'failed: ' + str(err)}" for w, ok, err in reps]
+        out += [f"  {w} — {'fixed' if ok else 'left: ' + str(err) if ok is None else 'failed: ' + str(err)}" for w, ok, err in reps]
     if last:  # what it spent is the spend ledger's for its run
         out.append(f"last hourly run: {last[0]} {'ok' if last[1] else 'failed'}; {last[2]} sessions read, {last[3]} filed, "
                    f"{last[4]} dropped, ${llm.spent(job='hourly', run=last[6] or ''):.2f}" + (f"; error: {last[5]}" if last[5] else ""))

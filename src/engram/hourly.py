@@ -282,7 +282,8 @@ def record_state(root: Path) -> list[str]:
 def problems(domain: str) -> list[str]:
     """What's wrong with capture for a repo set up for it, after repairing what can be, the box's timed jobs included;
     empty when healthy."""
-    out = [f"couldn't repair {r['what']} ({r['error']})" for r in setup.repair(domain) + setup.repair_jobs() if not r["ok"]]
+    out = [f"couldn't repair {r['what']} ({r['error']})" for r in setup.repair(domain) + setup.repair_jobs()
+           if r["ok"] is False]
     with contextlib.closing(capture.db()) as c:
         row = c.execute("SELECT at FROM repo WHERE domain = ?", (domain,)).fetchone()
         if not row:
@@ -380,7 +381,7 @@ def vault_start(payload: dict) -> str:
             if capture.repo_of(cwd):
                 return ""
         return broken(e)
-    bad = [f"{r['what']}, and repairing it failed: {r['error']}" for r in setup.repair_jobs() if not r["ok"]]
+    bad = [f"{r['what']}, and repairing it failed: {r['error']}" for r in setup.repair_jobs() if r["ok"] is False]
     return (f"engram's jobs aren't all running, so this vault's sessions may not be remembered ({'; '.join(bad)}): run "
             f"`engram capture status` and tell {config.owner()} in one line.") if bad else ""
 

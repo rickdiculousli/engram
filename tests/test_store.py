@@ -1073,3 +1073,17 @@ def test_a_custom_events_folder_is_where_lint_and_the_document_registry_look(tmp
         main(["lint", "--staged", "--repo", str(repo)])
     err = capsys.readouterr().err
     assert "log/2026/10/a.md" in err and "log/_nodes.jsonl" in err
+
+
+def test_a_transaction_sees_what_another_writer_added_since_its_store_last_read(tmp_path):
+    repo = make_repo(tmp_path / "r", {".engram/engram.toml": '[domain]\nname = "medical"\nevents_dir = "events"\n'})
+    link = {"id": "20261001-120000-link-abcd", "title": "led to", "date": "2026-10-01", "kind": "link", "from": "a", "to": "b",
+            "family": "timeline", "rel": "led-to"}
+    mine = Store(repo)
+    mine.events()  # read before the model call, say; another run files the same link meanwhile
+    with Store(repo).transaction() as tx:
+        tx.add(link, "")
+    with pytest.raises(FileExistsError):
+        with mine.transaction() as tx:
+            tx.add(link, "")
+    assert len(Store(repo).events(kind="link")) == 1

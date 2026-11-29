@@ -162,6 +162,7 @@ class Store:
             message = commitmsg.check(message)
         with open(lock, "w") as fh:
             fcntl.flock(fh, fcntl.LOCK_EX)
+            self._events = None  # another writer may have filed since this store last read
             before = {e.id for e in self.events()}
             links_size = links.stat().st_size if links.exists() else None
             self._docs_size = docs.stat().st_size if docs.exists() else None

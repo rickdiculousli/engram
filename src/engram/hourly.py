@@ -142,8 +142,8 @@ def _step(out: dict, what: str, stage: str, call):
 
 
 def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
-    with contextlib.closing(capture.db()) as c:
-        repos = {d: Path(r) for d, r in c.execute("SELECT domain, root FROM repo")}
+    with contextlib.closing(capture.db()) as c:  # a repo whose folder is gone is skipped: its repair says so
+        repos = {d: Path(r) for d, r in c.execute("SELECT domain, root FROM repo") if Path(r).is_dir()}
     for d, root in list(repos.items()):  # a repo whose engram.toml can't be used is skipped, the rest run
         try:
             config.record(root)

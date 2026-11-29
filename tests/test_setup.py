@@ -413,13 +413,16 @@ def test_a_repair_that_fails_in_another_area_is_one_line_at_the_start_of_a_sessi
     assert start[1:] == [hourly.READ_WHOLE]
 
 
-def test_a_set_up_repo_whose_folder_is_gone_is_left_gone_and_said_at_a_session_start(world, env):
-    other = another_area(world, env)
+def test_a_set_up_repo_whose_folder_is_gone_is_left_gone_and_said_once(world, env):
+    other = another_area(world, env)  # its pack narrows, which needs the folder
     shutil.rmtree(other)
     line = hourly.session_start(world["payload"]).split("\n\n")[0]
-    assert line.startswith(f"engram's background jobs need fixing: inner's folder {other} is gone, and repairing it failed")
-    hourly.run(ask=fake([], []), summaries=False, now=LATER)  # nor does the hourly run make it again
-    assert not other.exists()
+    parts = line.removeprefix("engram's background jobs need fixing: ").split(". `engram capture status`")[0].split("; ")
+    assert parts[0] == f"inner's folder {other} is gone, and repairing it failed: {setup.GONE}" and len(parts) == 1
+    assert hourly.run(ask=fake([], []), summaries=False, now=LATER)["error"] is None  # the run skips it, so a failed
+    assert not other.exists()  # run never names it again, nor makes it
+    status = setup.status()
+    assert status[status.index(f"inner ({other})") + 1].startswith("  folder: gone (")
 
 
 def test_a_job_file_the_repair_cant_read_is_its_part_of_the_line_and_the_repos_are_still_repaired(world, monkeypatch):

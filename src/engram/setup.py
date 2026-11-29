@@ -41,7 +41,7 @@ WINDOW_KEY, BASH_BUDGET = "bashOutputMaxChars", 100_000  # Claude Code's Bash wi
 HOOKS = {"SessionStart": "capture check"}
 VAULT_CHECK = "capture check --vault"  # the one hook `engram capture install` puts in the owner's own settings
 PRE_COMMIT = ("lint --staged",)  # what every commit in a record repo passes; drift is `engram health`'s to show
-GONE = "a set-up repo isn't made again; `engram setup` it where it is now, or `engram teardown` it"
+GONE = "a set-up repo isn't made again, so `engram setup` it where it is now or `engram teardown` it"
 LEFT = "a run of it is going; the next session start repairs it"  # a job `repair_jobs` leaves stale for now
 REPAIR = "CREATE TABLE IF NOT EXISTS repair (at TEXT, domain TEXT, what TEXT, ok INTEGER, error TEXT)"
 
@@ -597,9 +597,11 @@ def status(root: Path | None = None) -> list[str]:
     if not rows:
         out.append("no repo is set up for capture" + (f" at {root}" if root else "") + " (engram setup <repo>)")
     for domain, r, man in rows:
-        man = json.loads(man)
-        bad = missing(Path(r), man)
         out.append(f"{domain} ({r})")
+        if not Path(r).is_dir():  # nothing of it to check, and a repair leaves it gone
+            out.append(f"  folder: gone ({GONE})")
+            continue
+        bad = missing(Path(r), json.loads(man))
         out.append(f"  session-start check: {bad.get('settings', 'in place')}")
         out.append(f"  git pre-commit: {bad.get('git', 'in place')}")
         at = c.execute("SELECT max(at) FROM repair WHERE domain = ?", (domain,)).fetchone()[0]

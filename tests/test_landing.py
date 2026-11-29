@@ -609,6 +609,26 @@ def test_a_landing_in_the_checkout_cut_short_is_logged_by_the_next_after_the_rem
     assert reviewed not in git(repo.parent / "origin.git", "rev-list", "main").split()  # still never pushed
 
 
+def test_a_pull_request_a_landing_cut_short_left_open_is_closed_once_the_change_lands_in_the_checkout(hosted, monkeypatch):
+    repo, remote = hosted["repo"], hosted["remote"]
+    head = refine._head(repo)
+    w = change(repo)
+    assert landing.review(w, runner=reviewer(PASS)[0])[0]
+    monkeypatch.setenv("FAKE_GH_CUT", "create")  # the landing stops once its pull request is open
+    cut_short = subprocess.run([sys.executable, "-m", "engram.cli", "refine", "land", str(w)], capture_output=True,
+                               start_new_session=True)
+    assert cut_short.returncode == -9 and len(hosted["prs"]("open")) == 1
+    monkeypatch.delenv("FAKE_GH_CUT")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's, unpushed")  # strictly ahead: the route is the checkout's
+    with pytest.raises(SystemExit, match=f"{HEAD} won't fast-forward onto main; rebase it once on main"):
+        landing.land(w)
+    git(w, "rebase", "-q", "main")
+    assert landing.land(w).startswith(f"landed {HEAD} on main in this checkout only")
+    assert not hosted["prs"]("open") and not hosted["prs"]("merged")  # so merging it on GitHub can't land it again
+    assert not git(remote, "branch", "--list", "refinement/*")
+    assert refine._unfinished(repo, [], head) == []
+
+
 @pytest.mark.parametrize("route", ["bare", "github"])
 def test_a_push_whose_answer_is_lost_after_the_remote_took_it_lands(repo, route, request):
     remote = repo.parent / "origin.git"

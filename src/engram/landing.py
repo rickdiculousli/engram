@@ -1,7 +1,7 @@
 """How a change the weekly pass makes lands (docs/technical.md, "The weekly refinement"): `review` has a fresh reviewer
 read it, up to twice a branch, and `land` takes only a diff a review passed, as one commit fast-forwarded onto the
 repo's default branch: through a pull request where the remote is GitHub, otherwise pushed to the remote straight, or
-onto the checkout's own branch where it has no remote or that branch is ahead of the remote's."""
+onto the checkout's own branch where it has no remote or that branch is strictly ahead of the remote's."""
 import contextlib
 import hashlib
 import json
@@ -250,23 +250,28 @@ def _pull_request(ch: dict, slug: str) -> str:
     """A landing on GitHub, by its pull request's url: the branch pushed and its pull request opened (or one a landing
     cut short left open, taken up), then the reviewed commit pushed onto the default branch, which GitHub marks the pull
     request merged by. One that doesn't land is closed and its branch deleted, so a landing given up leaves neither."""
-    repo, branch, url = ch["repo"], ch["branch"], ""
-    gh = lambda *a: _gh(*a, "-R", slug)
+    repo, branch = ch["repo"], ch["branch"]
     body = "\n".join([*ch["told"], "", "A fresh review passed this diff, and the repo's tests, before this pull request "
                                       "opened: it merges at once."])
     try:
         _git(repo, "push", "-q", "--force", "origin", f"{ch['commit']}:refs/heads/{branch}")
-        url = (_open(slug, branch) or [{}])[0].get("url") or gh(
-            "pr", "create", "--base", ch["target"], "--head", branch, "--title",
+        url = (_open(slug, branch) or [{}])[0].get("url") or _gh(
+            "pr", "create", "-R", slug, "--base", ch["target"], "--head", branch, "--title",
             _git(repo, "log", "-1", "--format=%s", ch["commit"]), "--body", body).splitlines()[-1]
         _push(ch)
     except SystemExit:
-        with contextlib.suppress(SystemExit):
-            if url:
-                gh("pr", "close", url)
-        subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "--delete", branch], capture_output=True)
+        _withdraw(repo, slug, branch)
         raise
     return url
+
+
+def _withdraw(repo: Path, slug: str, branch: str) -> None:
+    """Each pull request the branch has open on GitHub closed, and the branch deleted there, which closes one gh can't,
+    so none can land the change."""
+    with contextlib.suppress(SystemExit):
+        for p in _open(slug, branch):
+            _gh("pr", "close", p["url"], "-R", slug)
+    subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "--delete", branch], capture_output=True)
 
 
 def _open(slug: str, branch: str) -> list[dict]:
@@ -301,17 +306,20 @@ def land(worktree: Path) -> str:
     GitHub, otherwise pushed to the remote's default branch, or with no remote, onto the repo's own. Nothing lands until
     the default branch has it, so a test or push that fails leaves the worktree to land again. A landing cut short after
     the remote took it is found by the next. The landed commit is logged as reviewed for the check at the pass's end, and
-    the worktree and branch are cleared. Where the checkout's default branch is ahead of the remote's (the owner's
-    commits, unpushed), it lands there alone, with no pull request and no push: pushing theirs is the owner's call."""
+    the worktree and branch are cleared. Where the checkout's default branch is strictly ahead of the remote's (the
+    owner's commits, unpushed), it lands there alone, with no pull request and no push: pushing theirs is the owner's
+    call; a pull request on GitHub that a landing of it cut short left open, before the route flipped, is closed."""
     ch = _change(worktree, landing=True)
     repo, branch, target = ch["repo"], ch["branch"], ch["target"]
-    started = any(r.get("landing") == ch["commit"] and r["repo"] == str(repo) and r["branch"] == branch
-                  for r in refine.reviews())
-    hosted = ch["push"] and (m := HOSTED.search(ch["remote"])) and m[1]
+    begun = {r["landing"] for r in refine.reviews() if "landing" in r and r["repo"] == str(repo) and r["branch"] == branch}
+    started = ch["commit"] in begun
+    slug = (m := HOSTED.search(ch["remote"])) and m[1]
+    hosted = ch["push"] and slug
+    left = slug if hosted or begun else None  # where a landing of it may have left a pull request
     if ch.get("taken"):
         if not started:
             sys.exit(f"engram refine: {branch} changes nothing {target} doesn't have")
-        return _finish(ch, ch["commit"], "", hosted)
+        return _finish(ch, ch["commit"], "", left)
     if not _only_new_specs(worktree, ch):
         last = [r for r in refine.reviews() if r["repo"] == str(repo) and r["branch"] == branch and "verdict" in r][-1:]
         if not last or last[0]["verdict"] != "pass" or last[0]["patch"] != ch["patch"]:
@@ -327,17 +335,20 @@ def land(worktree: Path) -> str:
     if hosted:
         return _finish(ch, ch["commit"], _pull_request(ch, hosted), hosted)
     _push(ch)
-    return _finish(ch, ch["commit"], "", None)
+    return _finish(ch, ch["commit"], "", left)
 
 
 def _finish(ch: dict, landed: str, url: str, slug: str | None) -> str:
     """A landing the default branch has, logged as reviewed, then cleared: the worktree and branch, and on GitHub the
     branch there once its pull request reads merged (deleting it while still open would close it unmerged; one left
-    there is clutter, never work). The checkout then catches up where it can."""
+    there is clutter, never work), or, for a landing in the checkout, at once, with any pull request it has open there
+    closed. The checkout then catches up where it can."""
     repo, branch, target = ch["repo"], ch["branch"], ch["target"]
     _record({"repo": str(repo), "branch": branch, "landed": [landed]})
     with contextlib.suppress(SystemExit):
-        if slug and not _open(slug, branch):
+        if slug and not ch["push"]:  # landed in the checkout: merging one on GitHub would land it again
+            _withdraw(repo, slug, branch)
+        elif slug and not _open(slug, branch):
             subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "--delete", branch], capture_output=True)
     _git(repo, "worktree", "remove", "--force", str(ch["worktree"]))
     _git(repo, "branch", "-D", branch)

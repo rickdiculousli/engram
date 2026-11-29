@@ -15,7 +15,7 @@ from engram.index import open_index
 from engram.paths import index_path
 from engram.sources import sections
 
-COUNTS = ("documents", "undated", "unindexed", "failed", "asks", "narrowed", "disagree", "reset")
+COUNTS = ("documents", "undated", "unindexed", "waiting", "failed", "asks", "narrowed", "disagree", "reset")
 NOT_CARRIED = ("id", "heading", "date", "approx", "date_note", "range_from", "range_to", "as_said", "reported", "landmark", "source")
 
 
@@ -33,10 +33,10 @@ def candidates(st: store.Store, day: str) -> list[store.Event]:
             and (r := periods.of(e.fm, units.said_on(e.id, None))) and r[0] <= a and b <= r[1]]
 
 
-def dated(domain: str, files: list[str]) -> dict[str, str | None]:
+def dated(domain: str, files: list[str]) -> tuple[dict[str, str | None], list[str]]:
     """Each file the index holds once refreshed, with the earliest date the index gives it; None when it gives none. A
-    file it doesn't hold is left out. A refresh that recorded an error raises, and so does one that skipped one of the
-    files for its front matter, since it reads that file once mended."""
+    file it doesn't hold is left out; those of them the refresh skipped for their front matter, which it reads once
+    mended, come second. A refresh that recorded an error raises."""
     ingest.record(domain, derived=False)  # only the files' dates are read here
     out = {}
     with contextlib.closing(open_index(index_path(domain), readonly=True)) as idx:
@@ -44,12 +44,11 @@ def dated(domain: str, files: list[str]) -> dict[str, str | None]:
         if err := errors.get(sections.SOURCE):
             raise RuntimeError(f"the index's refresh failed: {err}")
         skipped = errors.get(ingest.UNREAD, "").removeprefix("skipped ")
-        if bad := [f for f in files if skipped.startswith(f"{f} (") or f"; {f} (" in skipped]:
-            raise RuntimeError(f"the index's refresh skipped {', '.join(bad)}: its front matter doesn't parse")
+        bad = [f for f in files if skipped.startswith(f"{f} (") or f"; {f} (" in skipped]
         for f in files:
             if rows := idx.db.execute("SELECT date_key, date FROM doc WHERE substr(ref, 1, ?) = ?", (len(f) + 1, f + "#")).fetchall():
                 out[f] = min(((k, d) for k, d in rows if k and periods.span(d)), default=(None, None))[1]
-    return out
+    return out, bad
 
 
 def run(domain: str, root: Path, ask=None, dry_run: bool = False) -> dict:
@@ -77,8 +76,9 @@ def _pass(domain: str, root: Path, ask, dry_run: bool, out: dict):
     """One call per dated document with candidates asks which it records as happening on its own date, and each yes goes
     to a second call. A reply with no readable answer fails that document, once: the entry stays a range. A candidate
     confirmed on one date gets a new entry there that supersedes it; on two dates, none. The mark moves to the head it
-    read after the commit, never past a document the refresh could still read; a document absent from a clean refresh
-    never will be read, and is counted and passed. A mark gone from history is reset to the head, asking nothing."""
+    read after the commit, never past a document the refresh could still read: while one is skipped for its front
+    matter, the run waits, asking nothing, and counts it; a document absent from a clean refresh never will be read,
+    and is counted and passed. A mark gone from history is reset to the head, asking nothing."""
     p, st = pack.load(domain), store.Store(root)
     git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, check=True).stdout
     head = git("rev-parse", "HEAD").strip()
@@ -89,7 +89,10 @@ def _pass(domain: str, root: Path, ask, dry_run: bool, out: dict):
     whole = st.config.timeline.whole
     new = [f for f in (git("diff", "-z", "--name-only", "-M", "--diff-filter=A", since, head).split("\0") if since else [])
            if f and any(fnmatchcase(f, w) for w in whole)]
-    docs = dated(domain, new) if new else {}
+    docs, bad = dated(domain, new) if new else ({}, [])
+    if bad:  # read once mended, which health asks for: until then the mark waits, nothing asked
+        out["waiting"] = len(bad)
+        return
     out["unindexed"] = len(new) - len(docs)
     found = {}  # candidate -> {date: document}
     for f, day in docs.items():

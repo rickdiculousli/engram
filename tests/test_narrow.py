@@ -180,16 +180,23 @@ def test_a_document_the_refresh_cant_read_is_passed_and_a_failed_refresh_stops_t
     assert (out["error"], out["unindexed"]) == (None, 3) and mark() == git(repo, "rev-parse", "HEAD").strip()
 
 
-def test_a_document_skipped_for_its_front_matter_keeps_the_mark_and_narrows_once_mended(rec):
+def test_a_document_skipped_for_its_front_matter_keeps_the_mark_and_narrows_once_mended(rec, capsys):
+    from engram.cli import main
     repo, ids = rec
     narrow.run("medical", repo, never)
     (repo / "consults").mkdir()
     (repo / SCAN).write_text("---\ntitle: [never closed\n---\n" + KNEE.format(day="2026-10-05"))
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "scan, its front matter broken")
+    doc(repo, "2026-12-01-knee.md")  # a clean one beside it waits too
     at = mark()
-    out = narrow.run("medical", repo, never)
-    assert SCAN in out["error"] and mark() == at  # read once mended: the mark waits
+    for _ in range(2):  # every hour while it's broken: no run error, nothing asked, the mark where it was
+        out = hourly.run(ask=never, summaries=False)
+        assert out["error"] is None and out["narrowing"]["medical"] == {"waiting": 1} and mark() == at
+    capsys.readouterr()
+    main(["health"])
+    told = capsys.readouterr().out
+    assert SCAN in told and "failed" not in told  # health names the page, once, and no failed run
     (repo / SCAN).write_text("---\ntitle: Knee clinic\n---\n" + KNEE.format(day="2026-10-05"))
     git(repo, "commit", "-qam", "scan mended")
     assert narrow.run("medical", repo, asker([ids["scan"]]))["narrowed"] == 1

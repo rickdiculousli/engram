@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 from engram import capture, cli, config, hourly, llm, pack, parking, recsum, relink, setup, store, summarize
-from inner_work import D, LATER as INNER_LATER, inner, zone  # noqa: F401  (fixtures)
+from inner_work import D, LATER as INNER_LATER, chat1_note, inner, zone  # noqa: F401  (fixtures)
 from test_capture import LATER, graph, said, world  # noqa: F401  (fixtures)
 
 RECSUM_ASK = recsum._ask  # the real one: conftest swaps it out so no other test calls a model
@@ -58,6 +58,21 @@ def test_a_session_whose_checks_crash_after_the_paid_call_is_read_twice_then_set
         f.write(said("and the knee is fine today", ts="2026-10-18T20:30:00Z") + "\n")
     runs(1, summaries=False)
     assert len(llm.calls(stage="file")) == 3
+
+
+def test_a_session_whose_filing_is_set_aside_in_a_repo_with_notes_is_summarized_after_all(inner, model, monkeypatch):
+    w = inner()
+    path = w.chat(1, upto=40)
+    os.utime(path, (path.stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
+    model(lambda prompt, system: "{}" if system == summarize.SYSTEM else json.dumps(chat1_note()))
+
+    def crash(*a, **k):
+        raise ValueError("a check that breaks on this note")
+    monkeypatch.setattr(capture.notes, "check", crash)
+    hourly.run(now=INNER_LATER)
+    assert not llm.calls(stage="summary")  # its filing failed: the summary waits for its note
+    out = hourly.run(now=INNER_LATER)
+    assert "set aside" in out["error"] and llm.calls(stage="summary")  # no note is coming: its summary is how it's found
 
 
 def test_a_session_set_aside_is_read_again_after_engram_capture_retry(world, model, monkeypatch, capsys):

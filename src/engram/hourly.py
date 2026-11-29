@@ -205,8 +205,10 @@ def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, s
 
 def _unfiled(d: str, root: Path | None, now: datetime | None) -> set[str]:
     """In a repo with notes, the sessions still due once the run's filing is done (a note refused once, a filing that
-    failed): their summaries wait for a later run, as their note would take those lines."""
-    return {p.stem for p in due(d, now, root)} if root and config.record(root).notes else set()
+    failed): their summaries wait for a later run, as their note would take those lines. One whose filing is set aside
+    doesn't wait, since no note is coming."""
+    idle = due(d, now, root) if root and config.record(root).notes else {}
+    return {p.stem for p in idle} - parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()})
 
 
 def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | None):

@@ -49,21 +49,33 @@ def engram_cmd() -> list[str]:
 
 @functools.cache
 def code_of(launcher: str) -> str | None:
-    """The engram package a launcher runs, as a resolved folder: a console script runs the interpreter on its first
-    line, a Python runs itself. Two launchers at different paths (~/.local/bin/engram, the checkout's
-    .venv/bin/engram) can run the same code; comparing paths alone called that "an old engram" and rewrote the
-    tracked settings and hook needlessly."""
-    p = Path(launcher)
-    if not p.exists():
+    """The engram package a launcher runs, as a resolved folder, or None when it runs none (an empty file, a Python
+    that's gone). A console script runs the Python its first line names, directly or through `env`; where that path
+    is too long for a first line, uv and pip write `#!/bin/sh` and `exec` the Python on the second. A Python runs
+    itself. Two launchers at different paths (~/.local/bin/engram, the checkout's .venv/bin/engram) can run the same
+    code; comparing paths alone called that "an old engram" and rewrote the tracked settings and hook needlessly."""
+    try:
+        with open(launcher, "rb") as f:
+            head = f.read(4096).decode(errors="replace").splitlines()
+    except OSError:
         return None
     python = launcher
-    with contextlib.suppress(OSError, UnicodeDecodeError):
-        first = p.read_bytes()[:400].decode().splitlines()[0]
-        if first.startswith("#!"):
-            python = shlex.split(first[2:])[0]
-    r = subprocess.run([python, "-c", "import engram, os; print(os.path.dirname(os.path.realpath(engram.__file__)))"],
-                       capture_output=True, text=True, timeout=30)
-    return r.stdout.strip() or None if r.returncode == 0 else None
+    if head and head[0].startswith("#!"):
+        try:
+            words = shlex.split(head[0][2:])
+            if words and Path(words[0]).name == "env":  # its options and settings before the program
+                words = [w for w in words[1:] if not w.startswith("-") and "=" not in w]
+            elif words and Path(words[0]).name == "sh" and len(head) > 1 and head[1].startswith("'''exec' "):
+                words = shlex.split(head[1])[1:]
+        except ValueError:  # a quote left open: no shell runs it either
+            return None
+        python = shutil.which(words[0]) if words else None
+    try:
+        r = subprocess.run([python, "-c", "import engram, os; print(os.path.dirname(os.path.realpath(engram.__file__)))"],
+                           capture_output=True, text=True, timeout=30) if python else None
+    except (OSError, subprocess.TimeoutExpired):  # not a program this box can run
+        return None
+    return r.stdout.strip() or None if r and r.returncode == 0 else None
 
 
 def this_code() -> str:

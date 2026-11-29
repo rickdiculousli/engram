@@ -197,6 +197,21 @@ def test_work_left_on_a_branch_or_landed_past_the_review_fails_the_pass(repo):
     assert refine._unfinished(repo, [], head)[0].startswith("landed with no review: ")
 
 
+def test_a_commit_put_past_the_review_on_the_checkouts_main_is_seen_while_the_pass_lands_on_the_remote(repo):
+    git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's, unpushed")
+    git(repo, "checkout", "-q", "-b", "drafts")  # the owner has another branch open
+    head = refine._head(repo)
+    other = repo.parent / "other"  # someone else pushes, so the checkout's main has diverged: the remote's is the route
+    subprocess.run(["git", "clone", "-q", str(repo.parent / "origin.git"), str(other)], check=True)
+    git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--allow-empty", "-m", "theirs")
+    git(other, "push", "-q", "origin", "main")
+    refine._head(repo)
+    assert landing.target(repo)[1] == "refs/remotes/origin/main"
+    straight = git(repo, "commit-tree", "main^{tree}", "-p", "main", "-m", "straight in\n\nRefinement: none: slipped past")
+    git(repo, "update-ref", "refs/heads/main", straight.strip())  # onto the checkout's main, with no review
+    assert refine._unfinished(repo, [], head) == [f"landed with no review: {straight[:8]}"]
+
+
 def test_a_spec_the_owner_approved_during_the_pass_isnt_held_against_it(repo):
     head = refine._head(repo)
     spec(repo)
@@ -316,7 +331,7 @@ def test_a_landing_never_writes_over_the_owners_edits_in_the_checkout(repo):
     assert landing.review(w, runner=reviewer(PASS)[0])[0]
     (repo / "a.txt").write_text("the owner is editing this\n")
     said = landing.land(w)
-    assert said.startswith("landed") and "until the hourly push's rebase brings it in: leave it" in said
+    assert said.startswith("landed") and "stays behind it, with edits or commits in the way, until a pull brings it in" in said
     assert (repo / "a.txt").read_text() == "the owner is editing this\n"  # their edit stands
     assert git(repo, "rev-parse", "main") != git(repo, "rev-parse", "origin/main")  # the change is on the remote's main
     git(repo, "checkout", "a.txt")
@@ -419,7 +434,8 @@ def hosted(repo, monkeypatch):
     prs = lambda state: json.loads(subprocess.run(["gh", "pr", "list", "-R", "someone/notes", "--head", HEAD, "--state", state,
                                                    "--json", "url,headRefOid"], capture_output=True, text=True,
                                                   check=True).stdout)
-    return {"repo": repo, "remote": remote, "prs": prs, "calls": lambda: [json.loads(l) for l in log.read_text().splitlines()]}
+    return {"repo": repo, "remote": remote, "prs": prs,
+            "calls": lambda: [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []}
 
 
 def test_a_change_lands_as_one_reviewed_commit_on_the_default_branch_through_a_pull_request(hosted):
@@ -444,6 +460,54 @@ def test_a_change_lands_as_one_reviewed_commit_on_the_default_branch_through_a_p
     assert not git(remote, "branch", "--list", "refinement/*") and not git(repo, "branch", "--list", "refinement/*")
     assert refine._unfinished(repo, [], head) == []  # what landed is logged as the reviewed landing
     assert [line for _, _, line in refine._landed(repo)] == ["the line the owner reads"]  # read from the remote's main
+
+
+@pytest.mark.parametrize("route", ["bare", "github"])
+@pytest.mark.parametrize("case", ["level", "remote ahead", "checkout ahead", "diverged"])
+def test_a_pass_lands_beside_unpushed_commits_only_on_a_checkout_ahead_and_the_owners_reconcile_keeps_its_commit(
+        repo, route, case, request, capsys):
+    from engram import cli
+    remote = repo.parent / "origin.git"
+    hosted = request.getfixturevalue("hosted") if route == "github" else None
+    if case in ("remote ahead", "diverged"):  # someone else's push
+        other = repo.parent / "other"
+        subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
+        (other / "b.txt").write_text("theirs\n")
+        git(other, "add", "b.txt")
+        git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-qm", "theirs")
+        git(other, "push", "-q", "origin", "main")
+    if case in ("checkout ahead", "diverged"):  # the owner's own commit, not pushed
+        (repo / "mine.txt").write_text("mine\n")
+        git(repo, "add", "mine.txt")
+        git(repo, "commit", "-qm", "the owner's")
+    git(repo, "checkout", "-q", "-b", "drafts")  # the owner has another branch open
+    owners, theirs, head = git(repo, "rev-parse", "main").strip(), git(remote, "rev-parse", "main").strip(), refine._head(repo)
+    cli.main(["refine", "base", str(repo)])  # where the pass branches from, as the skill has it
+    w = repo.parent / "wt-pass"
+    git(repo, "worktree", "add", "-q", "-b", HEAD, str(w), capsys.readouterr().out.strip())
+    (w / "a.txt").write_text("two\n")
+    git(w, "commit", "-qam", "tidy\n\nRefinement: the line the owner reads")
+    reviewed = git(w, "rev-parse", "HEAD").strip()
+    assert landing.review(w, runner=reviewer(PASS)[0])[0]
+    said = landing.land(w)
+    if case != "checkout ahead":  # on the remote's main, on top of what's there
+        assert said == f"landed {HEAD} on main" + (" through https://github.com/someone/notes/pull/1" if hosted else "")
+        assert git(remote, "rev-list", "--first-parent", "main", "-2").split() == [reviewed, theirs]
+        assert git(repo, "rev-parse", "main").strip() == owners
+    else:  # on the checkout's main alone, on the owner's commit, with the remote as it was and no pull request
+        assert said == f"landed {HEAD} on main in this checkout only, beside the owner's unpushed commits: it waits for " \
+                       f"their push"
+        assert git(repo, "rev-list", "--first-parent", "main", "-2").split() == [reviewed, owners]
+        assert git(remote, "rev-parse", "main").strip() == theirs and not git(remote, "branch", "--list", "refinement/*")
+        assert not hosted or not hosted["calls"]()
+    assert git(repo, "symbolic-ref", "--short", "HEAD").strip() == "drafts" and (repo / "a.txt").read_text() == "one\n"
+    assert refine._unfinished(repo, [], head) == []  # logged as the reviewed landing
+    assert [line for _, _, line in refine._landed(repo)] == ["the line the owner reads"]  # and on the week's page
+    git(repo, "checkout", "-q", "main")  # the owner reconciles as usual, replaying only their own commits, and pushes
+    git(repo, "pull", "-q", "--rebase", "origin", "main")
+    git(repo, "push", "-q", "origin", "main")
+    assert reviewed in git(remote, "rev-list", "main").split()  # the very commit reviewed, under its id
+    assert refine._unfinished(repo, [], head) == [] and len(refine._landed(repo)) == 1
 
 
 def a_tested_change(repo, monkeypatch, then="exit 0"):
@@ -514,6 +578,35 @@ def test_a_landing_cut_short_after_the_remote_took_it_is_logged_by_the_next(repo
     assert not git(remote, "branch", "--list", "refinement/*") and not git(repo, "branch", "--list", "refinement/*")
     if hosted:
         assert [p["headRefOid"] for p in hosted["prs"]("merged")] == [reviewed]
+
+
+def test_a_landing_in_the_checkout_cut_short_is_logged_by_the_next_after_the_remote_moves(repo):
+    git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's, unpushed")  # strictly ahead: the change lands here
+    git(repo, "checkout", "-q", "-b", "drafts")
+    head = refine._head(repo)
+    w = repo.parent / "wt-pass"
+    git(repo, "worktree", "add", "-q", "-b", HEAD, str(w), landing.target(repo)[1])
+    (w / "a.txt").write_text("two\n")
+    git(w, "commit", "-qam", "tidy\n\nRefinement: the line the owner reads")
+    reviewed = git(w, "rev-parse", "HEAD").strip()
+    assert landing.review(w, runner=reviewer(PASS)[0])[0]
+    hooks = repo.parent / "hooks"  # the checkout's own, never a hooks folder the box's git config names
+    hooks.mkdir()
+    git(repo, "config", "core.hooksPath", str(hooks))
+    (hook := hooks / "reference-transaction").write_text('#!/bin/sh\n[ "$1" = committed ] && grep -q " refs/heads/main$" && kill -9 0\nexit 0\n')
+    hook.chmod(0o755)  # the landing stops dead the moment the checkout's main takes the commit
+    cut_short = subprocess.run([sys.executable, "-m", "engram.cli", "refine", "land", str(w)], capture_output=True,
+                               start_new_session=True)
+    assert cut_short.returncode == -9 and git(repo, "rev-parse", "main").strip() == reviewed and w.exists()
+    hook.unlink()
+    other = repo.parent / "other"  # then someone else pushes, so the checkout has diverged: the route is the remote's now
+    subprocess.run(["git", "clone", "-q", str(repo.parent / "origin.git"), str(other)], check=True)
+    git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--allow-empty", "-m", "theirs")
+    git(other, "push", "-q", "origin", "main")
+    assert landing.land(w).startswith(f"landed {HEAD} on main in this checkout only")  # found where it landed
+    assert [r["landed"] for r in refine.reviews() if "landed" in r] == [[reviewed]] and not w.exists()
+    assert refine._unfinished(repo, [], head) == []
+    assert reviewed not in git(repo.parent / "origin.git", "rev-list", "main").split()  # still never pushed
 
 
 @pytest.mark.parametrize("route", ["bare", "github"])

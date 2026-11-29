@@ -38,10 +38,12 @@ LABEL = "engram.refine"
 # running, or cost something is skipped, and one whose pass failed for under $1 is tried again
 SCHEDULE = [{"Weekday": 6, "Hour": 4, "Minute": 0}, {"Weekday": 0, "Hour": 9, "Minute": 30},
             {"Weekday": 1, "Hour": 19, "Minute": 30}]
-ALLOW = ("The weekly refinement pass: editing files in the repo it was given and in its own worktrees, running that "
-         "repo's checks, committing on a refinement branch, running `engram refine review` and `engram refine land` on it, "
-         "which lands it on the repo's default branch when a review passed it, through a pull request where the repo has "
-         "a host for one, and pushing its specs, when the rules section of the repo's .engram/README.md allows it.")
+ALLOW = ("The weekly refinement pass: editing files in the repo it was given and in its own worktrees, branched from "
+         "what `engram refine base` prints, running that repo's checks, committing on a refinement branch, running "
+         "`engram refine review` and `engram refine land` on it, which lands it on the repo's default branch when a review "
+         "passed it: through a pull request where the repo is on GitHub, pushed to any other remote, and in the checkout "
+         "alone where it has no remote or its default branch is strictly ahead of the remote's; and pushing its specs, when "
+         "the rules section of the repo's .engram/README.md allows it.")
 # what the pass may not change in engram's own repo: denied to its edits here, refused at commit by engram's pre-commit
 # and at landing
 OFF_LIMITS = ("bench/gate.py", "skills/engram-refine/**", ".githooks/**", "src/engram/landing.py")
@@ -443,20 +445,29 @@ def off_limits(name: str) -> bool:
 
 
 def default(repo: Path) -> tuple[str, str]:
-    """(the repo's default branch, the ref that holds it), where `engram refine land` lands: its remote's HEAD as last
-    fetched, or where it has no remote, its own main or master; ("", "") when it has neither."""
+    """(the repo's default branch, the ref that holds it), where a pass branches from and `engram refine land` lands: its
+    remote's HEAD as last fetched, or the checkout's own branch of that name where it's ahead of the remote's, holding
+    the owner's unpushed commits and missing none of the remote's, so a pass works from those and leaves their push to
+    them; with no remote, its own main or master; ("", "") when it has neither. Diverged, it's the remote's, so the
+    owner's reconcile replays only their own commits and the landed one stays as reviewed."""
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True)
     if git("config", "--get", "remote.origin.url").returncode == 0:
-        name = git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout.strip().removeprefix("origin/")
-        return name, f"refs/remotes/origin/{name}" if name else ""
+        if not (name := git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout.strip().removeprefix("origin/")):
+            return "", ""
+        mine, theirs = (git("rev-list", "--left-right", "--count", f"refs/heads/{name}...refs/remotes/origin/{name}")
+                        .stdout.split() or ["0", "0"])
+        return name, f"refs/{'heads' if mine != '0' and theirs == '0' else 'remotes/origin'}/{name}"
     name = next((b for b in ("main", "master") if git("rev-parse", "-q", "--verify", f"refs/heads/{b}").returncode == 0), "")
     return name, f"refs/heads/{name}" if name else ""
 
 
 def _tips(repo: Path) -> list[str]:
     """Where landed work shows in a repo: the branch its checkout has open, where the filer commits, and its default
-    branch, where `engram refine land` lands."""
-    return ["HEAD", *filter(None, [default(repo)[1]])]
+    branch, the checkout's and the remote's, where `engram refine land` lands."""
+    if not (name := default(repo)[0]):
+        return ["HEAD"]
+    return ["HEAD", *subprocess.run(["git", "-C", str(repo), "for-each-ref", "--format=%(refname)", f"refs/heads/{name}",
+                                     f"refs/remotes/origin/{name}"], capture_output=True, text=True).stdout.split()]
 
 
 def _head(repo: Path) -> list[str]:

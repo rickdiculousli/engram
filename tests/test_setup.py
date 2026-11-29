@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -394,3 +395,46 @@ def test_runs_failing_in_an_area_never_opened_are_said_at_a_session_start_in_ano
     line = hourly.session_start(world["payload"]).split("\n\n")[0]
     assert line.startswith(f"engram's background jobs need fixing: the hourly job's last {hourly.FAILS} runs failed "
                            "(summaries inner stopped: out of quota)")
+
+
+def test_a_repair_that_fails_in_another_area_is_one_line_at_the_start_of_a_session_here(world, env):
+    osp = another_area(world, env) / ".claude/settings.json"
+    osp.write_text("{}\n")  # its hook gone, and a repair can put it back: nothing to say
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    assert "SessionStart" in json.loads(osp.read_text())["hooks"]
+    osp.write_text("{}\n")
+    osp.parent.chmod(0o555)  # now the repair fails
+    try:
+        start = hourly.session_start(world["payload"]).split("\n\n")
+    finally:
+        osp.parent.chmod(0o755)
+    assert start[0].startswith("engram's background jobs need fixing: inner's settings: the SessionStart hook is missing")
+    assert "repairing it failed" in start[0] and "tell Sam in one line" in start[0] and "\n" not in start[0]
+    assert start[1:] == [hourly.READ_WHOLE]
+
+
+def test_a_set_up_repo_whose_folder_is_gone_is_left_gone_and_said_at_a_session_start(world, env):
+    other = another_area(world, env)
+    shutil.rmtree(other)
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith(f"engram's background jobs need fixing: inner's folder {other} is gone, and repairing it failed")
+    hourly.run(ask=fake([], []), summaries=False, now=LATER)  # nor does the hourly run make it again
+    assert not other.exists()
+
+
+@pytest.mark.fast
+def test_the_line_stays_one_line_whatever_a_git_error_holds():
+    line = hourly.needs_fixing(["the last push failed: ERROR: denied\n\nPlease make sure you have\n  the rights."])
+    assert "\n" not in line and "ERROR: denied Please make sure you have the rights." in line
+
+
+def test_one_repos_repair_that_raises_is_its_line_and_the_hourly_jobs_failure_is_said_once(world, env, monkeypatch):
+    other = another_area(world, env)
+    missing = setup.missing
+    monkeypatch.setattr(setup, "missing", lambda root, man: (_ for _ in ()).throw(UnicodeDecodeError("utf-8", b"", 0, 1, "bad"))
+                        if root == other else missing(root, man))
+    (world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist").unlink()
+    monkeypatch.setattr(setup.jobs, "install", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith("engram's background jobs need fixing: inner: its repair stopped at UnicodeDecodeError")
+    assert line.count("the hourly job is missing, and repairing it failed: OSError: read-only") == 1  # shared by both

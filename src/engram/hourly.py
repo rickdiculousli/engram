@@ -11,7 +11,7 @@ re-reads every domain's record into its index, what's built by searching it incl
 waits for that; then writes the session pages of each vault that asks for them (`vaultpages`).
 
 The install's health: the SessionStart hook checks the install and repairs it, the box's jobs included (it's the only
-thing that notices a dead job), printing one line only when this box's background jobs still fail after that (`failing`); then, where setup widened Claude's Bash window, that engram's output is read
+thing that notices a dead job), printing one line only when this box's background jobs still fail after that (`failing`), in any area; then, where setup widened Claude's Bash window, that engram's output is read
 whole; then, in a repo with notes, where the last session stopped and whether the latest chat is saved yet; then where things stand (`engram now`), cut from its end to fit what Claude Code shows whole; then the weekly
 refinement's files that won't parse. `engram capture status` shows the record's side of it (`record_state`). State
 lives in the data folder, never in the repo.
@@ -297,13 +297,24 @@ def record_state(root: Path) -> list[str]:
 
 
 def failing() -> list[str]:
-    """What still fails in this box's background jobs once self-repair has had its go: one of the box's timed jobs
-    that a repair (made here first) couldn't put back; the hourly job's last FAILS runs since its file was last written
-    all failed, with the last one's error (a push that keeps failing is one); and the hourly job with no run at all for
-    STALE since its file was written or the box last came up, and none going. Empty when all is well."""
+    """What still fails in this box's background jobs once self-repair has had its go, for every area: a piece of any
+    set-up repo, or one of the box's timed jobs, that a repair (made here first) couldn't put back; the hourly job's
+    last FAILS runs since its file was last written all failed, with the last one's error (a push that keeps failing is
+    one); and the hourly job with no run at all for STALE since its file was written or the box last came up, and none
+    going. Empty when all is well."""
     with contextlib.closing(capture.db()) as c:
+        domains = [d for (d,) in c.execute("SELECT domain FROM repo")]
         runs = c.execute("SELECT at, ok, error FROM run ORDER BY rowid DESC LIMIT ?", (FAILS,)).fetchall()
-    out = [f"{r['what']}, and repairing it failed: {r['error']}" for r in setup.repair_jobs() if r["ok"] is False]
+    out = []
+    for d in domains:  # one repo's repair that raises is its own line, never the other areas' session start
+        try:
+            out += [f"{d}'s {r['what']}, and repairing it failed: {r['error']}" for r in setup.repair(d) if not r["ok"]]
+        except Exception as e:
+            out.append(f"{d}: its repair stopped at {type(e).__name__}: {e}"[:300])
+    try:
+        out += [f"{r['what']}, and repairing it failed: {r['error']}" for r in setup.repair_jobs() if r["ok"] is False]
+    except Exception as e:
+        out.append(f"the jobs' repair stopped at {type(e).__name__}: {e}"[:300])
     if written := setup.job_written():
         ended = [(datetime.fromisoformat(at), ok, error) for at, ok, error in runs]
         mine = [r for r in ended if r[0] >= written]  # a rewritten job's runs start afresh
@@ -315,9 +326,10 @@ def failing() -> list[str]:
 
 
 def needs_fixing(bad: list[str]) -> str:
-    """The one line a session starts with when something of engram's on this box is still broken."""
-    return (f"engram's background jobs need fixing: {'; '.join(bad)}. `engram capture status` and `engram health` say "
-            f"more; tell {config.owner()} in one line.") if bad else ""
+    """The one line a session starts with when something of engram's on this box is still broken: each part on one
+    line, so a git error's own lines and blank ones don't split it."""
+    return (f"engram's background jobs need fixing: {'; '.join(' '.join(b.split()) for b in bad)}. `engram capture "
+            f"status` and `engram health` say more; tell {config.owner()} in one line.") if bad else ""
 
 
 READ_WHOLE = "Read engram's output whole, one engram command per Bash call."
@@ -383,9 +395,9 @@ def last_session(root: Path, current: str) -> list[str]:
 
 def vault_start(payload: dict) -> str:
     """The session-start check `engram capture install` puts in the owner's own settings, run in every folder: silent
-    unless the session starts in a vault whose summaries are on, where a missing hourly job is put back and any of the
-    box's timed jobs that's stale put right, with one line only when that or another of the box's background jobs
-    still fails (`failing`)."""
+    unless the session starts in a vault whose summaries are on, where every set-up repo's pieces are repaired, a missing
+    hourly job is put back and any of the box's timed jobs that's stale put right, with one line only when that or
+    another of the box's background jobs still fails (`failing`)."""
     cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")
     try:
         if not cwd or not any(d.summaries and vault.is_vault(d.repo) and Path(cwd).resolve().is_relative_to(d.repo.resolve())
@@ -400,8 +412,8 @@ def vault_start(payload: dict) -> str:
 
 
 def session_start(payload: dict) -> str:
-    """The SessionStart hook: check the install and repair it, saying one line only if something on this box still
-    fails after that (`failing`); then, where setup's Bash window is in place, that engram's output fits it whole;
+    """The SessionStart hook: check the install and repair it, saying one line only if something on this box, in any
+    area, still fails after that (`failing`); then, where setup's Bash window is in place, that engram's output fits it whole;
     then, for a record whose entries are read straight from events, where things stand (`engram now`); then, for the
     agent, any weekly-refinement file that won't parse (`engram refine surface`). Only the picture is cut, to what
     HOOK_BUDGET leaves it. A config engram can't use is the one line instead."""
@@ -413,8 +425,7 @@ def session_start(payload: dict) -> str:
         config.record(found[1])
     except config.ConfigError as e:
         return broken(e)
-    bad = [f"{found[0]}'s {r['what']}, and repairing it failed: {r['error']}" for r in setup.repair(found[0])
-           if r["ok"] is False] + failing()
+    bad = failing()
     if why := pack.problem(found[0]):
         bad.append(f"its pack didn't load, so nothing is filed: {why}")
     out = [line] if (line := needs_fixing(bad)) else []

@@ -41,6 +41,7 @@ WINDOW_KEY, BASH_BUDGET = "bashOutputMaxChars", 100_000  # Claude Code's Bash wi
 HOOKS = {"SessionStart": "capture check"}
 VAULT_CHECK = "capture check --vault"  # the one hook `engram capture install` puts in the owner's own settings
 PRE_COMMIT = ("lint --staged",)  # what every commit in a record repo passes; drift is `engram health`'s to show
+GONE = "a set-up repo isn't made again; `engram setup` it where it is now, or `engram teardown` it"
 LEFT = "a run of it is going; the next session start repairs it"  # a job `repair_jobs` leaves stale for now
 REPAIR = "CREATE TABLE IF NOT EXISTS repair (at TEXT, domain TEXT, what TEXT, ok INTEGER, error TEXT)"
 
@@ -556,14 +557,15 @@ def _teardown(root: Path) -> list[str]:
 def repair(domain: str) -> list[dict]:
     """Re-install each missing or stale piece of a repo set up (its settings and its hook; the jobs are the box's,
     `repair_jobs`), but none `refused()` leaves alone; every attempt is recorded, and a piece left alone isn't an
-    attempt."""
+    attempt. A repo whose folder is gone is left gone, and comes back as a piece that failed, so a session start says
+    so."""
     from engram import capture
     c = capture.db()
     c.execute(REPAIR)
     row = c.execute("SELECT root, setup FROM repo WHERE domain = ?", (domain,)).fetchone()
-    if not row:
+    if not row or not Path(row[0]).is_dir():
         c.close()
-        return []
+        return [{"what": f"folder {row[0]} is gone", "ok": False, "error": GONE}] if row else []
     root, man = Path(row[0]), json.loads(row[1])
     done, at = [], _now()  # one stamp per run, so status lists every repair it made
     skip = refused(root)

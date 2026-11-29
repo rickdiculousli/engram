@@ -97,7 +97,8 @@ LEDGER = """CREATE TABLE IF NOT EXISTS call (
 def _ledger() -> sqlite3.Connection:
     """The box's one spend ledger; under a weekly pass's fence `ENGRAM_SPEND` names the real one, since its money is."""
     c = sqlite3.connect(os.environ.get("ENGRAM_SPEND") or data_path("spend.sqlite"), timeout=30)
-    c.execute("PRAGMA journal_mode=WAL")
+    with contextlib.suppress(sqlite3.OperationalError):  # a fresh ledger's first opens race to switch it, without the
+        c.execute("PRAGMA journal_mode=WAL")  # timeout: one does, and the rest write through it, waiting their turn
     c.execute(LEDGER)
     return c
 

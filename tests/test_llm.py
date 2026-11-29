@@ -92,6 +92,26 @@ def test_every_answered_call_writes_its_row_with_what_the_cli_reported(fake):
     assert run["run"] != other["run"] and llm.spent(job="hourly") == 1.0
 
 
+def test_calls_ending_at_once_on_a_fresh_data_folder_each_write_their_row(tmp_path):
+    """Eight processes write their first rows into twelve fresh ledgers, each round in the same instant: none is lost,
+    since a lost row is a paid reply thrown away and the call paid again."""
+    import sqlite3
+    import subprocess
+    writes = ("import os, sys, time\nfrom engram import llm\n"
+              "for n, at in enumerate(sys.argv[2:]):\n"
+              "    os.environ['ENGRAM_SPEND'] = f'{sys.argv[1]}/spend{n}.sqlite'\n"
+              "    time.sleep(max(0, float(at) - time.time()))\n"
+              "    llm.record({'total_cost_usd': 0.25}, model='m', ok=True, began=time.time())\n")
+    start = time.time() + 3
+    ats = [str(start + n * 0.25) for n in range(12)]
+    ps = [subprocess.Popen([sys.executable, "-c", writes, str(tmp_path), *ats], stderr=subprocess.PIPE, text=True)
+          for _ in range(8)]
+    assert [(p.wait(), p.stderr.read()[-300:]) for p in ps] == [(0, "")] * 8
+    for n in range(12):
+        with sqlite3.connect(tmp_path / f"spend{n}.sqlite") as c:
+            assert c.execute("SELECT count(*), sum(usd) FROM call").fetchone() == (8, 2.0)
+
+
 @pytest.mark.fast
 def test_a_reply_is_its_first_json_object_and_one_with_none_is_unreadable():
     assert llm.parse('Here: {"a": {"b": 1}} and later {"c": 2}') == {"a": {"b": 1}}

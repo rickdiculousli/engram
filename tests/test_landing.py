@@ -515,13 +515,25 @@ def test_a_pass_lands_beside_unpushed_commits_only_on_a_checkout_ahead_and_the_o
 
 def test_a_branch_left_on_github_while_its_pull_request_read_open_goes_with_a_later_landing(hosted, monkeypatch):
     repo, remote = hosted["repo"], hosted["remote"]
-    monkeypatch.setenv("FAKE_GH_LAG", "1")  # GitHub marks a pull request merged a while after the push that merges it
-    assert landing.review(w := change(repo), runner=reviewer(PASS)[0])[0] and "pull/1" in landing.land(w)
-    assert git(remote, "branch", "--list", "refinement/*").split() == [HEAD]  # still open: deleting it would close it
+    branches = lambda: git(remote, "branch", "--list", "refinement/*").split()
+    sessions = "refinement/a-sessions-own"  # a session's branch, merged on GitHub, with no landing of it logged here
+    git(repo, "commit", "-q", "--allow-empty", "-m", "a session's change")
+    git(repo, "push", "-q", "origin", f"main:{sessions}")
+    subprocess.run(["gh", "pr", "create", "-R", "someone/notes", "--base", "main", "--head", sessions, "--title", "theirs",
+                    "--body", ""], check=True, capture_output=True)
+    git(repo, "push", "-q", "origin", "main")  # which merges it
+    monkeypatch.setenv("FAKE_GH_LAG", "1")  # GitHub marks a pull request merged, sometimes a while after the push
+    assert landing.review(w := change(repo), runner=reviewer(PASS)[0])[0] and "pull/2" in landing.land(w)
+    assert branches() == [HEAD, sessions]  # still open: deleting it would close it
     assert landing.review(w := change(repo, "more", {"c.txt": "c\n"}), runner=reviewer(PASS)[0])[0]
-    assert "pull/2" in landing.land(w)
-    assert HEAD not in git(remote, "branch", "--list", "refinement/*")
-    assert [p["url"] for p in hosted["prs"]("merged")] == ["https://github.com/someone/notes/pull/1"]
+    assert "pull/3" in landing.land(w)
+    assert HEAD not in branches()
+    assert [p["url"] for p in hosted["prs"]("merged")] == ["https://github.com/someone/notes/pull/2"]
+    reused = git(repo, "commit-tree", "-p", "main", "-m", "another change", "main^{tree}").strip()
+    git(repo, "push", "-q", "origin", f"{reused}:refs/heads/{HEAD}")  # the name again, on a commit no pull request merged
+    assert landing.review(w := change(repo, "last", {"d.txt": "d\n"}), runner=reviewer(PASS)[0])[0]
+    assert "pull/4" in landing.land(w)
+    assert "refinement/2026-01-01-more" not in branches() and {sessions, HEAD} <= set(branches())
 
 
 def a_tested_change(repo, monkeypatch, then="exit 0"):

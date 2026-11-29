@@ -1,5 +1,6 @@
 import contextlib
 import json
+import os
 import re
 import subprocess
 import textwrap
@@ -1171,7 +1172,7 @@ def test_uncommitted_changes_stop_the_rebase_and_stay_as_they_were(two_clones):
     w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
     (mine / ".engram/engram.toml").write_text((mine / ".engram/engram.toml").read_text() + "# a hand edit\n")
     w["file"]()
-    assert "uncommitted" in w["failure"]()[1]
+    assert w["failure"]()[1].startswith("push rejected, the upstream moved on: uncommitted changes")
     assert (mine / ".engram/engram.toml").read_text().endswith("# a hand edit\n")
     assert git(mine, "status", "--porcelain") == " M .engram/engram.toml\n"
     git(mine, "commit", "-qam", "the hand edit")  # once it's committed, the next push rebases and lands
@@ -1199,6 +1200,28 @@ def test_two_sides_that_conflicted_are_rebased_again_only_once_one_moves(two_clo
     w["theirs_commit"]("notes.md", "# Notes\ntheirs, again\n")
     assert not Store(mine).push()
     assert [a for a in calls if a[0] == "rebase"]  # the upstream moved: tried again
+
+
+def test_a_conflict_already_recorded_isnt_redone_by_the_next_filing(two_clones, monkeypatch):
+    w, mine = two_clones, two_clones["mine"]
+    first = conflicting(w)
+    calls = spy_git(monkeypatch)
+    with Store(mine).transaction() as tx:  # HEAD moves; the commit the rebase stopped on stays and the upstream hasn't moved
+        tx.add({"title": "y", "date": "2026-10-19", "kind": "observation", "about": ["story/knee"]}, "- y\n")
+    assert w["failure"]()[1] == first and not [a for a in calls if a[0] == "rebase"]
+
+
+def test_a_file_whose_name_isnt_utf8_is_named_when_it_conflicts(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    name = os.fsdecode(b"caf\xe9.md")
+    for side, text in ((mine, "mine\n"), (w["theirs"], "theirs\n")):
+        (side / name).write_text(text)
+        git(side, "add", name)
+        git(side, "commit", "-qm", "plan")
+    git(w["theirs"], "push", "-q")
+    w["file"]()  # its commit has landed, so the push must not raise
+    assert "caf\\xe9.md conflicts with the upstream's" in w["failure"]()[1]
+    assert not (mine / ".git/rebase-merge").exists()
 
 
 @pytest.mark.parametrize("call", ["status", "fetch", "rebase"])

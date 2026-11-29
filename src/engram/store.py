@@ -236,7 +236,8 @@ class Store:
         return err is None
 
     def _git(self, *a: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(self.root), *a], capture_output=True, text=True, timeout=PUSH_TIMEOUT)
+        return subprocess.run(["git", "-C", str(self.root), *a], capture_output=True, text=True, errors="backslashreplace",
+                              timeout=PUSH_TIMEOUT)  # a file name that isn't UTF-8 is named, as git's \xNN bytes
 
     def _push(self) -> str | None:
         """None once pushed, else why not."""
@@ -247,18 +248,19 @@ class Store:
         return (r.stderr or r.stdout).strip()[:300] or f"git push exited {r.returncode}" if r.returncode else None
 
     def _rebase(self) -> str | None:
-        """After a rejected push, this repo's commits rebased onto the upstream's: None once done, else why not. Two
-        sides that conflicted are tried again only once one of them has moved, so a conflict left for the owner doesn't
-        reset their working tree every hour."""
+        """After a rejected push, this repo's commits rebased onto the upstream's: None once done, else why not. A
+        rebase that conflicted is tried again only once the upstream moves or the HEAD it stopped on leaves the branch,
+        so a conflict left for the owner doesn't reset their working tree every hour or at every filing."""
         started = False
         try:
             if self._git("status", "--porcelain", "--untracked-files=no").stdout.strip():
                 return "push rejected, the upstream moved on: uncommitted changes stop the rebase onto it; commit them"
             if (r := self._git("fetch", "-q")).returncode:
                 return f"push rejected, then the fetch failed: {(r.stderr or r.stdout).strip()[:200]}"
-            sides = " ".join(self._git("rev-parse", "HEAD", "@{u}").stdout.split())
-            if (last := rebase_tried(self.root)) and last[0] == sides:
-                return last[1]
+            sides = self._git("rev-parse", "HEAD", "@{u}").stdout.split()
+            if (last := rebase_tried(self.root)) and (was := last[0].split())[1:] == sides[1:] \
+                    and self._git("merge-base", "--is-ancestor", was[0], "HEAD").returncode == 0:
+                return last[1]  # the same commits onto the same upstream stop the same way
             started = True
             if (r := self._git("rebase", "-q", "@{u}")).returncode == 0:
                 return None
@@ -266,7 +268,7 @@ class Store:
             self._git("rebase", "--abort")
             err = f"push rejected: {why}; the rebase was aborted, the repo left as it was"
             if conflict:
-                record_rebase_tried(self.root, sides, err)
+                record_rebase_tried(self.root, " ".join(sides), err)
             return err
         except subprocess.TimeoutExpired:
             if started:

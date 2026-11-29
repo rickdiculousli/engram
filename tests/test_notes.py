@@ -10,6 +10,7 @@ from datetime import timedelta
 import pytest
 
 from engram import hourly, ingest, search, summarize
+from test_capture import second_box  # noqa: F401  (a fixture)
 from inner_work import (D, LATER, SAMPLE, SECTIONS, Model, answering, chat1_note, chat1_second_note, fact, guide,
                         inner, line_of, made, note, rows, said, text_of, zone)  # noqa: F401  (fixtures)
 
@@ -522,3 +523,21 @@ def test_a_session_whose_note_is_refused_once_is_not_summarized_until_a_later_ru
     assert not w.notes() and not read  # refused once: the next run asks for its note again
     hourly.run(ask=Model(chat1_note()), now=LATER)
     assert one_note(w) and not read  # paid for once, as its note
+
+
+def test_a_session_cleaned_up_from_this_box_whose_note_is_refused_is_asked_for_its_note_again(inner, request):
+    from engram import config
+    from engram.sources import sessions
+    w = inner()
+    second_box = request.getfixturevalue("second_box")  # once the record's config is written
+    path = w.chat(1, upto=40)
+    sessions.ingest(config.load())  # this box sees it
+    copy = second_box / path.relative_to(path.parents[1])
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(path.read_bytes())
+    path.unlink()  # cleaned up: the filer reads the daily copy's mirror
+    made_up = {**said(1, "chest. tight."), "quote": "words he never typed"}  # a line in no one's words refuses the note
+    hourly.run(ask=Model(note(what_you_brought=[made_up])), summaries=False, now=LATER)
+    assert not w.notes()
+    hourly.run(ask=Model(chat1_note()), summaries=False, now=LATER)
+    assert one_note(w)  # its mark stayed before it, so it was asked again

@@ -226,7 +226,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
     """One repo's part of the run: its due sessions filed and renewed, then its own jobs after filing. A session that
     failed twice as it is, past a paid call, is set aside (`parking`) until it grows."""
     idle, held = due(d, now, root), set()
-    aside, none = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()}), []
+    aside, none, down = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()}), [], []
     for p, size in idle.items():
         if p.stem in aside:
             continue
@@ -246,6 +246,12 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
             if not dry_run:
                 parking.no_copy(p.stem, f"NoCopy: {e}")
             none.append((p.stem, e))
+            continue
+        except summarize.Unreachable as e:
+            if isinstance(e, summarize.Unread):  # this copy alone, read again the next run
+                failed("", e, spent)
+            else:  # the box, asked once a run: the session is read the next run
+                down.append((p.stem, e))
             continue
         except FAILED as e:
             failed("", e, spent)
@@ -269,11 +275,13 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         out["dropped"] += r["dropped"]
         out["kept"] += r["kept"]
         out["would_file"] += r["would_file"]
-    if none:  # one clause, however many: a catch-up can meet many at once
+    if none:  # one clause each, however many: a catch-up can meet many at once
         said = f"{none[0][0][:8]}: NoCopy: {none[0][1]}" if len(none) == 1 else \
-            f"{len(none)} sessions gone from this box have no copy on the second box ({', '.join(x[:8] for x, _ in none[:3])}" \
-            f"{', …' if len(none) > 3 else ''})"
+            f"{len(none)} sessions gone from this box have no copy on the second box ({_some(none)})"
         _error(out, said + ("" if dry_run else "; not read again"))
+    if down:
+        who = f"{down[0][0][:8]}" if len(down) == 1 else f"{len(down)} sessions gone from this box weren't read ({_some(down)})"
+        _error(out, f"{who}: Unreachable: {down[0][1]}")
     if dry_run:
         return
     out["filed"] += _step(out, f"app rows {d}", "app rows", lambda: capture.app_rows(d, root)) or 0  # before the linking job reads it
@@ -292,6 +300,11 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         _step(out, f"record summaries {d}", "record summaries", lambda: recsum.run(d))  # it, what's done before it kept
     if review.on(root):  # the value review, behind its switch; off leaves the job as it was
         _step(out, f"review {d}", "review", lambda: review.hourly(d, root, [p for p in idle if p not in held and p.exists()], now))
+
+
+def _some(found: list[tuple[str, BaseException]]) -> str:
+    """The first few sessions of a clause that stands for many, by their short ids."""
+    return ", ".join(x[:8] for x, _ in found[:3]) + (", …" if len(found) > 3 else "")
 
 
 def _error(out: dict, msg: str):

@@ -256,6 +256,20 @@ def test_many_sessions_cleaned_up_whose_copies_the_second_box_lacks_are_one_clau
                                 "not read again")
 
 
+def test_many_sessions_cleaned_up_while_the_second_box_doesnt_answer_are_one_clause_of_the_runs_error(world, second_box,
+                                                                                                 monkeypatch):
+    from engram.sources import sessions
+    run([], dry_run=True)
+    with contextlib.closing(sessions._state()) as st, st:  # cleaned up after setup, never filed
+        st.executemany("INSERT INTO file (path, bytes, domain, gone) VALUES (?, 500, 'medical', ?)",
+                       [(str(world["path"].with_name(f"gone{i}.jsonl")), datetime.now().astimezone().isoformat()) for i in range(4)])
+    world["path"].unlink()
+    monkeypatch.setenv("SSH_DOWN", "1")
+    assert run([])["error"] == ("5 sessions gone from this box weren't read (s1, gone0, gone1, …): Unreachable: the second box "
+                                "(spare) didn't answer: ssh: connect to host spare: No route to host")
+    assert fetched(world) == 1
+
+
 def test_a_copy_the_second_box_holds_but_cant_read_is_read_again_the_next_run(world, second_box):
     run([], dry_run=True)
     copy = second_box / world["path"].relative_to(world["path"].parents[1])

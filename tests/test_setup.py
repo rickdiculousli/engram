@@ -443,18 +443,23 @@ def test_the_line_stays_one_line_whatever_a_git_error_holds():
 
 
 def test_one_repos_repair_that_raises_is_its_part_and_the_rest_are_still_repaired(world, env, monkeypatch):
-    other = another_area(world, env)  # inner, repaired before medical
-    missing = setup.missing
-    monkeypatch.setattr(setup, "missing", lambda root, man: (_ for _ in ()).throw(UnicodeDecodeError("utf-8", b"", 0, 1, "bad"))
-                        if root == other else missing(root, man))
-    hook = world["repo"] / ".engram/hooks/pre-commit"
-    hook.unlink()  # medical's hook gone, which its repair puts back
+    name = {another_area(world, env): "inner", world["repo"]: "medical"}
+    missing, first = setup.missing, []
+    def raising(root, man):  # in whichever repo is repaired first
+        first[:] = first or [root]
+        if root == first[0]:
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, "bad")
+        return missing(root, man)
+    monkeypatch.setattr(setup, "missing", raising)
+    for root in name:
+        (root / ".engram/hooks/pre-commit").unlink()  # each one's hook gone, which its repair puts back
     (world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist").unlink()
     monkeypatch.setattr(setup.jobs, "install", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
     line = hourly.session_start(world["payload"]).split("\n\n")[0]
-    assert line.startswith("engram's background jobs need fixing: inner: its repair stopped at UnicodeDecodeError")
+    [rest] = [root for root in name if root != first[0]]
+    assert line.startswith(f"engram's background jobs need fixing: {name[first[0]]}: its repair stopped at UnicodeDecodeError")
     assert line.count("the hourly job is missing, and repairing it failed: OSError: read-only") == 1  # shared by both
-    assert hook.exists() and "medical" not in line
+    assert (rest / ".engram/hooks/pre-commit").exists() and name[rest] not in line
 
 
 def test_a_pack_that_stops_loading_in_another_area_is_one_line_at_a_session_start_here(world, env):

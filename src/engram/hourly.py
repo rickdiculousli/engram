@@ -305,7 +305,7 @@ def failing() -> list[str]:
     of it; the hourly job with no run at all for STALE since its file was written or the box last came up, and none
     going; and the daily copy's own (`daily.stalled`). Empty when all is well."""
     with contextlib.closing(capture.db()) as c:
-        repos = [(d, Path(r)) for d, r in c.execute("SELECT domain, root FROM repo")]
+        repos = [(d, Path(r)) for d, r in c.execute("SELECT domain, root FROM repo ORDER BY domain")]
         runs = c.execute("SELECT at, ok, error FROM run ORDER BY rowid DESC LIMIT ?", (FAILS,)).fetchall()
     out = []
     for d, root in repos:  # one repo's repair that raises is its own part of the line, and the rest are still repaired

@@ -98,7 +98,9 @@ def cmd_timeline(a):
     for d in domains:
         have = timeline.names(d)
         if not a.name:
-            if have["stories"] or have["symptoms"]:
+            if (have["stories"] or have["symptoms"]) and a.format == "jsonl":
+                print(json.dumps({"domain": d, **{k: v for k, v in have.items() if k != "note"}}, ensure_ascii=False))
+            elif have["stories"] or have["symptoms"]:
                 print(f"[{d}] stories: {', '.join(have['stories'])}\n[{d}] recurring: {', '.join(have['symptoms'])}")
                 for kind in sorted(set(have) - {"stories", "symptoms", "note"}):  # a vault's every note is too long a list
                     print(f"[{d}] {kind}: {', '.join(have[kind])}")
@@ -200,11 +202,16 @@ def cmd_theory(a):
 
 
 def cmd_lenses(a):
+    got = []
     for d in resolve(Path.cwd(), config.load(), a.domain):
         if about := search.repo_conf(d).weights.about:
-            print(f"(no lens) [{d}]: {about}")
-        for name, l in search.lenses(d).items():
-            print(f"{name} [{d}]: {l.about}" + (f"\n  for: {l.for_}" if l.for_ else ""))
+            got.append({"domain": d, "lens": None, "about": about, "for": ""})
+        got += [{"domain": d, "lens": name, "about": l.about, "for": l.for_} for name, l in search.lenses(d).items()]
+    if a.json:
+        print(json.dumps(got, ensure_ascii=False, indent=1))
+        return
+    for g in got:
+        print(f"{g['lens'] or '(no lens)'} [{g['domain']}]: {g['about']}" + (f"\n  for: {g['for']}" if g["for"] else ""))
 
 
 WINDOW = 30_000  # Claude Code's default Bash output window, in force wherever setup hasn't raised it
@@ -231,24 +238,30 @@ def cmd_show(a):
             idx.close()
         if row:
             usage.log_open(d, row["ref"], a.search)
-            print(head)
+            got = {"domain": d, "ref": row["ref"], "title": row["title"], "from": row["pointer"], "by": who,
+                   "body": row["body"]}
             if a.as_of:  # as it stood then, from git: its own file, or the old home it moved from
                 from engram import asof
                 repo = config.load()[d].repo
                 then = asof.stood(repo, row["ref"], a.as_of, row.get("pointer", "")) if repo else None
                 where = f", then at {then[2]}" if then and then[2] != row["ref"] else ""
-                print(f"as of {a.as_of}: " + (f"the version committed {then[0]}{where}\n\n{then[1]}" if then
-                                              else "neither it nor an old home of it was in git yet"))
-                return
-            print(row["body"])
+                got |= {"as_of": a.as_of, "committed": then[0] if then else None, "then_at": then[2] if then else None,
+                        "body": then[1] if then else None}
+                said = f"as of {a.as_of}: " + (f"the version committed {then[0]}{where}\n\n{then[1]}" if then
+                                               else "neither it nor an old home of it was in git yet")
+            print(json.dumps(got, ensure_ascii=False, indent=1) if a.json else f"{head}\n{said if a.as_of else row['body']}")
             return
         choices += near
     if choices:
-        print(f"{a.ref!r} is past the {room:,} characters show prints whole; its sections:" if long
-              else f"no section {a.ref!r}; the sections of that file:")
         secs = {}
         for r in choices:  # a long section's chunks, once
             secs.setdefault(r.get("parent") or r["ref"], r["title"].rsplit(" › ", 1)[-1])
+        if a.json:
+            print(json.dumps({"ref": a.ref, "past_window": room if long else None,
+                              "sections": [{"title": t, "ref": sec} for sec, t in secs.items()]}, ensure_ascii=False, indent=1))
+            return
+        print(f"{a.ref!r} is past the {room:,} characters show prints whole; its sections:" if long
+              else f"no section {a.ref!r}; the sections of that file:")
         for sec, title in secs.items():
             print(f"- {title}\n  ref: {sec}")
         return
@@ -609,21 +622,24 @@ def cmd_capture(a):
             print(line)
     else:
         out = hourly.run(dry_run=a.dry_run or a.prompt_only, ask=capture.prompt_only if a.prompt_only else None)
-        if a.dry_run and not a.prompt_only:
-            for f in out["would_file"]:
-                print(json.dumps(f, ensure_ascii=False))
-        for d in out["dropped"]:
-            print(f"dropped: {json.dumps(d, ensure_ascii=False)}")
-        for k in out.get("kept", []):
-            print(f"kept: {json.dumps(k, ensure_ascii=False)}")
-        for r in out["repairs"]:
-            print(f"repaired: {r['what']}" + ("" if r["ok"] else f" (failed: {r['error']})"))
-        for d, n in out["narrowing"].items():
-            if n:
-                print(f"narrowing {d}: {json.dumps(n)}")
-        print(f"engram capture run: {out['sessions']} sessions read, {out['filed']} filed, {len(out['dropped'])} dropped, "
-              f"${out['usd']:.2f}" + (" (another run is going)" if out["skipped"] else "") +
-              (f"; error: {out['error']}" if out.get("error") else ""))
+        if a.json:
+            print(json.dumps(out, ensure_ascii=False, default=str))
+        else:
+            if a.dry_run and not a.prompt_only:
+                for f in out["would_file"]:
+                    print(json.dumps(f, ensure_ascii=False))
+            for d in out["dropped"]:
+                print(f"dropped: {json.dumps(d, ensure_ascii=False)}")
+            for k in out.get("kept", []):
+                print(f"kept: {json.dumps(k, ensure_ascii=False)}")
+            for r in out["repairs"]:
+                print(f"repaired: {r['what']}" + ("" if r["ok"] else f" (failed: {r['error']})"))
+            for d, n in out["narrowing"].items():
+                if n:
+                    print(f"narrowing {d}: {json.dumps(n)}")
+            print(f"engram capture run: {out['sessions']} sessions read, {out['filed']} filed, {len(out['dropped'])} dropped, "
+                  f"${out['usd']:.2f}" + (" (another run is going)" if out["skipped"] else "") +
+                  (f"; error: {out['error']}" if out.get("error") else ""))
         if out.get("error"):  # the job's own exit says it failed, as launchd and systemd record it
             sys.exit(1)
 
@@ -909,6 +925,7 @@ def parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("lenses", help="the lenses a search can weigh results by, and what each is for")
     s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
+    s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_lenses)
 
     s = sub.add_parser("show", help="print a record in full")
@@ -916,6 +933,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
     s.add_argument("--search", type=int, help="the search id this open came from")
     s.add_argument("--as-of", help="the record as it stood on this date (YYYY-MM-DD), from git")
+    s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_show)
 
     s = sub.add_parser("feedback", help="record a correction to a search")
@@ -1059,6 +1077,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--repo", help="status: just this repo, by its name in the config or its folder")
     s.add_argument("--dry-run", action="store_true", help="run: ask the model, print what it would file, file nothing")
     s.add_argument("--prompt-only", action="store_true", help="run: print each prompt; spends nothing, files nothing")
+    s.add_argument("--json", action="store_true", help="run: what it read, filed, dropped, repaired and spent, as JSON")
     s.set_defaults(fn=cmd_capture)
 
     s = sub.add_parser("review", help="engram's value review of one session (when the value wasn't there): findings by "

@@ -63,3 +63,25 @@ def test_a_repo_is_named_by_its_name_or_its_folder_alike_wherever_a_command_name
     with pytest.raises(SystemExit, match="shed names no repo engram serves"):
         cli.main(["search", "basil", "--repo", "shed"])
 
+
+def test_json_is_all_a_command_prints_on_stdout_where_it_takes_json(env, tmp_path, capsys, monkeypatch):
+    garden = tmp_path / "garden"
+    shutil.copytree(ROOT / "examples/notes", garden)
+    make_repo(garden, {})
+    env["set_repo"]("garden", garden)
+    monkeypatch.chdir(garden)
+    cli.main(["ingest"])
+    capsys.readouterr()
+    for argv in (["search", "basil", "--json"], ["show", "garden/beds.md", "--json"], ["lenses", "--json"],
+                 ["capture", "run", "--json"], ["health", "--json"]):
+        try:
+            cli.main(argv)
+        except SystemExit as e:  # health's exit is its problems', said in its JSON
+            assert argv[0] == "health" and e.code == 1
+        json.loads(capsys.readouterr().out)
+    cli.main(["show", "garden/beds.md", "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["ref"] == "garden/beds.md" and "Tomatoes since 2026-04-12" in shown["body"]
+    cli.main(["timeline", "--format", "jsonl"])  # the list of what a timeline can name
+    listed = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(listed) == 1 and listed[0]["domain"] == "garden" and "north-bed" in listed[0]["stories"]

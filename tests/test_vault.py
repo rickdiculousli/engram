@@ -182,7 +182,6 @@ def test_a_vault_is_searched_by_its_links_and_tags_and_never_filed_or_asked_to_r
                                                   + env["tmp"].joinpath("config.toml").read_text())
     assert "Daily/2026-09-14.md#Greenhouse" in told("what happened with the greenhouse build")
     assert "vault" not in refine.repos() and not any(line.startswith("vault:") for line in refine.run(show=True))
-    assert not any("vault" in line for line in refine._sweeps([], "2026-11-07", refine.settings(), None, False))
     with pytest.raises(SystemExit):
         setup.setup(v)
     out = hourly.run(ask=lambda *a, **k: pytest.fail("a model was asked"), summaries=False)

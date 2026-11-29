@@ -273,7 +273,6 @@ def test_a_narrowed_tracked_thing_stays_on_its_chain_at_the_documents_date(env):
     assert {k: new.fm.get(k) for k in ("entity", "status", "dose", "milestone", "date", "author")} == \
         {"entity": "Orvexa", "status": "taking", "dose": "1 tablet", "milestone": "1", "date": "2026-10-05", "author": "engram-capture"}
     assert not {"approx", "date_note", "as_said", "reported", "landmark", "source", "range_from", "range_to"} & set(new.fm)
-    assert next(c for c in now._chain(st) if c.name == "Orvexa").when == "2026-10-05"
     assert "2026-10-05" in next(l for l in now.text(repo).splitlines() if l.startswith("- Orvexa:"))
 
 

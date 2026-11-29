@@ -16,8 +16,8 @@ read: never a feature left off without a word.
 - **The box's config broken:** every command stops at that one line; the hourly run records it as its error and reads
   nothing, and a session starts with it.
 - **A record's broken:** that repo stops (its filing, its summaries, its searches, its pack, its chats' indexing, which wait unread
-  for the fix), and health names it, as do every session start and the hourly run's error for a set-up repo's; the
-  other repos run.
+  for the fix), and health names it, as do every session start, the hourly run's error for a set-up repo's and
+  `engram summarize` asked for it or a chat of it; the other repos run.
 - **A `""` path in the file `ENGRAM_CONFIG` names** (a domain's `repo`, `[refine] repo`) blanks the box's: a scratch
   copy fences a repo off that way.
 

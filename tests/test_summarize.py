@@ -257,6 +257,11 @@ def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summar
     monkeypatch.setattr(summarize, "_claude", fake)
     assert summarize.run()["summarized"] == 1
     assert [p.stem for p in data_path("summaries").glob("*/*.json")] == ["m1"]
+    from engram import cli
+    for ask in (["--domain", "desk"], ["--session", "m1,d1"]):  # asked for that area, or its chat: why it does no work
+        with pytest.raises(SystemExit) as stop:
+            cli.main(["summarize", *ask])
+        assert str(stop.value).startswith("engram: ") and "engram.toml" in str(stop.value) and "paws" in str(stop.value)
 
 
 def test_engram_summarize_stopped_by_an_outage_says_so_in_one_line_when_indexing_fails_too(world, monkeypatch):

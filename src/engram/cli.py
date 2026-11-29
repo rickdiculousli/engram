@@ -838,6 +838,9 @@ def cmd_callers(a):
 
 def cmd_summarize(a):
     stems = a.session.split(",") if a.session else None
+    asked = [a.domain] if a.domain else {d for _, d in summarize.known_sessions(stems=stems)} if stems else ()
+    for dom in filter(None, map(config.load().get, asked)):  # an area asked for: a record engram can't use says why
+        config.record(dom.repo)
     if a.estimate:
         print(json.dumps(summarize.estimate(a.domain), indent=1))
         return

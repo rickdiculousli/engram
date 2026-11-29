@@ -190,14 +190,14 @@ def trail(domain: str, item: str, limit: int | None = None, skip: int = 0) -> tu
 
 
 def fit(domain: str, item: str, room: int, skip: int = 0) -> tuple[dict, list[dict]]:
-    """The trail as it is while it prints within `room` characters, else as many rows as fit, the header saying how
-    many are left and how to get them."""
+    """The trail as it is while it prints within `room` characters, else as many rows as fit, and at least one, so the
+    next page starts past it; the header says how many are left and how to get them."""
     header, rows = trail(domain, item, skip=skip)
     used, n = len(json.dumps(header, ensure_ascii=False)) + 200, 0  # room for the header's own "more"
     for r in rows:
         used += len(json.dumps(r, ensure_ascii=False, separators=(",", ":"))) + 1
         if used > room:
-            return trail(domain, item, limit=n, skip=skip)
+            return trail(domain, item, limit=max(n, 1), skip=skip)
         n += 1
     return header, rows
 

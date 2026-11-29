@@ -241,6 +241,16 @@ def test_a_trail_cut_to_fit_says_how_many_are_left_and_the_rest_comes_by_skippin
     assert [r["id"] for r in rows + rest] == ids
 
 
+def test_a_trail_row_longer_than_the_room_comes_alone_so_paging_moves_on(inner):
+    w = inner()
+    ids = stated_all(w, [(f"{BURDEN}, again ({n})", "2026-10-01", ["belief/burden"]) for n in range(3)])
+    ingest.record(D)
+    for skip in range(3):  # every page holds one row, and its "more" points past it
+        header, rows = beliefs.fit(D, "belief/burden", room=10, skip=skip)
+        assert [r["id"] for r in rows] == [ids[skip]] and header["left"] == 2 - skip
+        assert header.get("more", "").endswith(f"--skip {skip + 1} gives the {2 - skip} after these") or skip == 2
+
+
 def test_a_regroup_never_puts_a_belief_under_itself_or_what_sits_under_it_and_its_links_show_as_the_guides(inner):
     w = inner()
     a = stated(w, BURDEN, "2026-11-01", ["belief/burden"])

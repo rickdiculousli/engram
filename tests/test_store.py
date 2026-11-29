@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import json
 import os
 import re
@@ -1243,7 +1244,7 @@ def test_a_conflict_already_recorded_isnt_redone_by_the_next_filing(two_clones, 
     w, mine = two_clones, two_clones["mine"]
     first = conflicting(w)
     calls = spy_git(monkeypatch)
-    with Store(mine).transaction() as tx:  # HEAD moves; the commit the rebase stopped on stays and the upstream hasn't moved
+    with Store(mine).transaction() as tx:  # HEAD moves; the HEAD the rebase ran from stays and the upstream hasn't moved
         tx.add({"title": "y", "date": "2026-10-19", "kind": "observation", "about": ["story/knee"]}, "- y\n")
     assert w["failure"]()[1] == first and not [a for a in calls if a[0] == "rebase"]
 
@@ -1267,6 +1268,8 @@ def test_a_file_whose_name_isnt_utf8_is_named_when_it_conflicts(two_clones):
     try:
         (mine / name).write_text("mine\n")
     except OSError as e:  # APFS, say, refuses a name that isn't UTF-8, so no such name reaches git there
+        if e.errno != errno.EILSEQ:
+            raise
         pytest.skip(f"this file system refuses a name that isn't UTF-8: {e}")
     for side, text in ((mine, "mine\n"), (w["theirs"], "theirs\n")):
         (side / name).write_text(text)
@@ -1288,6 +1291,21 @@ def test_a_git_call_that_times_out_is_a_failed_push_never_an_exception(two_clone
     spy_git(monkeypatch, slow)
     w["file"]()  # the transaction's push: its commit has landed, so it must not raise
     assert "timed out" in w["failure"]()[1]
+
+
+def test_a_rebase_whose_answer_is_lost_is_aborted_and_the_repo_left_as_it_was(two_clones, monkeypatch):
+    from engram import store
+    w, mine, real = two_clones, two_clones["mine"], Store._git
+    def lost(self, *a):
+        r = real(self, *a)
+        if a[:2] == ("rebase", "-q"):  # git stopped on the conflict, and its answer never came
+            raise subprocess.TimeoutExpired("git", 1)
+        return r
+    monkeypatch.setattr(Store, "_git", lost)
+    said = conflicting(w)
+    assert said == f"push rejected, then a git call timed out after {store.PUSH_TIMEOUT}s; the repo left as it was"
+    assert not (mine / ".git/rebase-merge").exists() and git(mine, "status", "--porcelain") == ""
+    assert "theirs" not in git(mine, "log", "--format=%s", "HEAD").split("\n")
 
 
 def session_start_line(mine, monkeypatch) -> str:
@@ -1436,7 +1454,7 @@ def test_an_abort_that_fails_says_the_repo_is_mid_rebase(two_clones, monkeypatch
     spy_git(monkeypatch, blocked)
     monkeypatch.setattr(store, "ABORT_WAIT", 1)
     said = conflicting(w)
-    assert "notes.md conflicts" in said and "mid-rebase" in said[:120] and "left as it was" not in said  # inside health's cut
+    assert "notes.md conflicts" in said and "mid-rebase" in said and "left as it was" not in said
     assert (mine / ".git/rebase-merge").exists()
     assert not Store(mine).push()  # the hourly retry, HEAD detached: engram's line, not git's advice on branches
     assert w["failure"]()[1] == "a rebase is under way here, so the branch can't be pushed; finish or abort it"

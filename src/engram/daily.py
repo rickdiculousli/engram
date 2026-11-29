@@ -3,6 +3,7 @@ index, copies what can't be fetched again to `[daily] box` (the session files, u
 records lived, the instance notes and each `[daily] copy` folder), has that box archive its mirror with the release it
 runs, and pulls the archive's backups back. It never deletes there; `engram health` reads how its last run went."""
 import json
+import shlex
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,6 +16,9 @@ REMOTE = ".local/share/engram/"  # the data folder on the second box, under its 
 SESSIONS = REMOTE + "mirror/claude-projects/"  # where the session files land there, for summaries of cleaned-up ones
 KEEP = 7  # backups kept here
 STALE = timedelta(days=2)  # a copy older than this has stopped running
+STEP_TIMEOUT = 4 * 3600  # seconds a step may take, the first full mirror included, before it's stopped as failed
+# How every step reaches the box: never a prompt, and a link that drops gives up in a couple of minutes, not never.
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"]
 
 
 def box() -> str:
@@ -31,18 +35,19 @@ def steps() -> list[tuple[str, list[str]]]:
     from engram import setup
     s, data = config.get().daily, data_dir()
     host = s.box
-    rsync = ["rsync", "-a", "--exclude", "*.lock", "--exclude", "*.log"]
+    rsync = ["rsync", "-a", "-e", shlex.join(SSH), "--exclude", "*.lock", "--exclude", "*.log"]
     out = [("index sessions", [*setup.engram_cmd(), "ingest", "--source", "sessions"])]
     out += [(f"copy {src}", [*rsync, str(Path(src).expanduser()), f"{host}:{REMOTE}{dest}"]) for src, dest in s.copy]
-    out += [("mirror sessions", ["rsync", "-a", f"{Path.home()}/.claude/projects/", f"{host}:{SESSIONS}"]),
-            ("copy usage logs", ["rsync", "-a", *map(str, sorted(data.glob("usage-*.sqlite"))), f"{host}:{REMOTE}usage-copies/"])]
-    out += [(f"copy {what}", ["rsync", "-a", str(data_path(d)), f"{host}:{REMOTE}"])
+    copy = rsync[:4]  # what isn't the box's own output keeps its logs
+    out += [("mirror sessions", [*copy, f"{Path.home()}/.claude/projects/", f"{host}:{SESSIONS}"]),
+            ("copy usage logs", [*copy, *map(str, sorted(data.glob("usage-*.sqlite"))), f"{host}:{REMOTE}usage-copies/"])]
+    out += [(f"copy {what}", [*copy, str(data_path(d)), f"{host}:{REMOTE}"])
             for d, what in (("summaries", "summaries"), ("moved", "moved records")) if data_path(d).is_dir()]
     if (own := refine.own()) and (own / "local").is_dir():
-        out.append(("copy instance notes", ["rsync", "-a", f"{own / 'local'}/", f"{host}:{REMOTE}local-copy/"]))
-    out += [("archive on the box", ["ssh", "-o", "BatchMode=yes", host,  # its own release, never this box's checkout
+        out.append(("copy instance notes", [*copy, f"{own / 'local'}/", f"{host}:{REMOTE}local-copy/"]))
+    out += [("archive on the box", [*SSH, host,  # its own release, never this box's checkout
                                     "export PATH=$HOME/.local/bin:$PATH; engram archive ingest --backup"]),
-            ("pull backups", ["rsync", "-a", f"{host}:{REMOTE}backups/", f"{data_path('backups')}/"])]
+            ("pull backups", [*copy, f"{host}:{REMOTE}backups/", f"{data_path('backups')}/"])]
     return out
 
 
@@ -55,7 +60,11 @@ def run() -> dict:
     state = {"started": started, "ok": True}
     for name, cmd in steps():
         print(f"== {name}", flush=True)
-        if subprocess.run(cmd).returncode:
+        try:
+            failed = subprocess.run(cmd, timeout=STEP_TIMEOUT).returncode
+        except subprocess.TimeoutExpired:  # a box that answers but never finishes
+            failed = True
+        if failed:
             state |= {"ok": False, "failed_step": name}
             break
     if state["ok"]:

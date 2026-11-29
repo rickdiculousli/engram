@@ -17,6 +17,7 @@ from engram.config import Domain
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS way (kind TEXT NOT NULL, key TEXT NOT NULL, phrase TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS way_phrase ON way(phrase);
+CREATE INDEX IF NOT EXISTS way_key ON way(key);
 CREATE TABLE IF NOT EXISTS way_ref (kind TEXT NOT NULL, key TEXT NOT NULL, ref TEXT NOT NULL, PRIMARY KEY (kind, key, ref));
 """
 MAX_WORDS = 4  # a longer phrase (a quoted sentence) never turns up whole in a question, so it doesn't name a way in
@@ -145,7 +146,8 @@ def sync(idx, d: Domain, conf: config.Record, st, more: list = ()) -> int:
             k["phrases"] += [p for p in dict.fromkeys(" ".join(x.lower().split()) for x in said) if p not in k["phrases"]]
             k["refs"] |= {r for (r,) in db.execute("SELECT ref FROM on_story WHERE story = ?", (t,))}
     if conf.ways.theory:  # a discovery file (evidence/D03-cervicogenic-eye.md) and what bears on it
-        for (to,) in db.execute("SELECT DISTINCT to_ref FROM link WHERE family = 'evidence' AND rel IN ('strengthens', 'weakens')"):
+        for to in dict.fromkeys(r for (r,) in db.execute(  # in the order a scan read them before an index on rel
+                "SELECT to_ref FROM link WHERE family = 'evidence' AND rel IN ('strengthens', 'weakens') ORDER BY rowid")):
             if m := re.match(r".*/(D\d+)-([\w-]+)\.md$", to.split("#", 1)[0]):
                 w = keys.setdefault(("theory", m.group(1)), {"phrases": _phrases(m.group(1), m.group(2).replace("-", " ")), "refs": set(), "roles": []})
                 w["refs"] |= {to} | {f for (f,) in db.execute("SELECT from_ref FROM link WHERE to_ref = ? AND family = 'evidence'", (to,))}

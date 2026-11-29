@@ -26,8 +26,8 @@ CREATE VIRTUAL TABLE doc_fts USING fts5(title, body, tags, content='doc', conten
   tokenize='porter unicode61 remove_diacritics 2');
 CREATE TABLE on_story (ref TEXT, story TEXT, source TEXT, PRIMARY KEY (story, ref));   -- + index on ref
 CREATE TABLE link (from_ref TEXT, to_ref TEXT, family TEXT, rel TEXT, story TEXT, event TEXT, note TEXT);
-  -- indexes on (from_ref, rel) and (to_ref, rel)
-CREATE TABLE way (kind TEXT, key TEXT, phrase TEXT);
+  -- indexes on (from_ref, rel), (to_ref, rel) and rel
+CREATE TABLE way (kind TEXT, key TEXT, phrase TEXT);   -- indexes on phrase and key
 CREATE TABLE way_ref (kind TEXT, key TEXT, ref TEXT);
 CREATE TABLE standing (entry TEXT PRIMARY KEY, line TEXT);  -- each entry on a thing's chain: where it stands now
 CREATE TABLE ingest_state (source TEXT, key TEXT, watermark TEXT, prefix_sha256 TEXT,

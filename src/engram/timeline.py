@@ -119,12 +119,13 @@ def chain(domain: str, names: str | list[str], about: str | None = None) -> tupl
             kinds.append("story")
         else:  # a clinician, treatment, test or theory node, by its key or a phrase naming it
             refs = list(dict.fromkeys(r[0] for r in db.execute(
-                "SELECT r.ref FROM way w JOIN way_ref r ON r.kind = w.kind AND r.key = w.key WHERE w.key = ? OR w.phrase = ?",
+                "SELECT r.ref FROM way w JOIN way_ref r ON r.kind = w.kind AND r.key = w.key WHERE w.key = ? OR w.phrase = ? "
+                "ORDER BY w.rowid, r.ref",
                 (name.lower(), name.lower()))))
             if any(r.startswith("theory/") for r in refs):  # a loop or condition: the records that bear on it
                 refs += [f for r in refs if r.startswith("theory/") for (f,) in db.execute(
                     "SELECT from_ref FROM link WHERE to_ref = ? AND family = 'evidence'", (r,))]
-            kinds.append(next((k for (k,) in db.execute("SELECT kind FROM way WHERE key = ? OR phrase = ?", (name.lower(), name.lower()))), "story"))
+            kinds.append(next((k for (k,) in db.execute("SELECT kind FROM way WHERE key = ? OR phrase = ? ORDER BY rowid", (name.lower(), name.lower()))), "story"))
         for ref in refs:
             on.setdefault(ref, []).append(name)
     if about:

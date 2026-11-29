@@ -52,7 +52,7 @@ def graph(db) -> Graph:
     g = Graph()
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'link'").fetchone():
         return g
-    for a, b, rel, note in db.execute(f"SELECT from_ref, to_ref, rel, note FROM link WHERE rel IN {CHAIN}"):
+    for a, b, rel, note in db.execute(f"SELECT from_ref, to_ref, rel, note FROM link WHERE rel IN {CHAIN} ORDER BY rowid"):
         g.add(a, b, rel, note or "")
     return g
 

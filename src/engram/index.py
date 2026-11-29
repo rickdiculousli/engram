@@ -46,6 +46,7 @@ END;
 CREATE TABLE IF NOT EXISTS link (from_ref TEXT, to_ref TEXT, family TEXT, rel TEXT, story TEXT, event TEXT, note TEXT);
 CREATE INDEX IF NOT EXISTS link_from_rel ON link(from_ref, rel);
 CREATE INDEX IF NOT EXISTS link_to_rel ON link(to_ref, rel);
+CREATE INDEX IF NOT EXISTS link_rel ON link(rel);
 CREATE TABLE IF NOT EXISTS on_story (ref TEXT NOT NULL, story TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY (story, ref));
 CREATE INDEX IF NOT EXISTS on_story_ref ON on_story(ref);
 CREATE TABLE IF NOT EXISTS ingest_state (

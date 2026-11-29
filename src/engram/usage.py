@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS search (
 CREATE TABLE IF NOT EXISTS result (
   search_id INTEGER, rank INTEGER, ref TEXT, score REAL, factors TEXT
 );
+CREATE INDEX IF NOT EXISTS result_ref ON result(ref);
+CREATE INDEX IF NOT EXISTS result_search ON result(search_id);
 CREATE TABLE IF NOT EXISTS open (search_id INTEGER, ref TEXT, ts TEXT, tag TEXT);
 CREATE TABLE IF NOT EXISTS feedback (search_id INTEGER, verdict TEXT, note TEXT, ts TEXT);
 """

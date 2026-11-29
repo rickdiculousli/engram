@@ -192,13 +192,21 @@ def test_a_stop_while_a_timed_out_call_is_being_ended_still_ends_everything_it_s
     assert len(calls) == 1 and not alive(calls)  # the command that ignores SIGTERM got its SIGKILL; no session after
 
 
-def test_a_stop_as_a_call_starts_ends_it(env, stand_in, monkeypatch):
-    started = []
+def by(request, name: str):
+    """A call by `ask`, or by the landing reviewer."""
+    if name == "ask":
+        return lambda: llm.ask("p", model="m", effort="low")
+    return lambda wt=change(request.getfixturevalue("repo")): landing.review(wt)
+
+
+@pytest.mark.parametrize("caller", ["ask", "reviewer"])
+def test_a_stop_as_a_call_starts_ends_it(env, stand_in, monkeypatch, request, caller):
+    started, call = [], by(request, caller)
 
     class Starting(subprocess.Popen):  # the stop lands as claude has started, before the call has it
         def __init__(self, *a, **kw):
             super().__init__(*a, **kw)
-            if not started:
+            if not started and self.args[0].endswith("/claude"):  # not the reviewer's git
                 started.append(self.pid)
                 os.kill(os.getpid(), signal.SIGTERM)
                 for _ in range(3):  # the handler runs here
@@ -206,11 +214,38 @@ def test_a_stop_as_a_call_starts_ends_it(env, stand_in, monkeypatch):
     with monkeypatch.context() as m, pytest.raises(llm.Stopped):
         m.setattr(llm.subprocess, "Popen", Starting)
         with llm.stopping():
-            llm.ask("p", model="m", effort="low")
+            call()
     with pytest.raises(ProcessLookupError):  # ended, and reaped
         os.kill(started[0], 0)
     assert not alive(stand_in["calls"]())
     assert [(r["ok"], r["usd"]) for r in llm.calls()] == [(0, llm.CAP)]
+
+
+@pytest.mark.parametrize("caller", ["ask", "reviewer"])
+@pytest.mark.parametrize("ended,row", [("answered", (1, 0.01)), ("timed out", (0, llm.CAP)), ("never started", (0, 0))])
+def test_a_stop_as_a_calls_row_is_written_waits_for_it_and_comes_from_the_call(env, stand_in, monkeypatch, request, caller,
+                                                                              ended, row):
+    monkeypatch.setenv("FAKE_MODE", "ok" if ended == "answered" else "hang")
+    monkeypatch.setenv("FAKE_KIDS", "0")
+    monkeypatch.setattr(llm, "TIMEOUT", 1)
+    monkeypatch.setattr(refine, "REVIEW_TIMEOUT", 1)
+    call, record, sent = by(request, caller), llm.record, []
+
+    def missing(cmd, **kw):  # no `claude` on the job's PATH
+        raise FileNotFoundError(2, "No such file or directory", cmd[0])
+
+    def stopped(*a, **kw):  # the stop lands as the call's row is about to be written
+        if not sent:
+            sent.append(signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
+        return record(*a, **kw)
+    monkeypatch.setattr(llm, "record", stopped)
+    if ended == "never started":
+        monkeypatch.setattr(llm, "spawn", missing)
+    with pytest.raises(llm.Stopped), llm.stopping():
+        call()
+        pytest.fail("the call went on past the stop, and so would its caller")
+    assert sent and [(r["ok"], r["usd"]) for r in llm.calls()] == [row]
 
 
 def _user_manager() -> bool:

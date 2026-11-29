@@ -4,7 +4,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -122,12 +121,6 @@ def test_a_reviewer_that_fails_or_times_out_doesnt_pass_and_costs_its_cap(repo):
         raise llm.TimedOut("timed out after 1 seconds")
     assert not landing.review(w, runner=hung)[0]
     assert refine.reviews()[-1]["verdict"] == "none" and llm.calls(stage="review")[-1]["usd"] == landing.CAP
-
-    def stopped(cmd, **kw):
-        raise llm.Stopped(signal.SIGTERM)  # stopped before it answered: its cost is still counted
-    with pytest.raises(llm.Stopped):
-        landing.review(change(repo, "next", {"d.txt": "d\n"}), runner=stopped)
-    assert [(r["ok"], r["usd"]) for r in llm.calls(stage="review")][-1] == (0, landing.CAP)
 
 
 def test_the_passs_reviews_count_toward_the_week_and_one_it_cant_pay_for_is_refused(repo, monkeypatch):

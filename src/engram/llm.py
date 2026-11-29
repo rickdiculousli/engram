@@ -1,7 +1,7 @@
 """Every model call engram makes goes through here: `ask` (no tools, a fresh empty folder) and `agent` (a question set's
-run with tools), and the weekly pass and its reviewer start `claude` through `spawn`. Each call has a timeout, ends
-everything it started when it's ended or the process is stopped, fails as a kind its caller can act on, and writes its
-row in the spend ledger as it ends, whatever happened (docs/technical.md, "Model calls")."""
+run with tools); the weekly pass starts `claude` through `spawn`, and its reviewer through `run`. Each call has a
+timeout, ends everything it started when it's ended or the process is stopped, fails as a kind its caller can act on,
+and writes its row in the spend ledger as it ends, whatever happened (docs/technical.md, "Model calls")."""
 import contextlib
 import contextvars
 import hashlib
@@ -192,6 +192,7 @@ def _stamp(t: float) -> str:
 _LIVE: set[subprocess.Popen] = set()  # every `claude` running now, in any thread
 _STOP: list[int] = []  # the signal that stopped the process, while `stopping` is in effect
 _HELD = [0]  # how deep the main thread is in starting or ending a call, where a stop waits to be raised
+_STARTED = threading.local()  # in each thread, whether its call has started its `claude` (`run`)
 
 
 @contextlib.contextmanager
@@ -246,6 +247,7 @@ def spawn(cmd: list[str], input: str | None = None, *, cwd, env: dict, timeout: 
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, text=True, errors="replace")
         _LIVE.add(p)
+        _STARTED.yes = True
     with p:
         try:
             _refuse()  # the stop came while it started
@@ -339,22 +341,53 @@ def _kind(said: str, status) -> type[Failure]:
     return Failed
 
 
+def run(cmd: list[str], input: str | None = None, *, cwd, env: dict, timeout: float, row, runner=None):
+    """One call: `claude` through `spawn` (`runner`, a test's stand-in for it), and its one ledger row whichever way it
+    ended, written by `row(r)`, `r` the finished process or what ended it: its TimedOut, the OSError of one that never
+    started, the stop. What `row` returns is returned. A stop that comes once it ended waits for the row and is raised
+    after it; one that comes before it started writes none."""
+    _STARTED.yes, rowed = False, False
+    try:
+        try:
+            r = (runner or spawn)(cmd, input=input, cwd=cwd, env=env, timeout=timeout)
+        except (OSError, TimedOut) as e:
+            r = e
+        with _held():
+            out, rowed = row(r), True
+        _refuse()
+        return out
+    except BaseException as e:  # stopped before its row
+        if _STARTED.yes and not rowed:
+            row(e)
+        raise
+
+
 def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd: str | None = None,
           env: dict | None = None, stream: bool = False) -> tuple[str, float, list[dict]]:
     """Run one `claude -p` and write its ledger row: its reply, its dollars and, for a stream, every event; a typed
     Failure when it didn't answer."""
-    _refuse()  # nothing started, so no row
-    began, events, result = time.time(), [], None
-    try:
-        with tempfile.TemporaryDirectory(prefix="engram-llm-") as tmp:
-            r = spawn(cmd, stdin, cwd=cwd or tmp, env=claude_env.clean() if env is None else env, timeout=timeout)
-    except OSError as e:  # it never started: nothing spent
-        record(None, model=model, ok=False, began=began)
-        raise NotStarted(f"didn't start: {e}") from None
-    except BaseException:  # timed out or stopped, its cost unknown: counted at its cap
-        record(None, model=model, ok=False, began=began, unknown=CAP)
-        raise
+    began = time.time()
+
+    def row(r):
+        result, events, failure = _read(r, stream)
+        usd = record(result, model=model or next(iter((result or {}).get("modelUsage") or {}), ""), ok=failure is None,
+                     began=began, unknown=0.0 if isinstance(failure, NotStarted) else CAP)
+        return result, events, failure, usd
+    with tempfile.TemporaryDirectory(prefix="engram-llm-") as tmp:
+        result, events, failure, usd = run(cmd, stdin, cwd=cwd or tmp, env=claude_env.clean() if env is None else env,
+                                           timeout=timeout, row=row)
+    if failure:
+        raise failure
+    return result.get("result") or "", usd, events
+
+
+def _read(r, stream: bool) -> tuple[dict | None, list[dict], BaseException | None]:
+    """The CLI's result and, for a stream, every event; and how the call failed, when it didn't answer, or what ended
+    it (`run`'s `r`)."""
+    if isinstance(r, BaseException):
+        return None, [], NotStarted(f"didn't start: {r}") if isinstance(r, OSError) else r
     code, out, err = r.returncode, r.stdout, r.stderr
+    events, result = [], None
     if stream:
         for line in out.splitlines():
             with contextlib.suppress(json.JSONDecodeError):
@@ -366,20 +399,14 @@ def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd:
             result = json.loads(out)
     result = result if isinstance(result, dict) else None
     if result is None and code in (126, 127):  # the shell's "can't run" and "not found": a launcher that never ran it
-        record(None, model=model, ok=False, began=began)
-        raise NotStarted(f"didn't start: {(err or out).strip()[:300] or f'exit {code}'}")
-    failure = None
+        return None, events, NotStarted(f"didn't start: {(err or out).strip()[:300] or f'exit {code}'}")
     if result is None:
         said = (err or out).strip()[:300] or f"exit {code}"
-        failure = _kind(said, None)(said)
-    elif code or result.get("is_error"):
+        return None, events, _kind(said, None)(said)
+    if code or result.get("is_error"):
         said = str(result.get("result") or result.get("subtype") or f"exit {code}")[:300]
-        failure = _kind(said, result.get("api_error_status"))(said)
-    usd = record(result, model=model or next(iter((result or {}).get("modelUsage") or {}), ""), ok=failure is None,
-                 began=began, unknown=CAP)
-    if failure:
-        raise failure
-    return result.get("result") or "", usd, events
+        return result, events, _kind(said, result.get("api_error_status"))(said)
+    return result, events, None
 
 
 def ask(prompt: str, system: str | None = None, *, model: str, effort: str) -> tuple[str, float]:

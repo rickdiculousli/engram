@@ -855,6 +855,15 @@ def summarize_session(pl: dict, vocab: set[str]) -> dict:
     return data
 
 
+def _unreadable(d: config.Domain) -> bool:
+    """A record whose engram.toml doesn't load, pack or none: health names the key."""
+    try:
+        config.record(d.repo)
+    except config.ConfigError:
+        return True
+    return False
+
+
 def run(domain: str | None = None, stems: list[str] | None = None, limit: int | None = None, workers: int = 4,
         sample: int | None = None, seed: str = "", held: set[str] = frozenset()) -> dict:
     """Summarize every session whose stored summary is missing or out of date, but for the sessions `held` (the
@@ -863,7 +872,7 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
     caller to stop too."""
     vocab = vocabulary()
     doms = config.load()
-    broken = {d for d in doms if pack.problem(d)}  # without its pack a domain's rules are missing: its sessions wait
+    broken = {n for n, d in doms.items() if pack.problem(n) or _unreadable(d)}  # its rules are missing: its sessions wait
     unasked = {n for n, d in doms.items() if vault.unasked(d)}  # a vault's owner turns summaries on; until then none is made
     todo = [x for x in known_sessions(domain, stems, broken | unasked) if x[0].stem not in held]
     if sample:

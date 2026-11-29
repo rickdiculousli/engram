@@ -8,6 +8,7 @@ import pytest
 from engram import config, llm, search, summarize
 from engram.paths import data_path
 from engram.sources import sessions
+from conftest import make_repo
 from test_sessions import turn, world, write_session  # noqa: F401  (world is a fixture)
 
 
@@ -233,16 +234,18 @@ def test_engram_summarize_stopped_by_an_outage_makes_what_it_summarized_before_i
     assert any(h["ref"] == "summary:m1" for h in search.search("knee", ["medical"], limit=5))
 
 
-def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summaries(world, monkeypatch):
+def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summaries(world, env, monkeypatch):
     root = world["root"]
     monkeypatch.setattr(sessions, "ROOT", root)
-    for project, stem in (("-Users-x-repos-health-notes", "m1"), ("-Users-x-repos-portfolio", "i1")):
+    env["set_repo"]("desk", make_repo(env["tmp"] / "repos/desk", {"a.md": "a"}), pack=None, summaries=True)  # no pack
+    for project, stem in (("-Users-x-repos-health-notes", "m1"), ("-Users-x-repos-portfolio", "i1"), ("-Users-x-repos-desk", "d1")):
         p = write_session(root, project, stem, [turn("user", "my knee is 6/10 since Tuesday, worse than 2026-10-01"), reply("Ice tonight.")])
         os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
-    sessions.ingest(world["doms"], root)
-    toml = config.load()["investments"].repo / ".engram/engram.toml"
-    toml.parent.mkdir()
-    toml.write_text("[sessions]\npaws = 20\n")  # a key engram doesn't read
+    sessions.ingest(config.load(), root)
+    for area in ("investments", "desk"):  # one with a pack, one engram only reads
+        toml = config.load()[area].repo / ".engram/engram.toml"
+        toml.parent.mkdir()
+        toml.write_text("[sessions]\npaws = 20\n")  # a key engram doesn't read
 
     def fake(prompt, model):
         out = json.loads(json.dumps(GOOD))

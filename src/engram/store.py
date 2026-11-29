@@ -29,7 +29,7 @@ WRITTEN = frozenset(ORDER) | {  # every field engram itself writes on an entry, 
 
 
 def lock_file(root: Path) -> Path:
-    """The lock every engram write to a repo takes, in its git dir; in a worktree `.git` is a file naming that dir."""
+    """The lock every engram commit to a repo takes, in its git dir; in a worktree `.git` is a file naming that dir."""
     g = Path(root) / ".git"
     if g.is_file():
         g = (Path(root) / g.read_text().split("gitdir:", 1)[1].strip()).resolve()
@@ -38,7 +38,7 @@ def lock_file(root: Path) -> Path:
 
 @contextlib.contextmanager
 def locked(root: Path):
-    """The repo's write lock, held: every engram write to it takes it."""
+    """The repo's write lock, held: every engram commit to it takes it."""
     lock = lock_file(root)
     lock.parent.mkdir(exist_ok=True)
     with open(lock, "w") as fh:

@@ -603,6 +603,32 @@ def test_a_record_as_it_stood_comes_from_git(tmp_path):
 
 
 
+
+@pytest.mark.fast
+def test_as_of_reads_one_date_the_commits_own_and_follows_a_rename(tmp_path):
+    import os
+    from engram import asof
+    repo = tmp_path / "r"
+    repo.mkdir()
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+
+    def commit(day, written=None):  # `written`: an older author date, as a rebase or cherry-pick keeps
+        stamp = {**env, "GIT_AUTHOR_DATE": f"{written or day}T12:00:00", "GIT_COMMITTER_DATE": f"{day}T12:00:00"}
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=stamp)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", day], check=True, env=stamp)
+    (repo / "plan.md").write_text("## Plan\nRest.\n")
+    commit("2026-01-05")
+    (repo / "plan.md").rename(repo / "care-plan.md")
+    commit("2026-01-10")
+    (repo / "care-plan.md").write_text("## Plan\nRest, then walk.\n")
+    commit("2026-01-20", written="2025-12-01")
+    assert asof.revised(repo, "care-plan.md") == ["2026-01-05", "2026-01-10", "2026-01-20"]
+    assert asof.section(repo, "care-plan.md", "Plan", "2026-01-07") == ("2026-01-05", "## Plan\nRest.")  # under its old name
+    assert asof.section(repo, "care-plan.md", "Plan", "2026-01-15") == ("2026-01-10", "## Plan\nRest.")
+    assert asof.section(repo, "care-plan.md", "Plan", "2026-01-21") == ("2026-01-20", "## Plan\nRest, then walk.")
+    assert asof.section(repo, "care-plan.md", "Plan", "2026-01-01") is None
+
 def test_as_of_follows_a_deleted_or_moved_file_to_its_old_home(tmp_path, monkeypatch):
     import os
     from engram import asof, theory

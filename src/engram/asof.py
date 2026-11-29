@@ -9,6 +9,7 @@ old home of any other record. The old file is read at the commit current on that
 import json
 import re
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 from engram import config
@@ -24,17 +25,23 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def revised(repo: Path, rel: str) -> list[str]:
-    """The days a file was committed, oldest first."""
-    return sorted(set(_git(repo, "log", "--follow", "--format=%ad", "--date=short", "--", rel).split()))
+    """The days a file was committed, oldest first, under any name it had. Every date here is the commit's own
+    (committer) date, which `--before` reads too, never the author date a rebase keeps."""
+    return sorted(set(_git(repo, "log", "--follow", "--format=%cd", "--date=short", "--", rel).split()))
 
 
-def _commit(repo: Path, rel: str, when: str) -> tuple[str, str] | None:
-    """(commit, day) of the file's version current at the end of `when`; None if it didn't exist then (not yet
-    committed, or already deleted)."""
-    line = _git(repo, "log", "-1", f"--before={when} 23:59:59", "--format=%H %ad", "--date=short", "--", rel).split()
-    if not line or subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{line[0]}:{rel}"], capture_output=True).returncode:
-        return None
-    return line[0], line[1]
+def _commit(repo: Path, rel: str, when: str) -> tuple[str, str, str] | None:
+    """(commit, day, the file's name then) of its version current at the end of `when`, followed back through renames;
+    None if it didn't exist then (not yet committed, or already deleted)."""
+    end = datetime.fromisoformat(f"{when}T23:59:59").timestamp()  # the day's end, here, as `--before` would read it
+    log = _git(repo, "log", "--follow", "--format=%x00%H %ct %cd", "--date=short", "--name-only", "--", rel)
+    for c in filter(str.strip, log.split("\x00")):  # every version, newest first (`--before` would stop the follow at a later rename)
+        head, *names = [l for l in c.splitlines() if l]
+        sha, at, day = head.split()
+        if int(at) <= end and names:
+            gone = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}:{names[0]}"], capture_output=True).returncode
+            return None if gone else (sha, day, names[0])
+    return None
 
 
 def section(repo: Path, rel: str, heading: str, when: str) -> tuple[str, str] | None:
@@ -46,7 +53,7 @@ def section(repo: Path, rel: str, heading: str, when: str) -> tuple[str, str] | 
     found = _commit(repo, rel, when)
     if not found:
         return None
-    text = _git(repo, "show", f"{found[0]}:{rel}")
+    text = _git(repo, "show", f"{found[0]}:{found[2]}")
     if m:
         lines = text.splitlines()
         n = int(m.group("n"))

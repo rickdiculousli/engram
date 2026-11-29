@@ -9,12 +9,13 @@ import hashlib
 import json
 import os
 
-from engram import config, dates, llm, pack, verbatim
+from engram import config, dates, llm, pack, parking, verbatim
 from engram.index import open_index
 from engram.paths import data_path, index_path
 
 MODEL, EFFORT, BATCH = "claude-opus-5-5", "low", 20
 LONG = 600  # characters; a shorter record is cheaper to open whole than to summarize
+JOB = "record summary"  # its job in `parking`: a record, by its area and ref, on its text
 SYSTEM = "You summarize sections of a person's record for a reader who will open the full record when needed."  # unless
 # the domain's pack says what kind of record (`recsum_system`)
 PROMPT = """Summarize each record below in one to three short sentences: what happened or what it says, and what came of it.
@@ -86,16 +87,31 @@ def _summaries(reply: str) -> list[dict]:
 
 def run(domain: str, limit: int | None = None) -> dict:
     """Summarize the long records not yet cached, up to `limit`; returns counts and the sentences dropped, by why. A
-    record the reply leaves out isn't cached: it's asked again."""
+    record the reply leaves out, or whose batch's reply doesn't read, is asked again the next run, and after a second
+    failure on the same text is set aside (`parking`) until its text changes; the next batch goes on. Any other failed
+    call counts the same, and stops the run."""
     cache = _cache(domain)
     system = pack.load(domain).prompts.get("recsum_system") or SYSTEM
-    todo = [w for w in wanted(domain) if not (cache / f"{_key(w[2])}.json").exists()][:limit]
+    todo = [w for w in wanted(domain) if not (cache / f"{_key(w[2])}.json").exists()]
+    inputs = lambda ws: {f"{domain} {ref}": _key(body) for ref, _, body in ws}  # records in `parking`, on their text
+    aside = parking.held(JOB, inputs(todo))
+    todo = [w for w in todo if f"{domain} {w[0]}" not in aside][:limit]
     stats = {"records": len(todo), "kept": 0, "sentences": 0, "dropped": {}}
     for i in range(0, len(todo), BATCH):
         batch = todo[i:i + BATCH]
         records = "\n\n".join(f"<record id=\"{n}\">\n{title}\n\n{body}\n</record>" for n, (_, title, body) in enumerate(batch))
-        reply, _ = _ask(config.voice(PROMPT).format(records=records), system)
-        got = {str(s.get("id")): s.get("sentences") or [] for s in _summaries(reply)}
+        try:
+            reply, _ = _ask(config.voice(PROMPT).format(records=records), system)
+            got = {str(s.get("id")): s.get("sentences") or [] for s in _summaries(reply)}
+        except llm.Outage:
+            raise
+        except Exception as e:
+            parking.failed(JOB, inputs(batch), f"{type(e).__name__}: {e}")
+            if isinstance(e, llm.Unreadable):
+                continue
+            raise
+        if left := [w for n, w in enumerate(batch) if str(n) not in got]:
+            parking.failed(JOB, inputs(left), "the reply left it out")
         for n, (ref, _, body) in enumerate(batch):
             if str(n) not in got:
                 continue

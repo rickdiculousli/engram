@@ -646,6 +646,9 @@ def cmd_capture(a):
                   + (f" ({r['error']})" if r["error"] else ""))
         if any(not r["ok"] for r in done):
             sys.exit(1)
+    elif a.action == "retry":
+        from engram import parking
+        print(f"{parking.retry()} set aside; the next run tries each again")
     elif a.action == "check":
         line = (hourly.vault_start if a.vault else hourly.session_start)(_payload(a))
         if line:
@@ -845,7 +848,7 @@ def cmd_summarize(a):
     out["indexed"] = summarize.index_all()
     print(json.dumps(out))
     if out["stopped"]:
-        sys.exit(f"engram: stopped, a call to Claude failed: {out['stopped']}. Run it again later to pick up the rest.")
+        sys.exit(f"engram: stopped, a session's summary failed: {out['stopped']}. Run it again later to pick up the rest.")
 
 
 def main(argv=None):
@@ -1067,8 +1070,9 @@ def main(argv=None):
                                        "hourly job on its own, with a session-start check in your own Claude Code settings that "
                                        "keeps it running from a vault whose summaries are on), uninstall (undoes install), "
                                        "refile <session-prefix>... (clear sessions' filed mark so the next run reads them "
-                                       "again; deletes nothing)")
-    s.add_argument("action", choices=["run", "check", "repair", "status", "install", "uninstall", "refile"])
+                                       "again; deletes nothing), retry (what the hourly job set aside after it failed twice, "
+                                       "tried again at the next run)")
+    s.add_argument("action", choices=["run", "check", "repair", "status", "install", "uninstall", "refile", "retry"])
     s.add_argument("--vault", action="store_true", help="check: the one install puts in your own settings, for a vault")
     s.add_argument("sessions", nargs="*", help="refile: session id prefixes")
     s.add_argument("--payload", help="check: the hook's JSON payload (default: stdin)")

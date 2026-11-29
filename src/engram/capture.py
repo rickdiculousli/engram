@@ -1038,7 +1038,8 @@ def structure(domain: str, st: store.Store, s: sessions.Session, line: int, late
               ask, words: str) -> tuple[dict | None, str | None]:
     """The backstop for a structural theory revision the owner agreed to but the conversation didn't make: one call at
     medium effort writes it as operations; his agreement is checked word for word and the change on the graph it would
-    make. Returns (item, why it can't be filed)."""
+    make. Returns (item, why it can't be filed): a reply that doesn't read is the change's, never the session's, whose
+    facts are filed."""
     from engram import theorychange
     ran = [r[:300] for x in s.exchanges for r in x.ran if "engram theory change" in r]
     g, rels, strengths = th[0], th[1], th[2]
@@ -1047,7 +1048,10 @@ def structure(domain: str, st: store.Store, s: sessions.Session, line: int, late
                                              strengths=", ".join(strengths), statuses=", ".join(THEORY_STATUSES),
                                              stories=", ".join(stories), graph=th[4].strip(),
                                              ran="\n".join(ran) or "none", conversation=conversation(s, 0)))
-    item = _reply(reply)
+    try:
+        item = _reply(reply)
+    except llm.Unreadable as e:
+        return None, f"the structural change's reply didn't read: {e}"
     if not item.get("ops"):
         return None, "on a closer read, no structural change was agreed"
     why = _his(item, later, turns)

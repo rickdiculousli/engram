@@ -1,0 +1,67 @@
+"""Work the hourly job pays for item by item, set aside once it has failed twice on the same input (docs/technical.md,
+"Set aside"): a session the filer or its summary can't get through, a record whose summary doesn't come back, a record
+the linking job's read of can't be read. An item set aside isn't tried, nor paid for, again until its input changes (the
+session grows, the record's text changes) or `engram capture retry` brings every one back; `engram capture status` and
+`engram health` say how many there are, with their errors. Each job says what counts as a failed try of its own."""
+import contextlib
+import sqlite3
+from datetime import datetime
+
+from engram.paths import data_path
+
+TRIES = 2  # failed tries on one input before an item is set aside
+RETRY = "engram capture retry"
+
+
+def _db() -> sqlite3.Connection:
+    c = sqlite3.connect(data_path("parked.sqlite"), timeout=30)
+    c.execute("CREATE TABLE IF NOT EXISTS item (job TEXT NOT NULL, item TEXT NOT NULL, input TEXT NOT NULL, "
+              "tries INTEGER NOT NULL, error TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (job, item))")
+    return c
+
+
+def held(job: str, inputs: dict[str, str]) -> set[str]:
+    """Of these items, each with its input as it is now, the ones `job` has set aside on that same input. One whose
+    input has changed since comes back, its count started over."""
+    with contextlib.closing(_db()) as c, c:
+        rows = c.execute("SELECT item, input, tries FROM item WHERE job = ?", (job,)).fetchall()
+        c.executemany("DELETE FROM item WHERE job = ? AND item = ?",
+                      [(job, i) for i, was, _ in rows if i in inputs and inputs[i] != was])
+    return {i for i, was, n in rows if inputs.get(i) == was and n >= TRIES}
+
+
+def failed(job: str, inputs: dict[str, str], error: str, tries: int = 1) -> set[str]:
+    """Count `tries` failed tries at each of these items on its input (a new input starts its count over), keeping the
+    latest error; the ones set aside now."""
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+    with contextlib.closing(_db()) as c, c:
+        had = {i: (was, n) for i, was, n in c.execute("SELECT item, input, tries FROM item WHERE job = ?", (job,))}
+        counts = {i: (had[i][1] if had.get(i, ("", 0))[0] == x else 0) + tries for i, x in inputs.items()}
+        c.executemany("INSERT OR REPLACE INTO item VALUES (?, ?, ?, ?, ?, ?)",
+                      [(job, i, inputs[i], n, " ".join(error.split())[:300], at) for i, n in counts.items()])
+    return {i for i, n in counts.items() if n >= TRIES}
+
+
+def parked() -> list[dict]:
+    """Every item set aside, oldest first: its job, item and latest error."""
+    if not data_path("parked.sqlite").exists():
+        return []
+    with contextlib.closing(_db()) as c:
+        return [{"job": j, "item": i, "error": e} for j, i, e in
+                c.execute("SELECT job, item, error FROM item WHERE tries >= ? ORDER BY at, job, item", (TRIES,))]
+
+
+def line() -> str:
+    """What's set aside, in one line naming the command that brings it back; empty when nothing is."""
+    if not (got := parked()):
+        return ""
+    shown = "; ".join(f"{p['job']} {p['item']}: {p['error'][:120]}" for p in got[:3]) + ("; …" if len(got) > 3 else "")
+    return f"set aside after failing twice: {len(got)} ({shown}); `{RETRY}` tries them again"
+
+
+def retry() -> int:
+    """Every item comes back for the next run to try, its count started over; how many were set aside."""
+    n = len(parked())
+    with contextlib.closing(_db()) as c, c:
+        c.execute("DELETE FROM item")
+    return n

@@ -645,7 +645,8 @@ def status(root: Path | None = None) -> list[str]:
     if err:
         out.append(f"last error: {err[0]} {err[1]}")
     c.close()
-    return out
+    from engram import parking
+    return out + [x for x in [parking.line()] if x]
 
 
 def exclude(st, path: str, dry_run: bool = False) -> bool:

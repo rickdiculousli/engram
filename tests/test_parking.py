@@ -1,0 +1,143 @@
+"""What the hourly job pays for item by item is set aside once it has failed twice on the same input (`parking`): run
+three times against a model that always fails the same way, each job pays at most twice. Every call goes through the
+real gateway, so what was paid is the spend ledger's count."""
+import json
+import os
+import subprocess
+
+import pytest
+
+from engram import capture, cli, config, hourly, llm, pack, parking, recsum, relink, setup, store, summarize
+from inner_work import D, LATER as INNER_LATER, inner, zone  # noqa: F401  (fixtures)
+from test_capture import LATER, graph, said, world  # noqa: F401  (fixtures)
+
+RECSUM_ASK = recsum._ask  # the real one: conftest swaps it out so no other test calls a model
+PROSE = "I read it closely, and there's nothing I can add here."
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """A fake CLI under the gateway: `answer(prompt, system)` gives each reply, every call costing $0.50."""
+    def use(answer):
+        def spawn(cmd, input=None, **_):
+            system = cmd[cmd.index("--system-prompt") + 1] if "--system-prompt" in cmd else ""
+            reply = json.dumps({"result": answer(input or "", system), "total_cost_usd": 0.5})
+            return subprocess.CompletedProcess(cmd, 0, reply, "")
+        monkeypatch.setattr(llm, "spawn", spawn)
+        monkeypatch.setattr(recsum, "_ask", RECSUM_ASK)
+    return use
+
+
+def words(domain: str, prompt: str) -> str:
+    """The opening of a pack's words, as a prompt made from them starts."""
+    t = config.voice(pack.load(domain).prompts[prompt])
+    return t[:t.find("{")] if "{" in t else t
+
+
+def runs(n: int = 3, **kw) -> list[dict]:
+    return [hourly.run(now=kw.pop("now", LATER), **kw) for _ in range(n)]
+
+
+def status() -> str:
+    return "\n".join(setup.status())
+
+
+def test_a_session_whose_checks_crash_after_the_paid_call_is_read_twice_then_set_aside_until_it_grows(world, model, monkeypatch):
+    fact = {"line": 7, "text": "Sam's ache is better.", "quote": "the ache is better", "date": "not-sure"}
+    model(lambda prompt, system: json.dumps({"facts": [fact]}))
+
+    def crash(*a, **k):
+        raise ValueError("a check that breaks on this fact")
+    monkeypatch.setattr(capture, "check", crash)
+    out = runs(summaries=False)
+    assert len(llm.calls(stage="file")) == 2 and "set aside" in out[1]["error"] and out[2]["error"] is None
+    assert "set aside after failing twice: 1 (filing s1: ValueError: a check that breaks on this fact)" in status()
+    with world["path"].open("a") as f:  # it grows: read again
+        f.write(said("and the knee is fine today", ts="2026-10-18T20:30:00Z") + "\n")
+    runs(1, summaries=False)
+    assert len(llm.calls(stage="file")) == 3
+
+
+def test_a_session_set_aside_is_read_again_after_engram_capture_retry(world, model, monkeypatch, capsys):
+    model(lambda prompt, system: json.dumps({"facts": []}))
+    real = capture.turn_before
+    monkeypatch.setattr(capture, "turn_before", lambda *a, **k: 1 / 0)  # the filer breaks after its call
+    runs(summaries=False)
+    assert len(llm.calls(stage="file")) == 2 and "`engram capture retry`" in status()
+    cli.main(["capture", "retry"])
+    assert capsys.readouterr().out.startswith("1 set aside")
+    monkeypatch.setattr(capture, "turn_before", real)  # fixed
+    runs(1, summaries=False)
+    assert len(llm.calls(stage="file")) == 3 and "set aside after failing twice" not in status()
+    with capture.db() as c:
+        assert c.execute("SELECT session FROM filed").fetchall() == [("s1",)]
+
+
+def test_a_failure_before_any_paid_call_never_sets_a_session_aside(world, model, monkeypatch):
+    model(lambda prompt, system: json.dumps({"facts": []}))
+    monkeypatch.setattr(capture, "record_context", lambda *a, **k: 1 / 0)  # before the filer's call
+    runs(summaries=False)
+    assert not llm.calls(stage="file") and "set aside" not in status()
+
+
+def test_a_first_read_whose_reply_and_retry_hold_no_json_is_paid_for_once_then_set_aside(world, model):
+    os.utime(world["path"], (world["path"].stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
+    model(lambda prompt, system: PROSE if system == summarize.SYSTEM else json.dumps({"facts": []}))
+    runs()
+    assert len(llm.calls(stage="summary")) == 2  # the read and its retry, in the first run
+    assert "summary s1: Unreadable: neither the reply nor its retry held JSON" in status()
+
+
+def test_a_sweep_batch_whose_reply_holds_no_json_is_read_twice_then_set_aside_and_blocks_no_later_batch(inner, model, monkeypatch):
+    w = inner()
+    st = store.Store(w.repo)
+    with st.transaction() as tx:
+        stuck = tx.add({"title": "nobody likes me", "date": "2026-11-07", "kind": "observation", "about": [], "by": "sam",
+                        "domain": D}, "- Sam: “nobody likes me, I know it.”\n").id
+    monkeypatch.setattr(relink, "SWEEP_BUDGET", 1)  # each record a batch of its own
+    read = []
+
+    def answer(prompt, system):
+        if not prompt.startswith(words(D, "sweep")):
+            return json.dumps({"facts": []})
+        read.append(stuck in prompt)
+        return PROSE if stuck in prompt else json.dumps({"links": []})
+    model(answer)
+    runs(1, now=INNER_LATER, summaries=False)
+    first = list(read)
+    assert first.count(True) == 1 and first.count(False) > 0  # the batches after it read too
+    runs(2, now=INNER_LATER, summaries=False)
+    assert read == first + [True] and len(llm.calls(stage="link")) == len(read)  # then only it, once more
+    assert f"linking {D} {stuck}: Unreadable" in status()
+
+
+@pytest.mark.parametrize("reply,why", [(PROSE, "Unreadable: the reply held no JSON"),
+                                       (json.dumps({"summaries": []}), "the reply left it out")])
+def test_a_record_summary_the_reply_never_gives_is_asked_for_twice_then_set_aside(world, model, reply, why):
+    st = store.Store(world["repo"])
+    with st.transaction() as tx:
+        tx.add({"title": "Knee, the long story", "date": "2026-10-01", "kind": "observation", "about": ["story/ankle"]},
+               "- " + "The knee ached on the stairs and eased after icing. " * 20 + "\n")
+    hourly.ingest.record("medical")
+    model(lambda prompt, system: reply if prompt.startswith("Summarize each record below") else json.dumps({"facts": []}))
+    runs(summaries=False)
+    assert len(llm.calls(stage="record summaries")) == 2
+    assert why in status() and not list(recsum._cache("medical").glob("*.json"))
+
+
+def test_a_structural_change_whose_reply_holds_no_json_files_the_session_and_pays_once(graph, model):
+    model(lambda prompt, system: PROSE if prompt.startswith(words("medical", "structure"))
+          else json.dumps({"facts": [], "theory": [], "structural": 5}))
+    out = runs(summaries=False)
+    assert len(llm.calls()) == 2 and out[0]["sessions"] == 1 and out[1]["sessions"] == 0  # filed, so read once
+    assert [d["why"] for d in out[0]["dropped"]] == ["the structural change's reply didn't read: the reply held no JSON: "
+                                                     f"{PROSE!r}"]
+
+
+@pytest.mark.fast
+def test_an_item_comes_back_when_its_input_changes_and_its_count_starts_over(env):
+    assert parking.failed("filing", {"s1": "100"}, "boom") == set()
+    assert parking.failed("filing", {"s1": "100"}, "boom again") == {"s1"}
+    assert parking.held("filing", {"s1": "100", "s2": "5"}) == {"s1"} and parking.held("summary", {"s1": "100"}) == set()
+    assert parking.held("filing", {"s1": "250"}) == set()  # it grew: back
+    assert parking.failed("filing", {"s1": "250"}, "boom") == set() and not parking.parked()

@@ -27,7 +27,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import capture, config, daily, ingest, jobs, llm, narrow, notes, pack, recsum, refine, relink, review, setup, store, summarize, vaultpages
+from engram import capture, config, daily, ingest, jobs, llm, narrow, notes, pack, parking, recsum, refine, relink, review, setup, store, summarize, vaultpages
 from engram import now as now_mod
 from engram.paths import data_path
 from engram.sources import sessions, vault
@@ -43,11 +43,13 @@ HUNG = timedelta(days=1)
 # words for it). Either is that job's, recorded; the run goes on, and logs itself. An outage (`llm.Outage`: signed out,
 # or a usage limit) is the whole run's instead: no job after it calls a model, in any area, so no later mark moves.
 FAILED = (Exception, SystemExit)
+FILING = "filing"  # the filer's job in `parking`: a session, by its id, on its size
 
 
-def due(domain: str, now: datetime | None = None, root: Path | None = None) -> list[Path]:
+def due(domain: str, now: datetime | None = None, root: Path | None = None) -> dict[Path, int]:
     """The domain's main sessions that grew since they were last filed and have been idle an hour, or for a repo that
-    splits chats into sessions, its pause (`[sessions] pause`): a session is saved once it has ended."""
+    splits chats into sessions, its pause (`[sessions] pause`), each with its size: a session is saved once it has
+    ended."""
     now, wait = now or capture._now(), notes.pause(root) or IDLE
     with contextlib.closing(sqlite3.connect(data_path("sessions-state.sqlite"), timeout=30)) as st:
         has = st.execute("SELECT 1 FROM sqlite_master WHERE name = 'file'").fetchone()
@@ -55,7 +57,8 @@ def due(domain: str, now: datetime | None = None, root: Path | None = None) -> l
                                                 "AND path NOT LIKE '%/subagents/%'", (domain,))] if has else []
     with contextlib.closing(capture.db()) as c:
         done = dict(c.execute("SELECT session, bytes FROM filed WHERE domain = ?", (domain,)).fetchall())
-    return [p for p in paths if p.exists() and p.stat().st_size > done.get(p.stem, 0) and now - capture.last_message(p) >= wait]
+    return {p: n for p in paths if p.exists() and (n := p.stat().st_size) > done.get(p.stem, 0)
+            and now - capture.last_message(p) >= wait}
 
 
 @contextlib.contextmanager
@@ -207,18 +210,29 @@ def _unfiled(d: str, root: Path | None, now: datetime | None) -> set[str]:
 
 
 def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | None):
-    """One repo's part of the run: its due sessions filed and renewed, then its own jobs after filing."""
+    """One repo's part of the run: its due sessions filed and renewed, then its own jobs after filing. A session that
+    failed twice as it is, past a paid call, is set aside (`parking`) until it grows."""
     idle, held = due(d, now, root), set()
-    for p in idle:
+    aside = parking.held(FILING, {p.stem: str(n) for p, n in idle.items()})
+    for p, size in idle.items():
+        if p.stem in aside:
+            continue
         with contextlib.closing(capture.db()) as c:
             upto = (c.execute("SELECT upto FROM filed WHERE session = ?", (p.stem,)).fetchone() or (0,))[0]
+        calls = len(llm.calls(run=llm.where()["run"]))
+
+        def failed(what: str, e: BaseException):  # recorded; the mark stays, so the next run reads the session again,
+            why = f"{type(e).__name__}: {e}"  # unless this was its second failed read past a paid call since it grew
+            paid = not dry_run and len(llm.calls(run=llm.where()["run"])) > calls
+            aside = paid and parking.failed(FILING, {p.stem: str(size)}, why)
+            _error(out, f"{what}{p.stem[:8]}: {why}" + ("; set aside" if aside else ""))
         try:
             with llm.on(stage="file"):
                 r = capture.file_session(d, root, p, ask, dry_run)
         except llm.Outage:
             raise
-        except FAILED as e:  # recorded; the session's mark stays, so the next run tries again
-            _error(out, f"{p.stem[:8]}: {type(e).__name__}: {e}")
+        except FAILED as e:
+            failed("", e)
             continue
         if not r["mark"][3]:  # the filer holds it, to read it again next run: nothing after it reads it this one
             held.add(p)
@@ -227,8 +241,8 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
                 out["renewed"] += capture.renew(d, root, p, upto, ask, dry_run, until=r["mark"][2])["renewed"]
         except llm.Outage:
             raise
-        except FAILED as e:  # recorded; the mark stays, so the next run reads the session again
-            _error(out, f"renew {p.stem[:8]}: {type(e).__name__}: {e}")
+        except FAILED as e:
+            failed("renew ", e)
         else:
             if not dry_run:
                 capture.mark(*r["mark"])

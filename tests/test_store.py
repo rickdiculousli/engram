@@ -771,17 +771,16 @@ def test_record_summaries_count_each_dropped_sentence_by_why(env, monkeypatch):
 
 @pytest.mark.fast
 def test_a_record_summary_reply_that_doesnt_read_caches_nothing_and_a_record_it_leaves_out_is_asked_again(env, monkeypatch):
-    from engram import llm, recsum
+    from engram import parking, recsum
     body = "2026-04-27 evening: dose reduced 20mg to 10mg after the dizzy spell, and the spell did not come back. " * 8
     monkeypatch.setattr(recsum, "wanted", lambda domain: [("log.md#Dose", "Dose", body)])
     cached = lambda: list(recsum._cache("notes").glob("*.json"))
-    for reply in ("{not json} and {more}", "nothing to say", json.dumps({"summaries": "none"})):
-        monkeypatch.setattr(recsum, "_ask", lambda prompt, system: (reply, 0.01))
-        with pytest.raises(llm.Unreadable):
-            recsum.run("notes")
-        assert not cached()  # the next run asks again
-    monkeypatch.setattr(recsum, "_ask", lambda prompt, system: (json.dumps({"summaries": ["no id"]}), 0.01))
-    assert recsum.run("notes")["kept"] == 0 and not cached()  # left out of the reply: asked again
+    for reply in ("{not json} and {more}", "nothing to say", json.dumps({"summaries": "none"}),
+                  json.dumps({"summaries": ["no id"]})):  # the last leaves the record out
+        asked = []
+        monkeypatch.setattr(recsum, "_ask", lambda prompt, system: asked.append(prompt) or (reply, 0.01))
+        assert recsum.run("notes")["kept"] == 0 and asked and not cached()  # nothing kept from it: the next run asks again
+        parking.retry()  # each its first failure
     monkeypatch.setattr(recsum, "_ask", lambda prompt, system: (json.dumps({"summaries": [{"id": "0", "sentences": ["a bare string"]}]}), 0.01))
     assert recsum.run("notes")["kept"] == 0 and cached()  # answered, every sentence failing its check: cached with none
     for f in cached():

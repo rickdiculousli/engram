@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import commitmsg, config, docreg, frontmatter, llm, notes, pack, recsum, theory, theorychange
+from engram import commitmsg, config, docreg, frontmatter, llm, notes, pack, parking, recsum, theory, theorychange
 from engram.paths import data_path
 from engram.store import Store
 from engram.now import RENEWAL
@@ -464,6 +464,7 @@ def recheck(repo: Path, targets: list[str], confirm=None, cap: float = 10.0, dry
 
 
 SWEPT, SWEEP_CAP = "engram-sweep", 10.0  # the sweep's author, and what one run may spend
+LINKING = "linking"  # the sweep's job in `parking`: a record, by its area and id, on its text
 SWEEP_BUDGET, SWEEP_EFFORT = 30_000, "medium"  # the read's batches and effort: denser or lower missed most of what bears
 
 
@@ -554,8 +555,12 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
     for waiting in ("pending", "confirmed"):  # a link whose record, target or kind went since it was found isn't filed
         state[waiting] = [ln for ln in state[waiting] if ln["from"] in text_of and ln["to"] in tg and ln["rel"] in k.rels]
     have |= {(x["from"], x["to"], rel) for x in state["pending"] + state["confirmed"] for rel in held_as(x["rel"])}
-    unread = [r for r in recs if state["read"].get(r[0]) != sig(r[2])]
-    unread_added = [r for r in recs if added and state["read"].get(r[0]) == sig(r[2]) and adding["read"].get(r[0]) != sig(r[2])]
+    area = st.config.domain.name
+    inputs = lambda rs: {f"{area} {i}": sig(t) for i, _, t in rs}  # records in `parking`, on their text
+    aside = parking.held(LINKING, inputs(recs)) if path else set()  # a look-back reads what it's asked
+    recs_ = [r for r in recs if f"{area} {r[0]}" not in aside]
+    unread = [r for r in recs_ if state["read"].get(r[0]) != sig(r[2])]
+    unread_added = [r for r in recs_ if added and state["read"].get(r[0]) == sig(r[2]) and adding["read"].get(r[0]) != sig(r[2])]
     work = ([(b, list(tg)) for b in batches(unread, SWEEP_BUDGET)] +
             [(b, [t for t in tg if t in added]) for b in batches(unread_added, SWEEP_BUDGET)])[:limit]
     # the record's own kinds are shown with the theory they belong to; links are made only to what the kinds point at
@@ -600,14 +605,23 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
             b, against = work.pop(0)
             text = "\n".join(f"[{i}] date {d or 'undated'}\n{t}\n" for i, d, t in b)
             ids = {i for i, _, _ in b}
-            reply, usd = (json.dumps({"links": [x for x in replay["proposals"] if x["record"] in ids]}), 0.0) if replay else \
-                call(ask, config.voice(p.prompts["sweep"]).format(targets=targets_text[tuple(against)], records=text, rels=k.text()))
-            out["read_usd"] += usd
-            out["batches"] += 1
             got = {"links": [], "dropped": out["dropped"], "moved": out["moved"]}
-            _check(reply, {i: d for i, d, _ in b}, set(against), have, got, off="isn't a theory thing these links point at"
-                   if k is not EVIDENCE else "isn't a loop or Discovery", texts={i: t for i, _, t in b}, refused=refused,
-                   owner_of=owner_of, kinds_=k, kind_of={t: tg[t].kind for t in against}, his=his)
+            try:
+                reply, usd = (json.dumps({"links": [x for x in replay["proposals"] if x["record"] in ids]}), 0.0) if replay else \
+                    call(ask, config.voice(p.prompts["sweep"]).format(targets=targets_text[tuple(against)], records=text, rels=k.text()))
+                out["read_usd"] += usd
+                out["batches"] += 1
+                _check(reply, {i: d for i, d, _ in b}, set(against), have, got, off="isn't a theory thing these links point at"
+                       if k is not EVIDENCE else "isn't a loop or Discovery", texts={i: t for i, _, t in b}, refused=refused,
+                       owner_of=owner_of, kinds_=k, kind_of={t: tg[t].kind for t in against}, his=his)
+            except llm.Outage:
+                raise
+            except Exception as e:  # counted against each record read, which a second failure on its text sets aside
+                if path and not dry_run:
+                    parking.failed(LINKING, inputs(b), f"{type(e).__name__}: {e}")
+                if isinstance(e, llm.Unreadable):  # paid, and counted toward the cap: the next batch is read
+                    continue
+                raise
             out["links"] += got["links"]
             state["pending"] += got["links"]
             if added:
@@ -615,7 +629,7 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
             if len(against) == len(tg):
                 state["read"].update({i: sig(t) for i, _, t in b})
         save()
-    if added and all(adding["read"].get(i) == sig(t) for i, _, t in recs if state["read"].get(i) == sig(t)):
+    if added and all(adding["read"].get(i) == sig(t) for i, _, t in recs_ if state["read"].get(i) == sig(t)):
         state["targets"], state["adding"] = sorted(tg), {"targets": [], "read": {}}  # read against it: one of the rest
     out["proposed"] = len(out["links"]) + len(out["dropped"])
     out["left"] = {"unread": sum(len(b) for b, _ in work), "pending": len(state["pending"])}

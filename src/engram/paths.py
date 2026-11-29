@@ -17,6 +17,7 @@ DATA = {
     "usage-{domain}.sqlite": "a domain's searches and what they cost",
     "capture.sqlite": "what the hourly filer read and filed, per session",
     "spend.sqlite": "every model call: when, for which job, run, area and stage, the model, its tokens and dollars, whether it answered; a running weekly pass's row holds its cap",
+    "parked.sqlite": "what the hourly job set aside after it failed twice on the same input: each item's job, input, tries and latest error",
     "capture.lock": "held while the hourly filer runs",
     "capture.log": "the hourly filer's output",
     "capture-install.json": "what `engram capture install` installed, and the owner's Claude Code settings before it",

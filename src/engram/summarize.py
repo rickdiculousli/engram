@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import config, daily, dates, llm, notes, pack, verbatim
+from engram import config, daily, dates, llm, notes, pack, parking, verbatim
 from engram.index import Doc, now, open_index
 from engram.paths import data_path, index_path
 from engram.sources import sessions, vault
@@ -43,6 +43,7 @@ READ = 300000  # characters of cleaned conversation one call reads, with room fo
 CLIP = 20000  # either side of a turn longer than this keeps its head and tail
 IDLE = timedelta(hours=2)  # a session written to more recently than this may still be going; in a repo with a longer
 # `[sessions] pause`, the pause, which the filer waits too, so a working session is filed before it's read
+SUMMARY = "summary"  # the summaries' job in `parking`: a session, by its id, on what its read is given
 SYSTEM = "You turn conversation transcripts into strict JSON summaries. Reply with JSON only."
 RELAYED = r"^(own|{owner_id}|clinician:.+|other:.+)$"
 CLAIM_ACTS = {"report", "finding", "analysis", "advice", "plan"}  # record and question items are moved out by characterize()
@@ -869,7 +870,8 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
     """Summarize every session whose stored summary is missing or out of date, but for the sessions `held` (the
     hourly run's, which its filer didn't file to their end). A failed call stops the run; the sessions finished
     before it are kept, and the next run picks up the rest. An outage, once the run has stopped, is raised, for its
-    caller to stop too."""
+    caller to stop too. Any other failure counts against its session, which after a second on the same text (a read
+    and its retry both unreadable are two) is set aside (`parking`) until it changes."""
     vocab = vocabulary()
     doms = config.load()
     broken = {n for n, d in doms.items() if pack.problem(n) or _unreadable(d)}  # its rules are missing: its sessions wait
@@ -895,6 +897,9 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
         if pl.get("empty"):  # a summary made before its session was known to be a program's run
             (store_dir(pl["domain"]) / f"{pl['path'].stem}.json").unlink(missing_ok=True)
             return
+        mine = {pl["path"].stem: pl["sha"]}
+        if not stems and not pl["current"] and parking.held(SUMMARY, mine):  # one named is read whatever its state
+            return
         with lock:
             if pl["current"]:
                 complete(pl)
@@ -906,10 +911,13 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
         try:
             with llm.on(area=pl["domain"], stage="summary"):
                 data = summarize_session(pl, vocab)
-        except llm.Failure as e:
+        except Exception as e:
             stop.set()
             counts["stopped"] = f"{type(e).__name__}: {e}"
-            outage.extend([e] if isinstance(e, llm.Outage) else [])
+            if isinstance(e, llm.Outage):
+                outage.append(e)
+            else:
+                parking.failed(SUMMARY, mine, counts["stopped"], tries=2 if isinstance(e, llm.Unreadable) else 1)
             return
         with lock:
             counts["summarized"] += 1

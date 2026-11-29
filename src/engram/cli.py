@@ -702,7 +702,7 @@ def cmd_rewire(a):
         (out / "analysis.json").write_text(json.dumps(res, indent=1, ensure_ascii=False))
         print(json.dumps(rewire.summary(res)), f"\nsaved {out / 'analysis.json'}")
     else:
-        res = rewire.check(repo, out, Path(a.canon).expanduser() if a.canon else rewire.CANON)
+        res = rewire.check(repo, out, Path(a.canon).expanduser() if a.canon else rewire.CANON, tuple(a.session or ()))
         print(json.dumps(res, indent=1, ensure_ascii=False))
         sys.exit(0 if res["ok"] and not res["drift"] else 1)
 
@@ -1090,7 +1090,8 @@ def main(argv=None):
     s.add_argument("repo", help="its folder; map: the vault's domain")
     s.add_argument("--before", help="only messages before this time (ISO date or datetime)")
     s.add_argument("--session", action="append", help="turns: also the owner's turns in this session (an id prefix), "
-                   "the jobs interview of a repo with few sessions of its own")
+                   "the jobs interview of a repo with few sessions of its own; check: kinds of ask may cite this session "
+                   "as it stands, the design session; map: the interview's session")
     s.add_argument("--out", help="the run's folder; default the data folder's rewire/<repo>/")
     s.add_argument("--canon", help="check against this shape.md instead of engram's own")
     s.add_argument("--save", help="map: check this draft of the reading map against --session and save it")

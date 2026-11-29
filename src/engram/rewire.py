@@ -367,11 +367,15 @@ def said_anywhere(quote: str, words: str, before: str | None, everywhere: list[s
     return found(quote, everywhere[0])
 
 
-def check(repo: Path, run: Path, canon: Path = CANON) -> dict:
+def check(repo: Path, run: Path, canon: Path = CANON, design: tuple[str, ...] = ()) -> dict:
     """What a rewiring must hold before it lands, and whether a rewired repo has drifted (docs/shape.md, "Rewiring a
-    repo"). Problems are listed in plain words; none means it passes."""
+    repo"). A kind of ask cites turns.md, or the `design` sessions as they stand now: the design session that sets a
+    fresh repo up, whose later messages turns.md was written before. Problems are listed in plain words; none means it
+    passes."""
     problems = []
     words, before = owner_words(run) if (run / "turns.md").exists() else (None, None)
+    if words is not None and design:
+        words = " ".join([words, *map(_said_in, design)])
     everywhere: list[str] = []
     if words is None:
         problems.append(f"no turns.md in {run}: run `engram rewire turns` first")

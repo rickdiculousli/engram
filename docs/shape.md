@@ -131,7 +131,7 @@ Onboarding is the first rewiring. The `engram-rewire` skill (`skills/engram-rewi
 | lifecycle | what's open, settled or dropped | **Thread** statuses |
 | aggregate | a total or where everything stands | **Current** |
 
-5. **The proposal, in a scratch clone:** the spine and what counts as one item, who files, one home for each copy, the departures, and the plan as [migration](migration.md)'s phases. It lands through migration once `engram rewire check` passes, as `[rewire]` in the repo's `engram.toml`; setup refuses a repo without one.
+5. **The proposal, in a scratch clone:** the spine and what counts as one item, who files, one home for each copy, the departures, and the plan as [migration](migration.md)'s phases. It lands through migration once `engram rewire check` passes, as `[rewire]` in the repo's `engram.toml`; setup refuses a repo without one. A kind of ask cites `turns.md` or, with `--session <id>`, the design session as it stands when check runs, so a fresh repo with no sessions of its own is set up in the sitting that designs it.
 
 - **A departure names its anchor and a reason** quoting a job, a failure or the owner, in the repo's `engram.toml`. One two repos make the same way becomes a lesson here if every repo still passes its check; else it's a spec.
 - **It runs again** when a job is added, dropped or renamed, or a copy has no home. A correction that keeps the jobs' names only moves `[rewire] at` (the id of their names and quotes). `engram health` shows drift for each repo, and `engram rewire check --drift` the drift a commit would bring.

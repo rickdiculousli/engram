@@ -126,6 +126,22 @@ def proposal(tmp_path):
     return repo, run
 
 
+def test_a_kind_of_ask_cites_the_design_session_as_it_stands_when_check_runs(tmp_path, monkeypatch):
+    repo, run = proposal(tmp_path)  # turns.md written at the session's start
+    toml = repo / ".engram/engram.toml"
+    toml.write_text(toml.read_text() + '\n[[rewire.asks]]\nkind = "what to sow"\naxis = "time"\npiece = "Entry"\n'
+                    'jobs = ["Plan the beds"]\nturns = ["when do I sow the peas", "what went in first last spring", '
+                    '"tell me the order I planted things"]\n')
+    git(repo, "commit", "-qam", "a kind of ask from the design session")
+    assert rewire.check(repo, run)["problems"] == ["kind of ask 'what to sow' cites 0 of the owner's messages word for word, not 3"]
+    root = tmp_path / "projects"
+    session(root, "-home-sam-engram", "design1", [said("when do I sow the peas? and what went in first last spring"),
+                                                 said("Tell me the order I planted things.", ts="2026-10-01T10:05:00Z")])
+    monkeypatch.setattr(rewire, "roots", lambda: [root])
+    assert rewire.check(repo, run, design=("design1",)) == {"ok": True, "problems": [], "drift": []}
+    assert rewire.check(repo, run, design=("other",))["problems"] != []  # only the session named
+
+
 def test_check_passes_a_sound_proposal_and_fails_each_planted_defect(tmp_path):
     repo, run = proposal(tmp_path)
     assert rewire.check(repo, run) == {"ok": True, "problems": [], "drift": []}

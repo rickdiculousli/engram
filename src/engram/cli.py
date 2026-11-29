@@ -430,7 +430,7 @@ def cmd_lint(a):
         sys.exit(1)
     problems, fixed = docreg.staged_problems(Path(a.repo))
     for f in fixed:
-        print(f"engram lint: recorded {f} in events/docs.jsonl, staged with this commit", file=sys.stderr)
+        print(f"engram lint: recorded {f} in {docreg.Registry(Path(a.repo)).rel}, staged with this commit", file=sys.stderr)
     if problems:
         print("engram lint: links point at what this commit moves or removes, and the registry doesn't say where it went. "
               "Run the command for each (it stages the record beside your change), then commit again:", file=sys.stderr)
@@ -1094,7 +1094,7 @@ def main(argv=None):
     s.add_argument("repo")
     s.set_defaults(fn=cmd_teardown)
 
-    s = sub.add_parser("nodes", help="the node list (events/_nodes.jsonl): prune drops rows for files that are gone, "
+    s = sub.add_parser("nodes", help="the node list (_nodes.jsonl in the events folder): prune drops rows for files that are gone, "
                                      "in one commit")
     s.add_argument("action", choices=["prune"])
     s.add_argument("--repo")

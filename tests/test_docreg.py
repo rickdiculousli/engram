@@ -21,12 +21,12 @@ def _link(st, frm, to, rel="strengthens"):
                        "family": "evidence", "rel": rel}, "").id
 
 
-@pytest.fixture
-def rec(tmp_path, env):
+def _record(tmp_path, env, folder="events"):
     """A record with a plan, a note and an entry; one old-style link into the plan's Phase 1 heading and one into the
-    whole note; stable ids given by `engram docs sync`."""
-    repo = make_repo(tmp_path / "rec", {".engram/engram.toml": TOML, "plans/rehab.md": PLAN, "notes/visit.txt": "Seen 2026-09-30.\n"})
-    env["set_repo"]("medical", repo, exclude=["events/"])
+    whole note; stable ids given by `engram docs sync`, which anchors the heading."""
+    repo = make_repo(tmp_path / "rec", {".engram/engram.toml": TOML.replace('"events"', f'"{folder}"'), "plans/rehab.md": PLAN,
+                                        "notes/visit.txt": "Seen 2026-09-30.\n"})
+    env["set_repo"]("medical", repo, exclude=[f"{folder}/"])
     st = Store(repo)
     with st.transaction(message="an entry") as tx:
         eid = tx.add({"title": "Elbow better", "date": "2026-10-02", "kind": "observation", "about": ["story/arm"]},
@@ -37,6 +37,11 @@ def rec(tmp_path, env):
     assert out == {"documents": 2, "anchors": 1}
     assert git(repo, "status", "--porcelain").strip() == ""  # one commit
     return {"repo": repo, "entry": eid}
+
+
+@pytest.fixture
+def rec(tmp_path, env):
+    return _record(tmp_path, env)
 
 
 def _lint(repo, capsys):
@@ -124,6 +129,14 @@ def test_a_deleted_linked_document_is_refused_until_its_new_home_is_recorded(rec
     from engram.cli import main
     main(["moved", "notes/visit.txt", "consults/visit-2026-09-30.md", "--repo", str(repo)])
     assert _lint(repo, capsys)[0] == 0
+
+
+def test_a_record_with_its_own_events_folder_anchors_its_links_and_refuses_a_deleted_linked_document(tmp_path, env, capsys):
+    repo = _record(tmp_path, env, "log")["repo"]
+    assert (repo / "log/docs.jsonl").exists() and not (repo / "events").exists()
+    git(repo, "rm", "-q", "notes/visit.txt")
+    code, err = _lint(repo, capsys)
+    assert code == 1 and "notes/visit.txt is deleted" in err
 
 
 def test_new_links_write_stable_ids_with_a_readable_hint(rec, capsys):

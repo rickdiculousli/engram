@@ -62,7 +62,7 @@ read: never a feature left off without a word.
 | `[ways.test] from` | the same, for test files |
 | `[ways.symptom] from` | the same, for recurring symptoms |
 | `[domain] name` | the domain's name, written on each entry |
-| `[domain] events_dir` | the folder of entry files and `links.jsonl` (`events`) |
+| `[domain] events_dir` | the folder of entry files, `links.jsonl`, the document registry `docs.jsonl` and the node list `_nodes.jsonl` (`events`) |
 | `[domain] commit` | `per-write`, every write committed, or `none` (`per-write`) |
 | `[domain] commit_message` | a write's commit message, with `{kind}` and `{date}` |
 | `[domain] push` | each commit is pushed to the record's remote |

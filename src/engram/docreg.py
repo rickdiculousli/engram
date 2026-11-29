@@ -229,7 +229,7 @@ def documents(root: Path) -> list[str]:
     root = Path(root).resolve()
     d = next((d for d in config.load().values() if d.repo and Path(d.repo).resolve() == root), None)
     if d is None:
-        d = config.Domain("record", root, exclude=["events/"])
+        d = config.Domain("record", root, exclude=[config.record(root).domain.events_dir + "/"])
     return [p.as_posix() for p in sections.files(d) if p.suffix in TEXT_EXT]
 
 
@@ -248,7 +248,7 @@ SKIP = ("session:", "link/")
 
 def ends(root: Path, links_text: str | None = None) -> list[tuple[str, str, str]]:
     """(link id, from|to, end) for every link of the record."""
-    p = Path(root) / "events" / "links.jsonl"
+    p = Path(root) / config.record(root).domain.events_dir / "links.jsonl"
     text = links_text if links_text is not None else (p.read_text() if p.exists() else "")
     out = []
     for line in text.splitlines():

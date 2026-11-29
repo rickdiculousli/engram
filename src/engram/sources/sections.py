@@ -88,7 +88,7 @@ def md_sections(text: str) -> list[tuple[list[str], str]]:
     return sections
 
 
-NODES = "events/_nodes.jsonl"  # the record's sections that aren't events, with their kind, milestone and `by`
+NODES = "_nodes.jsonl"  # in the events folder: the record's sections that aren't events, with their kind, milestone and `by`
 PAGES = {"stories/": "story", "complaints/": "complaint"}
 STORY_LIST = "The story"
 
@@ -104,8 +104,8 @@ def nodes(repo: Path) -> dict[str, dict]:
     out = {e.fm["ref"]: {"id": e.id, "by": str(e.fm.get("by", "")), "node": e.kind, "milestone": int(str(e.fm.get("milestone")) == "true"),
                          "stories": ",".join(a.split("/", 1)[1] for a in e.about if a.startswith("story/"))}
            for e in events if e.fm.get("ref") and e.kind not in ("link", "status")}
-    if (repo / NODES).exists():
-        for line in (repo / NODES).read_text().splitlines():
+    if (p := st.root / st.events_dir / NODES).exists():
+        for line in p.read_text().splitlines():
             if line.strip():
                 n = json.loads(line)
                 have = out.setdefault(n["ref"], {"by": n.get("by", ""), "node": n.get("node", ""), "milestone": int(bool(n.get("milestone"))),
@@ -114,10 +114,14 @@ def nodes(repo: Path) -> dict[str, dict]:
     return out
 
 
+def node_list(repo: Path) -> str:
+    return f"{config.record(repo).domain.events_dir}/{NODES}"
+
+
 def dead_nodes(repo: Path) -> tuple[list[str], list[str]]:
     """(rows kept, rows dropped) of the node list: a row whose section's file is gone (the clean house deleted the logs
     and pages it described) is dropped; the list was written once at migration and is never regenerated."""
-    p = repo / NODES
+    p = repo / node_list(repo)
     keep, drop = [], []
     for line in p.read_text().splitlines() if p.exists() else []:
         if not line.strip():
@@ -134,8 +138,8 @@ def prune_nodes(repo: Path, dry_run: bool = False) -> list[str]:
     if drop and not dry_run:
         st = Store(repo)
         with st.transaction(message=commitmsg.message("nodes", n=len(drop))) as tx:
-            (repo / NODES).write_text("".join(l + "\n" for l in keep))
-            tx.extra.append(NODES)
+            (repo / node_list(repo)).write_text("".join(l + "\n" for l in keep))
+            tx.extra.append(node_list(repo))
     return drop
 
 

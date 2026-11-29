@@ -969,15 +969,21 @@ def test_a_whole_file_is_its_own_sections_whatever_its_name_holds(tmp_path):
 def test_a_custom_events_folder_is_where_lint_and_the_document_registry_look(tmp_path, capsys):
     from engram import docreg
     from engram.cli import main
+    from engram.sources import sections
+    node = json.dumps({"ref": "plans/rehab.md#Plan", "node": "plan"}) + "\n"
     repo = make_repo(tmp_path / "r", {".engram/engram.toml": '[domain]\nname = "medical"\nevents_dir = "log"\n',
-                                      "log/2026/10/a.md": "---\nid: a\n---\n- a\n", "plans/rehab.md": "# Plan\n"})
+                                      "log/2026/10/a.md": "---\nid: a\n---\n- a\n", "plans/rehab.md": "# Plan\n",
+                                      "log/_nodes.jsonl": node})
+    assert sections.nodes(repo)["plans/rehab.md#Plan"]["node"] == "plan"
     doc = docreg.Registry(repo).doc_id("plans/rehab.md")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "ids")
     assert docreg.Registry.at(repo, "HEAD").path == {doc: "plans/rehab.md"}
     assert docreg.Registry(repo).path == {doc: "plans/rehab.md"}
     (repo / "log/2026/10/a.md").write_text("---\nid: a\n---\n- edited\n")
+    (repo / "log/_nodes.jsonl").write_text(node.replace('"plan"', '"symptom"'))  # the node list engram reads: rows only dropped
     git(repo, "add", "-A")
     with pytest.raises(SystemExit):
         main(["lint", "--staged", "--repo", str(repo)])
-    assert "log/2026/10/a.md" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "log/2026/10/a.md" in err and "log/_nodes.jsonl" in err

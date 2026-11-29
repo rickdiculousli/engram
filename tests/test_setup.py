@@ -519,6 +519,10 @@ def test_a_failing_hourly_job_is_one_line_at_the_start_of_a_session_in_any_folde
     assert anywhere(world["repo"], capsys) == ""  # a set-up repo's own check says it there, once
     assert hourly.session_start(world["payload"]).split("\n\n")[0] == line.strip()
     assert anywhere(world["repo"] / ".engram", capsys) == line  # a session in its subfolder runs no check of the repo's
+    (elsewhere / ".claude").mkdir()  # a clone of a repo set up on another box: its check's engram isn't on this one
+    gone = f"{world['tmp'] / 'other-box/bin/engram'} capture check  {setup.TAG}"
+    (elsewhere / ".claude/settings.json").write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": gone}]}]}}))
+    assert anywhere(elsewhere, capsys) == line
     assert hourly.run(ask=fake([], []), summaries=False, now=LATER)["error"] is None
     assert anywhere(elsewhere, capsys) == ""
 
@@ -542,13 +546,18 @@ def test_setup_puts_one_check_in_the_owners_settings_and_the_last_teardown_takes
     assert sp.read_text() == before
 
 
-def test_a_check_gone_from_the_owners_settings_or_an_old_one_is_put_back_by_the_hourly_run_and_a_session_start(world):
+def test_a_check_gone_from_the_owners_settings_or_an_old_one_is_put_back_by_the_hourly_run_a_release_and_a_session_start(world, capsys):
+    from engram.cli import main
     sp = owners_settings()
     conf = json.loads(sp.read_text())
     mine = {"hooks": [{"type": "command", "command": "echo mine"}]}
     sp.write_text(json.dumps({"hooks": {"SessionStart": [mine]}}))  # the owner's edit took it out
     out = hourly.run(ask=fake([], []), summaries=False, now=LATER)
     assert [r["what"] for r in out["repairs"]] == [f"the session-start check in {sp} is missing"]
+    assert json.loads(sp.read_text())["hooks"]["SessionStart"] == [mine, *conf["hooks"]["SessionStart"]]
+    sp.write_text(json.dumps({"hooks": {"SessionStart": [mine]}}))
+    main(["capture", "repair"])  # what a release runs, with the code it moved to
+    assert capsys.readouterr().out == f"repaired: the session-start check in {sp} is missing\n"
     assert json.loads(sp.read_text())["hooks"]["SessionStart"] == [mine, *conf["hooks"]["SessionStart"]]
     old = f"{shlex.join(setup.engram_cmd())} capture check --vault  {setup.TAG}"  # an older engram's
     sp.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": old}]}, mine]}}))

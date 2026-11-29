@@ -164,8 +164,10 @@ def _checks(conf: dict, event: str = "SessionStart") -> list[tuple[str, str]]:
 
 def hooked(folder: Path) -> bool:
     """Whether a session started in this folder runs a set-up repo's own session-start check, which says the line
-    itself: Claude Code reads a project's settings from the folder a session starts in, never one above it."""
-    return any(rest == HOOKS["SessionStart"] for _, rest in _checks(_read(_settings_path(folder))))
+    itself: Claude Code reads a project's settings from the folder a session starts in, never one above it, and a
+    check whose engram isn't on this box (a clone's, set up elsewhere) runs none."""
+    return any(rest == HOOKS["SessionStart"] and (prog == engram_cmd()[0] or code_of(prog))
+               for prog, rest in _checks(_read(_settings_path(folder))))
 
 
 def _without_ours(conf: dict) -> dict:

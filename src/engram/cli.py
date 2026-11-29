@@ -646,7 +646,7 @@ def cmd_capture(a):
         from engram import setup
         if why := setup.refused().get("job"):
             sys.exit(f"engram capture repair: the box's jobs are left alone: {why}")
-        done = setup.repair_jobs()
+        done = setup.repair_jobs() + setup.repair_user()
         for r in done:
             print(f"{'repaired' if r['ok'] else 'left' if r['ok'] is None else 'failed'}: {r['what']}"
                   + (f" ({r['error']})" if r["error"] else ""))
@@ -1075,7 +1075,8 @@ def main(argv=None):
     s.set_defaults(fn=cmd_wiki)
 
     s = sub.add_parser("capture", help="file what the owner says in a repo's sessions: run (the hourly job), check (the "
-                                       "session-start health check and repair), repair (the box's timed jobs put right, as a release does), status "
+                                       "session-start health check and repair), repair (the box's timed jobs and the check in your own settings put "
+                                       "right, as a release does), status "
                                        "(whether it's running), install (the "
                                        "hourly job on its own, for a vault whose summaries are on), uninstall (undoes install), "
                                        "refile <session-prefix>... (clear sessions' filed mark so the next run reads them "

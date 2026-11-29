@@ -95,8 +95,10 @@ def target(repo: Path) -> tuple[str, str]:
 
 def _change(worktree: Path, landing: bool = False) -> dict:
     """What a pass's worktree would land: its repo, branch and target, its one commit and its diff, what the owner would
-    be told, and a mark of the two that a review vouches for. Every byte of the diff counts, and its place in the file
-    doesn't, so a rebase that leaves it alone keeps the mark. More than one commit, or under a pass a path it may not
+    be told, and a mark of the two that a review vouches for. The diff is git's plumbing one, which no diff setting of
+    the box's shapes (an external tool, a text conversion, colour); the mark is its `git patch-id`, which counts its
+    lines, context and file names, and a binary file's blob ids, but not its place in the file, so a rebase that leaves
+    it alone keeps the mark. More than one commit, a diff patch-id finds no patch in, or under a pass a path it may not
     change, is refused here, before a review is paid for. For `land`, a commit the default branch has already, the
     remote's or the checkout's, comes back `taken`, from there: a landing cut short after one took it leaves it so."""
     repo = Path(_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
@@ -115,7 +117,7 @@ def _change(worktree: Path, landing: bool = False) -> dict:
     if on:
         return at | {"commit": commit, "taken": True}
     base = _git(worktree, "merge-base", ref, "HEAD")
-    diff = _git(worktree, "diff", "--no-renames", base, "HEAD", strip=False)
+    diff = _git(worktree, "diff-tree", "-p", "--full-index", base, "HEAD", strip=False)
     if not diff:
         sys.exit(f"engram refine: {branch} changes nothing")
     if len(commits := _git(worktree, "rev-list", f"{base}..HEAD").split()) != 1:
@@ -128,7 +130,9 @@ def _change(worktree: Path, landing: bool = False) -> dict:
                  f"approved one `blocked:` for a session to build")
     told = [l.split(":", 1)[1].strip() for l in _git(worktree, "log", "--format=%B", f"{base}..HEAD").splitlines()
             if l.startswith(f"{refine.TRAILER}: ")]
-    patch = _git(worktree, "patch-id", "--verbatim", stdin=diff).split(" ")[0]
+    if not (patch := _git(worktree, "patch-id", "--verbatim", stdin=diff).split(" ")[0]):
+        sys.exit(f"engram refine: git patch-id finds no patch in {branch}'s diff, so no review can vouch for it; "
+                 f"write it as a spec")
     mark = hashlib.sha256("\n".join([patch, *told]).encode(errors="surrogateescape")).hexdigest()
     return at | {"base": base, "commit": commits[0], "changes": changes, "diff": diff, "told": told, "patch": mark}
 

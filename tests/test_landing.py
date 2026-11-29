@@ -348,6 +348,48 @@ def test_a_diff_that_isnt_utf8_is_reviewed_and_lands(repo):
     assert "landed" in landing.land(w)
 
 
+@pytest.mark.parametrize("key", ["diff.external", "diff.txt.textconv", "color.ui"])
+def test_the_diff_a_review_reads_and_passes_is_the_commits_own_whatever_the_boxs_diff_settings(repo, key):
+    tool = repo.parent / "difftool"  # an owner's diff tool or text conversion: its own output, never a patch
+    tool.write_text("#!/bin/sh\necho a tool's own view\n")
+    tool.chmod(0o755)
+    (repo / ".git/info/attributes").write_text("*.txt diff=txt\n")
+    git(repo, "config", key, "always" if key == "color.ui" else str(tool))
+    w = change(repo)
+    run, calls = reviewer(PASS)
+    assert landing.review(w, runner=run)[0]
+    assert "\n-one\n+two\n" in calls[0]["prompt"]  # the change itself, as a patch
+    (w / "a.txt").write_text("three\n")
+    git(w, "commit", "-qa", "--amend", "--no-edit")  # the same line over another diff: no review saw it
+    with pytest.raises(SystemExit, match="no review passed"):
+        landing.land(w)
+
+
+def test_a_binary_files_review_holds_as_the_repos_short_ids_grow(repo):
+    w = repo.parent / "wt-bin"
+    git(repo, "worktree", "add", "-q", "-b", "refinement/2026-01-01-bin", str(w), "main")
+    (w / "b.bin").write_bytes(b"\x00\x01")
+    git(w, "add", "b.bin")
+    git(w, "commit", "-qm", "bin\n\nRefinement: none: a file")
+    assert landing.review(w, runner=reviewer(PASS)[0])[0]
+    git(repo, "config", "core.abbrev", "16")  # as git abbreviates ids longer once a repo has more objects
+    assert "landed" in landing.land(w)
+
+
+def test_a_diff_git_cant_give_a_patch_id_is_refused_before_a_review_is_paid_for(repo, monkeypatch):
+    bin_ = repo.parent / "old-git"  # a git whose patch-id finds no patch in this diff
+    bin_.mkdir()
+    (bin_ / "git").write_text(f'#!/bin/sh\nfor a; do [ "$a" = patch-id ] && {{ cat >/dev/null; exit 0; }}; done\n'
+                              f'exec {shutil.which("git")} "$@"\n')
+    (bin_ / "git").chmod(0o755)
+    w = change(repo)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    run, calls = reviewer(PASS)
+    with pytest.raises(SystemExit, match="git patch-id finds no patch in refinement/2026-01-01-tidy's diff"):
+        landing.review(w, runner=run)
+    assert not calls
+
+
 def test_apply_has_one_route_the_reviewed_build_and_the_weeks_pass_still_builds_approved_first(repo):
     from engram import cli
     with pytest.raises(SystemExit, match="builds the spec in this session"):

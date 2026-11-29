@@ -361,3 +361,20 @@ def test_a_line_the_filer_leaves_out_is_told_in_the_run_with_its_reason(inner):
     w.chat(1, upto=4)
     out = w.run(Model({"working": False, "left": [{"line": 1, "why": "tools"}]}))
     assert [d for d in out["dropped"] if d["line"] == 1 and d["why"] == "left out by the filer: tools"]
+
+
+def test_a_note_with_bad_front_matter_is_named_once_and_the_rest_of_the_area_still_refreshes(inner, capsys):
+    from engram.cli import main
+    w = inner()
+    w.chat(1, upto=40)
+    w.run(Model(chat1_note()))
+    bad = w.repo / "notes/2026/01/20260110-090000-note-beef.md"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_text("---\nid: 20260110-090000-note-beef\nabout: [theme/going-quiet\n---\n# A hand edit gone wrong\n")
+    out = ingest.record(D)
+    assert " failed" not in out and "ways in" in out and "summaries" in out
+    assert any(r["ref"].startswith("notes/") for r in search.search("chest tight", [D]))  # the good note still found
+    capsys.readouterr()
+    main(["health"])
+    told = [l for l in capsys.readouterr().out.splitlines() if "error" in l.lower()]
+    assert len(told) == 1 and "notes/2026/01/20260110-090000-note-beef.md" in told[0]

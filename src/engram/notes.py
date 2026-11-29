@@ -91,7 +91,7 @@ def read(root: Path | None) -> list[dict]:
     base = Path(root) / folder(root) if folder(root) else None
     out = []
     for p in sorted(base.rglob("*.md")) if base and base.exists() else []:
-        fm, body = frontmatter.split(p.read_text())
+        fm, body, _ = frontmatter.page(p.read_text())  # one whose front matter doesn't parse is named in health
         if fm and fm.get("id"):
             out.append({"fm": fm, "path": p.relative_to(root).as_posix(), "body": body})
     return sorted(out, key=lambda n: (str(n["fm"].get("date", "")), n["fm"]["id"]))

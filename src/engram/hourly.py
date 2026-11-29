@@ -188,7 +188,7 @@ def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, s
         if summaries and not dry_run:
             # without raw transcripts in the index, a session is searchable through its summary
             for d in [*repos, *(n for n, v in config.load().items() if v.summaries and n not in repos)]:
-                if stopped := summarize.run(d)["stopped"]:
+                if stopped := summarize.run(d, held=_unfiled(d, repos.get(d), now))["stopped"]:
                     _error(out, f"summaries {d} stopped: {stopped}")
                 else:
                     summed.add(d)
@@ -201,6 +201,12 @@ def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, s
     if not dry_run:
         for cid in relink.pending():  # a theory change whose background re-check never ran
             _step(out, f"relink {cid}", "relink", lambda: relink.run(cid, force=True))
+
+
+def _unfiled(d: str, root: Path | None, now: datetime | None) -> set[str]:
+    """In a repo with notes, the sessions still due once the run's filing is done (a note refused once, a filing that
+    failed): their summaries wait for a later run, as their note would take those lines."""
+    return {p.stem for p in due(d, now, root)} if root and config.record(root).notes else set()
 
 
 def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | None):

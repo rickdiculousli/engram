@@ -261,7 +261,7 @@ def test_a_run_that_fails_part_way_leaves_the_pages_shown_as_they_were(garden, m
     assert len(shown) == 2
     (v / ".obsidian/app.json").write_text(json.dumps({"newLinkFormat": "absolute"}))  # a good run would write every page again
     if fails == "summaries":
-        monkeypatch.setattr(hourly.summarize, "run", lambda d: {"stopped": "the model is unavailable"})
+        monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"stopped": "the model is unavailable"})
     elif fails == "read":
         monkeypatch.setattr(hourly.ingest, "record", lambda d: f"{d}: sections failed: disk")
     else:

@@ -233,6 +233,29 @@ def test_engram_summarize_stopped_by_an_outage_makes_what_it_summarized_before_i
     assert any(h["ref"] == "summary:m1" for h in search.search("knee", ["medical"], limit=5))
 
 
+def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summaries(world, monkeypatch):
+    root = world["root"]
+    monkeypatch.setattr(sessions, "ROOT", root)
+    for project, stem in (("-Users-x-repos-health-notes", "m1"), ("-Users-x-repos-portfolio", "i1")):
+        p = write_session(root, project, stem, [turn("user", "my knee is 6/10 since Tuesday, worse than 2026-10-01"), reply("Ice tonight.")])
+        os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
+    sessions.ingest(world["doms"], root)
+    toml = config.load()["investments"].repo / ".engram/engram.toml"
+    toml.parent.mkdir()
+    toml.write_text("[sessions]\npaws = 20\n")  # a key engram doesn't read
+
+    def fake(prompt, model):
+        out = json.loads(json.dumps(GOOD))
+        line = int(prompt.split("<<<\n[L")[1].split(" ")[0])
+        out["claims"], out["decisions"], out["filed"] = out["claims"][:1], [], []
+        for item in out["claims"] + out["reported"] + out["complaints"] + out["tenor"]["quotes"]:
+            item["line"] = line
+        return json.dumps(out), 0.001
+    monkeypatch.setattr(summarize, "_claude", fake)
+    assert summarize.run()["summarized"] == 1
+    assert [p.stem for p in data_path("summaries").glob("*/*.json")] == ["m1"]
+
+
 def test_engram_summarize_stopped_by_an_outage_says_so_in_one_line_when_indexing_fails_too(world, monkeypatch):
     from engram import cli
     def raises(error):

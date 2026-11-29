@@ -1439,7 +1439,7 @@ def test_a_run_longer_than_three_hours_isnt_read_as_a_stalled_job(world, monkeyp
 
 
 def test_a_summaries_run_that_stops_is_the_runs_error(world, monkeypatch):
-    monkeypatch.setattr(hourly.summarize, "run", lambda d: {"summarized": 0, "stopped": "out of quota"})
+    monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "out of quota"})
     out = hourly.run(ask=fake([], []), now=LATER)
     assert "out of quota" in out["error"]
 
@@ -1823,7 +1823,7 @@ def test_a_domain_engram_only_reads_has_its_summaries_kept_current_and_nothing_f
     env["set_repo"]("desk", other, pack=None, summaries=True)
     env["set_repo"]("quiet", make_repo(world["tmp"] / "repos/quiet", {"a.md": "a"}), pack=None)
     got = []
-    monkeypatch.setattr(hourly.summarize, "run", lambda d: got.append(d) or {"stopped": None})
+    monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: got.append(d) or {"stopped": None})
     out = hourly.run(ask=fake([], []), now=LATER)
     assert out["error"] is None and got == ["medical", "desk"]  # the set-up repo, then the one that asks; never the rest
     with contextlib.closing(capture.db()) as c:

@@ -41,7 +41,8 @@ SEGMENT_MODEL, SEGMENT_EFFORT = "claude-opus-5-5", "low"
 SECOND_PASS = True
 READ = 300000  # characters of cleaned conversation one call reads, with room for the prompt and the second pass
 CLIP = 20000  # either side of a turn longer than this keeps its head and tail
-IDLE = timedelta(hours=2)  # a session written to more recently than this may still be going
+IDLE = timedelta(hours=2)  # a session written to more recently than this may still be going; in a repo with a longer
+# `[sessions] pause`, the pause, which the filer waits too, so a working session is filed before it's read
 SYSTEM = "You turn conversation transcripts into strict JSON summaries. Reply with JSON only."
 RELAYED = r"^(own|{owner_id}|clinician:.+|other:.+)$"
 CLAIM_ACTS = {"report", "finding", "analysis", "advice", "plan"}  # record and question items are moved out by characterize()
@@ -739,20 +740,22 @@ def _settled(path: Path, domain: str) -> bool:
         _versions(stored) == {"segment": segment_version(domain), "stitch": STITCH_VERSION}
 
 
-def known_sessions(domain: str | None = None, stems: list[str] | None = None) -> list[tuple[Path, str]]:
-    """Main sessions filed into a domain; subagents are skipped, since their outcome is in the parent session. Naming
-    a session reads it whatever its state."""
+def known_sessions(domain: str | None = None, stems: list[str] | None = None, skip: set[str] = frozenset()) -> list[tuple[Path, str]]:
+    """Main sessions filed into a domain, but for the domains in `skip`, whose record isn't read; subagents are
+    skipped, since their outcome is in the parent session. Naming a session reads it whatever its state."""
     st = sqlite3.connect(data_path("sessions-state.sqlite"), timeout=30)
-    doms = list(config.load())
+    doms = config.load()
     rows = st.execute(f"SELECT path, domain, gone FROM file WHERE domain IN ({', '.join('?' * len(doms))}) "
-                      "AND path NOT LIKE '%/subagents/%' ORDER BY path", doms).fetchall()
+                      "AND path NOT LIKE '%/subagents/%' ORDER BY path", list(doms)).fetchall()
     st.close()
-    out = []
+    out, wait = [], {}
     for path, dom, gone in rows:
         p = Path(path)
-        if domain and dom != domain or stems and p.stem not in stems:
+        if dom in skip or domain and dom != domain or stems and p.stem not in stems:
             continue
-        if not gone and p.exists() and datetime.now().timestamp() - p.stat().st_mtime < IDLE.total_seconds():
+        if dom not in wait:
+            wait[dom] = max(IDLE, notes.pause(doms[dom].repo) or IDLE)
+        if not gone and p.exists() and datetime.now().timestamp() - p.stat().st_mtime < wait[dom].total_seconds():
             continue
         if not stems and not p.exists() and _settled(p, dom):
             continue
@@ -853,15 +856,16 @@ def summarize_session(pl: dict, vocab: set[str]) -> dict:
 
 
 def run(domain: str | None = None, stems: list[str] | None = None, limit: int | None = None, workers: int = 4,
-        sample: int | None = None, seed: str = "") -> dict:
-    """Summarize every session whose stored summary is missing or out of date. A failed call stops the run;
-    the sessions finished before it are kept, and the next run picks up the rest. An outage, once the run has
-    stopped, is raised, for its caller to stop too."""
+        sample: int | None = None, seed: str = "", held: set[str] = frozenset()) -> dict:
+    """Summarize every session whose stored summary is missing or out of date, but for the sessions `held` (the
+    hourly run's, which its filer didn't file to their end). A failed call stops the run; the sessions finished
+    before it are kept, and the next run picks up the rest. An outage, once the run has stopped, is raised, for its
+    caller to stop too."""
     vocab = vocabulary()
     doms = config.load()
     broken = {d for d in doms if pack.problem(d)}  # without its pack a domain's rules are missing: its sessions wait
     unasked = {n for n, d in doms.items() if vault.unasked(d)}  # a vault's owner turns summaries on; until then none is made
-    todo = [x for x in known_sessions(domain, stems) if x[1] not in broken | unasked]
+    todo = [x for x in known_sessions(domain, stems, broken | unasked) if x[0].stem not in held]
     if sample:
         todo = sorted(todo, key=lambda x: _sha(seed + x[0].stem))
     counts = {"summarized": 0, "current": 0, "flagged": 0, "stopped": None}

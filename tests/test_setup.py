@@ -301,7 +301,7 @@ def test_on_linux_a_job_whose_run_is_going_is_still_put_right(world, monkeypatch
 def test_the_hourly_job_failing_is_said_only_once_three_runs_in_a_row_have_failed(world, monkeypatch):
     plist = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist"
     os.utime(plist, (LATER.timestamp() - 3600,) * 2)  # installed an hour before
-    monkeypatch.setattr(hourly.summarize, "run", lambda d: {"summarized": 0, "stopped": "out of quota"})
+    monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "out of quota"})
     for _ in range(hourly.FAILS - 1):
         assert "out of quota" in hourly.run(ask=fake([], []), now=LATER)["error"]
         assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # the next run retries it
@@ -325,7 +325,7 @@ def asleep(world, monkeypatch, hours: float):
 def test_one_failed_run_after_a_night_asleep_isnt_a_failing_job(world, monkeypatch):
     woke = asleep(world, monkeypatch, 8)
     monkeypatch.setattr(hourly.jobs, "up_since", lambda: woke - timedelta(minutes=2))
-    monkeypatch.setattr(hourly.summarize, "run", lambda d: {"summarized": 0, "stopped": "offline"})
+    monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "offline"})
     assert "offline" in hourly.run(ask=fake([], []), now=woke)["error"]  # the run missed asleep, on wake
     assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # the next run retries it
 
@@ -387,7 +387,7 @@ def another_area(world, env, **more):
 def test_runs_failing_in_an_area_never_opened_are_said_at_a_session_start_in_another(world, env, monkeypatch):
     another_area(world, env)
     os.utime(world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist", (LATER.timestamp() - 3600,) * 2)
-    monkeypatch.setattr(hourly.summarize, "run", lambda d: {"summarized": 0, "stopped": "out of quota" if d == "inner" else None})
+    monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "out of quota" if d == "inner" else None})
     for _ in range(hourly.FAILS - 1):
         assert "summaries inner stopped" in hourly.run(ask=fake([], []), now=LATER)["error"]
         assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # medical's session; the next run retries

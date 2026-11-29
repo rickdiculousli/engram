@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import subprocess
+import time
 from datetime import timedelta
 
 import pytest
@@ -493,5 +494,31 @@ def test_a_session_its_note_holds_is_filed_before_the_summaries_run_so_it_is_nev
     os.utime(path, (path.stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
     read = []
     monkeypatch.setattr(summarize, "_claude", lambda prompt, model: read.append(prompt) or ("{}", 0.0))
+    hourly.run(ask=Model(chat1_note()), now=LATER)
+    assert one_note(w) and not read  # paid for once, as its note
+
+
+def test_a_session_in_a_repo_whose_pause_is_over_two_hours_is_never_summarized_before_its_note(inner, monkeypatch):
+    from engram import capture
+    w = inner(toml=(SAMPLE / ".engram/engram.toml").read_text().replace("pause = 20", "pause = 180"))
+    path = w.chat(1, upto=40)
+    read = []
+    monkeypatch.setattr(summarize, "_claude", lambda prompt, model: read.append(prompt) or ("{}", 0.0))
+    for idle in (2.5, 3.5):  # one hourly run inside the summaries' two hours to the pause's three, one past both
+        os.utime(path, (time.time() - idle * 3600,) * 2)
+        hourly.run(ask=Model(chat1_note()), now=capture.last_message(path) + timedelta(hours=idle))
+        assert not read, idle
+    assert one_note(w)  # paid for once, as its note
+
+
+def test_a_session_whose_note_is_refused_once_is_not_summarized_until_a_later_run_files_it(inner, monkeypatch):
+    w = inner()
+    path = w.chat(1, upto=40)
+    os.utime(path, (path.stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
+    read = []
+    monkeypatch.setattr(summarize, "_claude", lambda prompt, model: read.append(prompt) or ("{}", 0.0))
+    made_up = {**said(1, "chest. tight."), "quote": "words he never typed"}  # a line in no one's words refuses the note
+    hourly.run(ask=Model(note(what_you_brought=[made_up])), now=LATER)
+    assert not w.notes() and not read  # refused once: the next run asks for its note again
     hourly.run(ask=Model(chat1_note()), now=LATER)
     assert one_note(w) and not read  # paid for once, as its note

@@ -112,7 +112,7 @@ read: never a feature left off without a word.
 | `[refine] paused` | the weekly pass skips the repo |
 | `[sessions] start` | the record's first day: what was typed before it is never filed, summarized or quoted |
 | `[sessions] exclude` | chats, by id, that aren't record |
-| `[sessions] pause` | minutes: a silence this long ends a session, and a chat is saved once it's this old |
+| `[sessions] pause` | minutes: a silence this long ends a session, and a chat is saved once it's this old, and summarized then when that's over two hours |
 | `[notes] folder` | where a working session's note goes ([technical](technical.md#notes)); `[notes]` needs it, its sections, `[sessions] pause` and the pack's `note` words |
 | `[notes] line_words` | past this, a line of the guide's is kept by its opening words (40) |
 | `[notes] stopped` | the section a chat starts with |

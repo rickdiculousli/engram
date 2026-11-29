@@ -5,13 +5,14 @@ import time
 
 import pytest
 
-from conftest import git, make_repo, health
-from engram import config, evalset, search, usage
+from conftest import NOTES_PACK, git, make_repo, health
+from engram import config, evalset, ingest, search, usage
 from engram.cli import main
 from engram.index import open_index
 from engram.paths import index_path
 from engram.scope import resolve
 from engram.sources import sections
+from engram.store import Store
 
 
 RECORD = textwrap.dedent("""\
@@ -138,9 +139,51 @@ def test_jsonl_rows_are_records(medical):
 @pytest.mark.fast
 def test_ingest_twice_changes_nothing(medical, env):
     idx = open_index(index_path("medical"))
-    again = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"])[0])
+    again = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"], Store(medical))[0])
     idx.close()
     assert again["added"] == again["changed"] == again["removed"] == 0
+
+
+CURRENT = """
+from engram.pack import Current
+pack.current = Current(entity_kind="med-change", entity_prefix="med", detail="dose", statuses=("taking", "stopped"),
+                       group="medications", sections=("medications", "stopped"))
+"""
+
+
+@pytest.fixture
+def entries(env):
+    """A record whose entries are indexed as themselves, with where things stand and ways in drawn from them."""
+    (env["tmp"] / "pack").mkdir()
+    (env["tmp"] / "pack/__init__.py").write_text((NOTES_PACK / "__init__.py").read_text() + CURRENT)
+    toml = ('[domain]\nname = "medical"\nevents_dir = "events"\n[index]\nevents = true\nexclude = ["events/"]\n'
+            '[about]\nprefixes = ["series", "story"]\n[ways.treatment]\nentities = "med-change"\nseries_about = true\n')
+    repo = make_repo(env["tmp"] / "med", {".engram/engram.toml": toml, "notes/plan.md": "# Plan\n\nWalk daily.\n"})
+    st = Store(repo)
+    with st.transaction():
+        a = st.add({"kind": "med-change", "entity": "Med X", "status": "taking", "date": "2026-03-01",
+                    "about": ["series/meds"], "title": "Med X"}, "- dose: 10mg")
+        b = st.add({"kind": "observation", "title": "Knee better on Med X", "date": "2026-03-09",
+                    "about": ["story/knee", "series/walks"]}, "- the knee is better")
+        st.add({"kind": "link", "from": a.id, "to": b.id, "family": "timeline", "rel": "led-to", "about": ["story/knee"]}, "")
+    env["set_repo"]("medical", repo, pack=env["tmp"] / "pack")
+    return repo
+
+
+def test_a_refresh_reads_each_entry_and_the_links_once(entries, monkeypatch):
+    """Every step of a read (the entries' rows, where things stand, the story links, the ways in) works from one read
+    of the record's entries and links."""
+    import pathlib
+    reads, read_text = [], pathlib.Path.read_text
+
+    def counted(self, *a, **k):
+        if self.is_relative_to(entries / "events"):
+            reads.append(self.relative_to(entries).as_posix())
+        return read_text(self, *a, **k)
+    monkeypatch.setattr(pathlib.Path, "read_text", counted)
+    out = ingest.record("medical")
+    assert "failed" not in out and "where things stand 1" in out and "story links 1" in out
+    assert sorted(reads) == sorted(set(reads)) and "events/links.jsonl" in reads and len(reads) == 3  # two entries, the links
 
 
 @pytest.mark.fast
@@ -148,7 +191,7 @@ def test_ingest_tracks_edits_and_removals(medical):
     (medical / "log.md").write_text(RECORD.replace("HbA1c 5.4%", "HbA1c 5.6%"))
     (medical / "notes/plan.md").unlink()
     idx = open_index(index_path("medical"))
-    s = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"])[0])
+    s = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"], Store(medical))[0])
     idx.close()
     assert (s["changed"], s["removed"]) == (1, 1)
     assert "5.6%" in search.search("HbA1c", ["medical"])[0]["snip"]

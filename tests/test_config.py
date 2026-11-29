@@ -218,7 +218,7 @@ def test_a_theory_kind_with_several_file_patterns_links_to_each(env, garden):
         st.add({"title": "bears on", "date": "2026-10-01", "kind": "link", "about": [], "from": "diary.md#Frost", "to": "bed/north",
                 "family": "evidence", "rel": "strengthens"}, "")
     refs = ["beds/north.md#Soil", "plans/north.md#Next year", "beds/south.md#Soil"]
-    to = {l[1] for l in storygraph.links(config.load()["garden"], refs)}
+    to = {l[1] for l in storygraph.links(config.load()["garden"], st, refs)}
     assert to == {"beds/north.md#Soil", "plans/north.md#Next year"}
 
 

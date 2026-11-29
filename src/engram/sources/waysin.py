@@ -60,7 +60,7 @@ def entity_phrases(entity: str, whole: bool = False) -> list[str]:
     return _phrases(brand, generic.split(",")[0], first)
 
 
-def _keys(d: Domain, conf: config.Record, docs: list[tuple]) -> dict[tuple[str, str], dict]:
+def _keys(d: Domain, conf: config.Record, docs: list[tuple], st) -> dict[tuple[str, str], dict]:
     """(kind, key) -> {phrases, refs}: what names each way in, and the records it lights before mentions."""
     from engram import pack
     repo, ways, out = d.repo, conf.ways, {}
@@ -86,14 +86,12 @@ def _keys(d: Domain, conf: config.Record, docs: list[tuple]) -> dict[tuple[str, 
                 entity = json.loads(line).get("entity", "")
                 add("treatment", called(entity), entity_phrases(entity, whole), [f"{f}:{n}"])
     if t.entities:  # entries naming a medication (a med-change's entity), once log pages are gone
-        from engram.store import Store
-        for e in Store(repo).events(kind=t.entities):
+        for e in st.events(kind=t.entities):
             entity = str(e.fm.get("entity", ""))
             if entity:
                 add("treatment", called(entity), entity_phrases(entity, whole), [e.id])
     if t.series_about:  # a treatment series: every entry about it
-        from engram.store import Store
-        for e in Store(repo).events():
+        for e in st.events():
             for a in e.about:
                 if a.startswith("series/") and not a.split("/", 1)[1].startswith("_") and a != "series/meds" and e.kind != "link":
                     name = a.split("/", 1)[1].replace("-", " ")
@@ -129,21 +127,20 @@ def _keys(d: Domain, conf: config.Record, docs: list[tuple]) -> dict[tuple[str, 
     return out
 
 
-def sync(idx, d: Domain, conf: config.Record, more: list = ()) -> int:
+def sync(idx, d: Domain, conf: config.Record, st, more: list = ()) -> int:
     """Rebuild the ways in: their phrases, and every record each lights, mentions included. `more` are the ways a pack's
-    readers open (engram.pack.Way)."""
+    readers open (engram.pack.Way); `st` is the refresh's read of the record's entries."""
     db = idx.db
     db.executescript(SCHEMA)
     docs = [(r, t, a) for r, t, a in db.execute("SELECT DISTINCT coalesce(parent, ref), title, author FROM doc")]
-    keys = _keys(d, conf, docs)
+    keys = _keys(d, conf, docs, st)
     for w in more:
         k = keys.setdefault((w.kind, w.key), {"phrases": [], "refs": set(), "roles": []})
         said = [p.lower() for p in w.phrases] if w.kind == "tag" else _phrases(*w.phrases)  # a tag the owner asks by, however short
         k["phrases"] += [p for p in said if p not in k["phrases"]]
         k["refs"] |= set(w.refs)
     if made := threads.creatable(conf):  # a created thread by any of its names, however long: what's on it
-        from engram.store import Store
-        for t, said in threads.Threads(Store(d.repo).events(), made).names.items():
+        for t, said in threads.Threads(st.events(), made).names.items():
             k = keys.setdefault(("thread", t), {"phrases": [], "refs": set(), "roles": []})
             k["phrases"] += [p for p in dict.fromkeys(" ".join(x.lower().split()) for x in said) if p not in k["phrases"]]
             k["refs"] |= {r for (r,) in db.execute("SELECT ref FROM on_story WHERE story = ?", (t,))}

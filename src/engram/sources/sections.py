@@ -97,13 +97,11 @@ PAGES = {"stories/": "story", "complaints/": "complaint"}
 STORY_LIST = "The story"
 
 
-def nodes(repo: Path) -> dict[str, dict]:
+def nodes(st) -> dict[str, dict]:
     """ref → {by, node, milestone, stories} for each section on a story: from the event it renders, or from the node list
     for sections that aren't events. Search shows `by` beside a hit, and lenses weigh `node` and `milestone`."""
-    if not record_toml(repo).exists():
+    if not record_toml(st.root).exists():
         return {}
-    from engram.store import Store
-    st = Store(repo)
     events = [] if st.config.index.events else st.events()  # entries indexed as themselves
     out = {e.fm["ref"]: {"id": e.id, "by": str(e.fm.get("by", "")), "node": e.kind, "milestone": int(str(e.fm.get("milestone")) == "true"),
                          "stories": ",".join(a.split("/", 1)[1] for a in e.about if a.startswith("story/"))}
@@ -146,11 +144,9 @@ def prune_nodes(repo: Path, dry_run: bool = False) -> list[str]:
     return drop
 
 
-def _noted(d: Domain) -> dict[str, dict]:
+def _noted(d: Domain, st) -> dict[str, dict]:
     """Each note's path -> its day and the threads it's on (`engram.threads`), from its front matter."""
     from engram import threads
-    from engram.store import Store
-    st = Store(d.repo)
     on = threads.Threads(st.events(), threads.creatable(st.config))
     out = {}
     for n in notes.read(d.repo):
@@ -161,15 +157,15 @@ def _noted(d: Domain) -> dict[str, dict]:
     return out
 
 
-def docs_for(d: Domain) -> tuple[list[Doc], list[str]]:
+def docs_for(d: Domain, st) -> tuple[list[Doc], list[str]]:
     """The record's files as rows, and a line for each page left out because its front matter doesn't parse (the
-    rest is read all the same)."""
+    rest is read all the same). `st` is the refresh's read of the record's entries (`engram.store.Store`)."""
     out: list[Doc] = []
     skipped: list[str] = []
-    attrs = nodes(d.repo)
+    attrs = nodes(st)
     folders = config.record(d.repo).index.spines
     whole = f"{notes.folder(d.repo)}/" if notes.folder(d.repo) else ""  # a note is one record, read whole
-    held = _noted(d) if whole else {}
+    held = _noted(d, st) if whole else {}
     bare = vault.is_vault(d.repo)
     for rel in files(d):
         text = (d.repo / rel).read_text(errors="replace")

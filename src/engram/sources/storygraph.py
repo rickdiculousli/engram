@@ -39,7 +39,7 @@ def node_refs(node: str, patterns: dict[str, tuple[str, ...]], refs: list[str]) 
     return [r for r in refs if any(fnmatchcase(r, p) for p in pats)]
 
 
-def links(d: Domain, refs: list[str] = (), first: dict[str, str] | None = None) -> list[tuple]:
+def links(d: Domain, st: Store, refs: list[str] = (), first: dict[str, str] | None = None) -> list[tuple]:
     """(from_ref, to_ref, family, rel, story, link id, note) for every timeline and evidence link; the note is the
     first line of the link's body, which a flag (`supersedes`) uses to say what changed.
 
@@ -49,7 +49,6 @@ def links(d: Domain, refs: list[str] = (), first: dict[str, str] | None = None) 
     if not d.repo or not record_toml(d.repo).exists():
         return []
     from engram.docreg import Registry
-    st = Store(d.repo)
     reg = Registry(Path(d.repo))
     patterns = st.config.nodes
     by_id = {e.id: e for e in st.events()}
@@ -97,12 +96,12 @@ def links(d: Domain, refs: list[str] = (), first: dict[str, str] | None = None) 
     return out
 
 
-def sync(idx, d: Domain) -> int:
+def sync(idx, d: Domain, st: Store) -> int:
     refs = [r[0] for r in idx.db.execute("SELECT DISTINCT coalesce(parent, ref) FROM doc WHERE class = 'section'")]
     first = {}
     for (r,) in idx.db.execute("SELECT coalesce(parent, ref) FROM doc WHERE class = 'section' ORDER BY rowid"):
         first.setdefault(r.split("#", 1)[0], r)
-    rows = links(d, refs, first)
+    rows = links(d, st, refs, first)
     with idx.db:
         idx.db.execute(f"DELETE FROM link WHERE family IN {FAMILIES}")
         idx.db.executemany("INSERT INTO link (from_ref, to_ref, family, rel, story, event, note) VALUES (?, ?, ?, ?, ?, ?, ?)", rows)

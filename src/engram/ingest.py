@@ -15,6 +15,7 @@ from engram import config, dates, search, summarize
 from engram.index import open_index
 from engram.paths import data_dir, data_path, index_path
 from engram.sources import events, said, sections, sessions, storygraph, vault, waysin
+from engram.store import Store
 
 STALE = timedelta(minutes=15)  # how long a pack's own sources, which git doesn't show changing, go between reads
 UNREAD = "front matter"  # the source name health shows the pages a read skipped under
@@ -109,7 +110,8 @@ def _record(domain: str, derived: bool) -> str:
     seen = state(d)  # before the read, so a change that lands during it is read next time
     idx = open_index(index_path(domain))
     try:
-        docs, skipped = sections.docs_for(d)
+        st = Store(d.repo)  # the record's entries and links, read once and shared by every step below
+        docs, skipped = sections.docs_for(d, st)
         is_vault = vault.is_vault(d.repo)
         docs, vlinks, vways, vstats = vault.read(d.repo, docs, vault.Reading(vault.load_map(domain)[0])) if is_vault else (docs, [], [], None)
         out = f"{domain}: {sections.SOURCE} {idx.sync_source(sections.SOURCE, docs)}"
@@ -120,22 +122,22 @@ def _record(domain: str, derived: bool) -> str:
             out += f"; {len(skipped)} pages skipped, their front matter unreadable"
         conf = search.repo_conf(domain)
         if conf.index.events:  # a record without rendered log pages: its entries straight from their events
-            out += f"; entries {idx.sync_source(events.SOURCE, events.docs_for(d))['rows']}"
+            out += f"; entries {idx.sync_source(events.SOURCE, events.docs_for(d, st))['rows']}"
             from engram import now
             if why := pack.problem(domain):  # the picture as last indexed stays until the pack loads again
                 out += f"; where things stand kept as last indexed (its pack didn't load: {why})"
             else:
-                out += f"; where things stand {idx.sync_source(now.SOURCE, now.docs_for(d.repo))['rows']}"
+                out += f"; where things stand {idx.sync_source(now.SOURCE, now.docs_for(d.repo, st=st))['rows']}"
         elif idx.db.execute("SELECT 1 FROM doc WHERE source = ? LIMIT 1", (events.SOURCE,)).fetchone():
             idx.sync_source(events.SOURCE, [])
         p = pack.load(domain)
         lines, ways = read_pack(idx, domain, [n for n in p.read if n not in p.on_request])
         out += "".join(f"; {l}" for l in lines)
-        out += f"; story links {storygraph.sync(idx, d)}"
+        out += f"; story links {storygraph.sync(idx, d, st)}"
         if is_vault:
             vault.sync_links(idx, vlinks)
             out += f"; vault {vstats}"
-        out += f"; ways in {waysin.sync(idx, d, conf, ways + vways)}"
+        out += f"; ways in {waysin.sync(idx, d, conf, st, ways + vways)}"
         if derived:
             out += f"; said in sessions {idx.sync_source(said.SOURCE, said.docs_for(domain))['rows']}"
             from engram.sources import place

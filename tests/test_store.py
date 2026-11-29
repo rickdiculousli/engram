@@ -1117,7 +1117,7 @@ def test_a_custom_events_folder_is_where_lint_and_the_document_registry_look(tmp
     repo = make_repo(tmp_path / "r", {".engram/engram.toml": '[domain]\nname = "medical"\nevents_dir = "log"\n',
                                       "log/2026/10/a.md": "---\nid: a\n---\n- a\n", "plans/rehab.md": "# Plan\n",
                                       "log/_nodes.jsonl": node})
-    assert sections.nodes(repo)["plans/rehab.md#Plan"]["node"] == "plan"
+    assert sections.nodes(Store(repo))["plans/rehab.md#Plan"]["node"] == "plan"
     doc = docreg.Registry(repo).doc_id("plans/rehab.md")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "ids")

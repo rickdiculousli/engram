@@ -13,6 +13,7 @@ from engram import cli, config, hourly, ingest, refine, rewire, search, setup, t
 from engram.index import open_index
 from engram.paths import index_path, vault_map
 from engram.sources import sections, vault
+from engram.store import Store
 from test_rewire import said, session
 
 FIXTURE = Path(__file__).parent / "vault"
@@ -173,7 +174,7 @@ def test_a_record_repo_with_obsidian_added_reads_exactly_as_before(env):
     (repo / ".obsidian/templates.json").write_text('{"folder": "notes"}')
     assert not vault.is_vault(repo) and everything() == before
     again = open_index(index_path("rec"))
-    assert again.sync_source(sections.SOURCE, sections.docs_for(config.load()["rec"])[0])["changed"] == 0  # an index already built stays
+    assert again.sync_source(sections.SOURCE, sections.docs_for(config.load()["rec"], Store(repo))[0])["changed"] == 0  # an index already built stays
 
 
 # 4. Pointed at, never a record

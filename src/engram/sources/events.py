@@ -75,10 +75,8 @@ def inherited(events):
     return of
 
 
-def docs_for(d: Domain) -> list[Doc]:
-    from engram.store import Store
+def docs_for(d: Domain, st) -> list[Doc]:
     from engram import threads
-    st = Store(d.repo)
     out: list[Doc] = []
     inherit = inherited(st.events())
     on = threads.Threads(st.events(), threads.creatable(st.config))

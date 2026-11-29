@@ -269,10 +269,11 @@ def _chain(st: Store, today: date | None = None) -> list[Current]:
     return out
 
 
-def build(repo: Path, today: date | None = None) -> dict[str, list[Current]]:
-    """Sections of where things stand, as the pack names them, then stopped."""
+def build(repo: Path, today: date | None = None, st: Store | None = None) -> dict[str, list[Current]]:
+    """Sections of where things stand, as the pack names them, then stopped; from `st`, a read of the record's entries
+    already made, when given."""
     today = today or date.today()
-    st = Store(repo)
+    st = st or Store(repo)
     cur = spec(st)
     sections: dict[str, list[Current]] = {}
     for c in _chain(st, today):
@@ -481,12 +482,12 @@ def standing(repo: Path) -> dict[str, str | None]:
     return _STANDING["lines"]
 
 
-def docs_for(repo: Path, today: date | None = None) -> list[Doc]:
+def docs_for(repo: Path, today: date | None = None, st: Store | None = None) -> list[Doc]:
     """One row per thing, so a search about the present finds where it stands."""
     out = []
     cur = pack.for_repo(repo).current
     begun = _begun(cur)
-    for section, items in build(repo, today).items():
+    for section, items in build(repo, today, st).items():
         for c in items:
             why = f" Why: {c.reason}" if c.reason else ""
             when = since_text(c) if c.status in cur.ongoing and c.group not in begun else f"{c.when or ''}" + (

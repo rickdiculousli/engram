@@ -173,7 +173,7 @@ def test_a_document_the_refresh_cant_read_is_passed_and_a_failed_refresh_stops_t
     git(repo, "commit", "-q", "-m", "not read")
     at = mark()
     with monkeypatch.context() as m:
-        m.setattr("engram.sources.sections.docs_for", lambda d: 1 / 0)
+        m.setattr("engram.sources.sections.docs_for", lambda d, st: 1 / 0)
         out = narrow.run("medical", repo, never)
     assert "ZeroDivisionError" in out["error"] and mark() == at  # the refresh could still read them: the mark waits
     out = narrow.run("medical", repo, never)

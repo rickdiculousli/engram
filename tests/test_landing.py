@@ -714,9 +714,12 @@ def test_the_same_change_in_two_repos_is_on_the_page_for_each_and_unreviewed_in_
 
 
 @pytest.mark.parametrize("then", ["the owner amends theirs", "someone else pushes", "the owner resets to the remote's",
-                                  "someone else rewrites the remote's"])
+                                  "someone else rewrites the remote's", "someone else drops what the owner pushed"])
 def test_a_pass_whose_default_branch_moved_under_it_is_told_to_replay_only_its_own_commit(repo, then):
     remote = repo.parent / "origin.git"
+    if then == "someone else drops what the owner pushed":  # so both reflogs give a fork: the newer is the pass's own
+        git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's, pushed")
+        git(repo, "push", "-q", "origin", "main")
     if then == "someone else rewrites the remote's":  # the checkout behind: the pass branches from the remote's main
         push_theirs(remote)
         landing.target(repo)
@@ -737,9 +740,15 @@ def test_a_pass_whose_default_branch_moved_under_it_is_told_to_replay_only_its_o
         push_theirs(remote)
     elif then == "the owner resets to the remote's":  # level now: the change lands on the remote
         git(repo, "reset", "-q", "--hard", "origin/main")
-    else:
+    elif then == "someone else rewrites the remote's":
         other = repo.parent / "other"
         git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--amend", "-m", "theirs, reworded")
+        git(other, "push", "-q", "--force", "origin", "main")
+    else:  # diverged now, the owner's pushed commit gone from the remote: the change lands there
+        other = repo.parent / "other"
+        subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
+        git(other, "reset", "-q", "--hard", "HEAD~")
+        git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--allow-empty", "-m", "theirs")
         git(other, "push", "-q", "--force", "origin", "main")
     with pytest.raises(SystemExit, match=f"{HEAD} holds commits .* doesn't have") as told:
         landing.land(w)
@@ -966,16 +975,22 @@ def test_with_no_host_the_reviewed_branch_lands_on_the_remotes_default_branch_no
     assert (repo / "a.txt").read_text() == "one\n"  # main, open here, isn't where it lands
 
 
-def test_a_branch_of_two_commits_is_refused_before_a_review_is_paid_for(repo):
-    w = change(repo)
-    (w / "b.txt").write_text("b\n")
-    git(w, "add", "b.txt")
-    git(w, "commit", "-qm", "and another")
+@pytest.mark.parametrize("checkout", ["level", "behind"])
+def test_a_branch_of_two_commits_is_refused_before_a_review_is_paid_for(repo, checkout):
+    remote = repo.parent / "origin.git"
+    if checkout == "behind":  # the pass branches from the remote's main, past the checkout's
+        push_theirs(remote)
+    before, w = git(remote, "rev-parse", "main"), repo.parent / "wt-two"
+    git(repo, "worktree", "add", "-q", "-b", HEAD, str(w), landing.target(repo)[1])
+    for f in ("a.txt", "c.txt"):
+        (w / f).write_text("two\n")
+        git(w, "add", f)
+        git(w, "commit", "-qm", f"tidy {f}\n\nRefinement: the line the owner reads")
     run, calls = reviewer(PASS)
     for step in (lambda: landing.review(w, runner=run), lambda: landing.land(w)):
-        with pytest.raises(SystemExit, match="has 2 commits; a change lands as one"):
+        with pytest.raises(SystemExit, match="has 2 commits; a change lands as one, so one revert undoes it: squash them"):
             step()
-    assert not calls and git(repo, "rev-parse", "origin/main") == git(repo, "rev-parse", "main")
+    assert not calls and git(remote, "rev-parse", "main") == before
 
 
 @pytest.mark.parametrize("path", ["src/engram/landing.py", ".engram/README.md", ".engram/engram.toml"])

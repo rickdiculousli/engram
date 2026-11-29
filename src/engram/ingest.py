@@ -108,7 +108,8 @@ def _record(domain: str, derived: bool) -> str:
         docs, skipped = sections.docs_for(d, st)
         is_vault = vault.is_vault(d.repo)
         docs, vlinks, vways, vstats = vault.read(d.repo, docs, vault.Reading(vault.load_map(domain)[0])) if is_vault else (docs, [], [], None)
-        out = f"{domain}: {sections.SOURCE} {idx.sync_source(sections.SOURCE, cut(docs))}"
+        docs = [x for d in docs for x in (cut([d]) if d.cls == "section" else [d])]  # a JSON line is one row, whole
+        out = f"{domain}: {sections.SOURCE} {idx.sync_source(sections.SOURCE, docs)}"
         with idx.db:  # the pages left out, as one row health names them by; gone once none is
             idx.db.execute("DELETE FROM ingest_state WHERE source = ?", (UNREAD,))
         if skipped:

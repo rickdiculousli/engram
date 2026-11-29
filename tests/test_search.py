@@ -476,6 +476,15 @@ def test_a_fresh_file_opened_by_several_at_once_opens_for_each(tmp_path, opens):
 LONG = "".join(f"Line {n} of the long exam's findings, written out in full.\n" for n in range(200))  # past one chunk
 
 
+def test_a_long_json_line_stays_one_row(env):
+    """A line of a JSON lines file is one row however long, as a section past the cut's size isn't."""
+    repo = make_repo(env["tmp"] / "med", {"rows.jsonl": '{"id": "x1", "note": "' + "word " * 1200 + '"}\n'})
+    env["set_repo"]("medical", repo)
+    main(["ingest", "--repo", "medical"])
+    idx = open_index(index_path("medical"), readonly=True)
+    assert [r[0] for r in idx.db.execute("SELECT ref FROM doc WHERE source = 'repo-sections'")] == ["rows.jsonl:1"]
+
+
 @pytest.mark.parametrize("ref", ["log.md#2026-09-17 eye exam", "../log.md#2026-09-17-eye-exam", "log.md#2026-09-17 eye",
                                  "log.md#2026-09-17"])
 def test_a_long_section_opened_by_its_heading_or_its_date_comes_back_whole(env, capsys, ref):

@@ -476,3 +476,6 @@ def test_another_areas_record_config_that_cant_be_used_is_named_as_its_config_at
     line = hourly.session_start(world["payload"]).split("\n\n")[0]
     assert line.startswith(f"engram's background jobs need fixing: inner: {toml} can't be used, so nothing is filed for it")
     assert "pack" not in line
+    for _ in range(hourly.FAILS):  # each run's error is that file, which the line names already
+        assert str(toml) in hourly.run(ask=fake([], []), summaries=False, now=LATER)["error"]
+    assert hourly.session_start(world["payload"]).split("\n\n")[0] == line

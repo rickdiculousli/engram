@@ -131,16 +131,16 @@ def _editing(p: Path):
         os.close(fd)
 
 
-def _write(p: Path, text: str):
+def _write(p: Path, text: str, mode: int | None = None):
     """The file written whole or not at all: a session starting meanwhile reads the old one or the new, never half.
-    A link stays a link, the file it points at written, and the file keeps its mode, which the new text has from its
-    first byte: a 0600 file's contents never sit beside it readable by others. One the owner made read-only is left
+    A link stays a link, the file it points at written, and the file keeps its mode (or takes `mode`), which the new
+    text has from its first byte: a 0600 file's contents never sit beside it readable by others. One the owner made read-only is left
     as it is, as a write in place would: the rename needs only the folder writable."""
     p = p.resolve()
     if p.exists() and not os.access(p, os.W_OK):
         raise PermissionError(errno.EACCES, "read-only", str(p))
     tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
-    mode = p.stat().st_mode & 0o7777 if p.exists() else None
+    mode = mode if mode is not None else p.stat().st_mode & 0o7777 if p.exists() else None
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if mode is None else mode)
         with open(fd, "w") as f:
@@ -240,8 +240,7 @@ def install_git(root: Path, man: dict):
     cmd, top = " ".join(map(shlex.quote, engram_cmd())), '"$(git rev-parse --show-toplevel)"'
     lines += [f"exec {cmd} lint --staged --repo {top}"]
     d.mkdir(parents=True, exist_ok=True)
-    hook.write_text("\n".join(lines) + "\n")
-    hook.chmod(0o755)
+    _write(hook, "\n".join(lines) + "\n", 0o755)
     _git(root, "config", "core.hooksPath", HOOKS_DIR)
 
 

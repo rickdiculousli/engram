@@ -353,6 +353,14 @@ def test_a_commit_that_drifts_goes_through_and_repair_rewrites_a_hook_that_still
     assert "--drift" not in hook.read_text() and setup.missing(repo, man) == {}
 
 
+def test_a_session_start_reading_the_hook_while_another_repairs_it_reads_a_whole_one(world):
+    hook = world["repo"] / ".engram/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\nexit 0\n")  # not engram's own, so a repair rewrites it
+    with hook.open() as reading:  # the other start has it open
+        assert [d["ok"] for d in setup.repair("medical")] == [True]
+        assert reading.read() == "#!/bin/sh\nexit 0\n"
+    assert "lint --staged" in hook.read_text() and os.access(hook, os.X_OK)
+
 def test_teardown_waits_for_a_filing_run_in_progress(world):
     import threading
     done = []

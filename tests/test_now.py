@@ -61,7 +61,7 @@ def test_search_rows_and_the_filers_input_leave_the_mark_out(quiet, tmp_path):
     assert "last mentioned 2026-03" in _line(repo, "Zinc picolinate", date(2026, 10, 18))
     rows = {d.ref: d.body for d in now.docs_for(repo, date(2026, 10, 18))}
     assert rows["now:med/zinc-picolinate"] == "Zinc picolinate: taking since 2026-03-01. 30mg\nhistory: taking 2026-03-01"
-    main(["ingest", "--domain", "notes"])
+    main(["ingest", "--repo", "notes"])
     session = tmp_path / "s1.jsonl"
     session.write_text(json.dumps({"type": "user", "timestamp": "2026-10-18T20:00:00Z", "cwd": "/x",
                                    "message": {"role": "user", "content": "the drops are fine"}}) + "\n")

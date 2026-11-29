@@ -84,4 +84,4 @@ A folder with `.obsidian/` and no `.engram/engram.toml`, added to the config as 
    about = "what I've read"
    weights = { "tag:book" = 1.5 }
    ```
-5. `engram rewire map <domain> --save <draft> --session ${CLAUDE_SESSION_ID}`, until it saves; it says what's wrong and re-reads the vault once it has. Then ask the vault one of their own questions with `--domain <domain>` (`engram timeline`, or `engram search --lens <name>` for a category) and tell them what came back and what they can ask now, never how it's stored.
+5. `engram rewire map <domain> --save <draft> --session ${CLAUDE_SESSION_ID}`, until it saves; it says what's wrong and re-reads the vault once it has. Then ask the vault one of their own questions with `--repo <domain>` (`engram timeline`, or `engram search --lens <name>` for a category) and tell them what came back and what they can ask now, never how it's stored.

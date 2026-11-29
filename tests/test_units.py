@@ -33,7 +33,7 @@ LEG = textwrap.dedent("""\
 def test_a_row_gets_its_short_name(env):
     repo = make_repo(env["tmp"] / "med", {"log.md": CLAIM + LEG, "rows.jsonl": '{"id": "x1", "date": "2026-07-17"}\n'})
     env["set_repo"]("medical", repo)
-    main(["ingest", "--domain", "medical", "--source", "sections"])
+    main(["ingest", "--repo", "medical", "--source", "sections"])
     idx = open_index(index_path("medical"))
     rows = idx.db.execute("SELECT ref, nid FROM doc ORDER BY ref").fetchall()
     idx.close()

@@ -256,7 +256,7 @@ def test_a_recheck_reads_only_what_engram_placed_drops_a_no_for_the_weekly_page_
     from engram.cli import main
     asked = []
     monkeypatch.setattr(relink, "_asker", lambda system, effort="low": _no_to_wear(asked))
-    main(["theory", "recheck", "loop/1", "--domain", "medical"])  # on request
+    main(["theory", "recheck", "loop/1", "--repo", "medical"])  # on request
     assert len(asked) == 1 and "Cold stiffens it." not in asked[0]  # only engram's link to Loop 1; never the owner's
     links = [e for e in store.Store(placed).events(kind="link") if e.fm.get("family") == "evidence"]
     assert {(e.fm["from"], e.fm["to"]) for e in links} == {("consults/walk.md", "loop/1"), ("consults/walk.md", "discovery/D01")}

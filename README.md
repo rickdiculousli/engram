@@ -67,7 +67,7 @@ How the filer checks each fact: [technical](docs/technical.md#the-filer).
 You ask; Claude runs the command, one call per question (`engram setup` allows it; no MCP server). For a whole history:
 
 ```
-$ uv run engram timeline "what happened with the north bed this season?" --domain notes
+$ uv run engram timeline "what happened with the north bed this season?" --repo notes
 
 {"chain":"north-bed","kind":"story","records":6,"from":"2026-04-12","to":"2026-10-12", …}
 n  date        on            who  kind         what                                                          id      versions
@@ -180,14 +180,14 @@ git clone https://github.com/rickdiculousli/engram.git && cd engram
 uv sync
 export ENGRAM_CONFIG=examples/config.toml ENGRAM_SESSIONS_ROOT=examples/sessions ENGRAM_DATA="$(mktemp -d)"
 uv run engram ingest
-uv run engram timeline "what happened with the north bed this season?" --domain notes
-uv run engram search "when did the basil bolt" --domain notes
+uv run engram timeline "what happened with the north bed this season?" --repo notes
+uv run engram search "when did the basil bolt" --repo notes
 ```
 
 - `examples/config.toml`: the made-up garden's config, laid over yours for this shell only; your own is `~/.config/engram/config.toml`
 - `ENGRAM_SESSIONS_ROOT`, `ENGRAM_DATA`: this shell reads only the garden's made-up Claude Code sessions, not every one on your machine, and keeps its index in a throwaway folder, not `~/.local/share/engram/`
-- Your own notes, in a new shell: add `[domains.<name>]` with `repo = "<folder>"` to your config, then `uv run engram ingest` and `uv run engram search "<something you wrote>" --domain <name>`
-- `uv tool install -e .` → `engram` on your PATH; inside a folder you added, drop `--domain`
+- Your own notes, in a new shell: add `[domains.<name>]` with `repo = "<folder>"` to your config, then `uv run engram ingest` and `uv run engram search "<something you wrote>" --repo <name>`
+- `uv tool install -e .` → `engram` on your PATH; inside a folder you added, drop `--repo`
 - `engram setup <repo>` → hourly filing for a rewired repo, and lets Claude run engram there: launchd on macOS, systemd timers on Linux and WSL2 ([operations](docs/operations.md#jobs))
 
 ## Docs

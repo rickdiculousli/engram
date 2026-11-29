@@ -164,7 +164,7 @@ def test_a_hit_arrives_with_its_story_neighbours(repo, env):
             (repo / e.path).write_text(render_event(e.fm, e.body))
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     env["set_repo"]("medical", repo)
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     hits = search.search("First session", ["medical"], limit=3)
     top = next(h for h in hits if h["ref"] == "logs/example.md#2026-03-01 — First session")
     assert top["surroundings"][0]["ref"] == "logs/example.md#2026-03-05 — Soreness gone"
@@ -178,7 +178,7 @@ def test_a_search_naming_an_impossible_day_reads_it_as_no_date(repo, env):
     file_log(Store(repo))
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     env["set_repo"]("medical", repo)
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     assert search.search("soreness gone on 2026-02-30", ["medical"], limit=3)
 
 
@@ -207,7 +207,7 @@ def test_links_reach_theory_sections_and_the_query_picks_among_them(repo, env, c
             "rel": "disagrees"}, "- how long it lasted: “after 4 days” against “settling in days”")
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     env["set_repo"]("medical", repo)
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     from engram.paths import index_path
     for a, b in [("logs/example.md#2026-03-05 — Soreness gone", "evidence/D01-soreness.md#Mechanism"),
                  ("evidence/D01-soreness.md#Mechanism", "logs/example.md#2026-03-05 — Soreness gone")]:
@@ -243,27 +243,27 @@ def test_show_opens_a_document_whole_within_the_window_else_lists_its_sections(e
     shutil.copytree(Path(__file__).resolve().parents[1] / "examples/notes", garden)  # ingest never writes into the checkout's copy
     make_repo(garden, {"garden/long.md": "# Long\n" + "".join(f"\n## Part {i}\n" + "Mulch. " * 1500 + "\n" for i in range(3))})
     env["set_repo"]("garden", garden)
-    main(["ingest", "--domain", "garden"])
+    main(["ingest", "--repo", "garden"])
     capsys.readouterr()
-    main(["show", "garden/beds.md", "--domain", "garden"])
+    main(["show", "garden/beds.md", "--repo", "garden"])
     out = beds = capsys.readouterr().out
     assert out.startswith("garden/beds.md\nref: garden/beds.md\n")
     assert "[ref: garden/beds.md#North bed]\n## North bed\nTomatoes since 2026-04-12" in out
     assert "[ref: garden/beds.md#South bed]\n## South bed\nHerbs; the basil bolted" in out
-    main(["show", "garden/long.md", "--domain", "garden"])  # three sections of 10,500 characters: past the window
+    main(["show", "garden/long.md", "--repo", "garden"])  # three sections of 10,500 characters: past the window
     out = capsys.readouterr().out
     assert "Mulch." not in out
     assert out.startswith("'garden/long.md' is past the 28,500 characters show prints whole; its sections:\n")
     assert "- Part 0\n  ref: garden/long.md#Part 0" in out and "  ref: garden/long.md#Part 2" in out
     assert out.count("- Part 0") == 1 and "@" not in out  # a section cut into chunks is listed once, whole
     from engram.labels import nid
-    main(["show", nid("garden/long.md"), "--domain", "garden"])  # by the short name a timeline row gives it
+    main(["show", nid("garden/long.md"), "--repo", "garden"])  # by the short name a timeline row gives it
     assert "Mulch." not in capsys.readouterr().out
     monkeypatch.setattr(cli, "_room", lambda: len(beds) - 1)  # what's printed counts, not only the body
-    main(["show", "garden/beds.md", "--domain", "garden"])
+    main(["show", "garden/beds.md", "--repo", "garden"])
     assert "past the" in capsys.readouterr().out
     monkeypatch.setattr(cli, "_room", lambda: 10)
-    main(["show", "20260928-090030-harvest-42d9", "--domain", "garden"])  # an entry has no sections to list: it prints
+    main(["show", "20260928-090030-harvest-42d9", "--repo", "garden"])  # an entry has no sections to list: it prints
     assert "ref: 20260928-090030-harvest-42d9" in capsys.readouterr().out
 
 
@@ -297,23 +297,23 @@ def test_timeline_rows_say_what_they_are_and_drop_columns_empty_in_every_row(env
     (garden / "events/links.jsonl").write_text((garden / "events/links.jsonl").read_text() + json.dumps(link) + "\n")
     make_repo(garden, {"garden/compost.md": "# Compost\n\n## Heap\nTurned the heap; the worms are back.\n"})  # on no story
     env["set_repo"]("garden", garden)
-    main(["ingest", "--domain", "garden"])
+    main(["ingest", "--repo", "garden"])
     monkeypatch.setattr(timeline, "SEEDS", 4)  # the four records the question's words match; this small record would fill 20
     _, rows = timeline.chain("garden", [], "what happened with the north bed this season?")
     on = {r["_ref"]: r["on"] for r in rows}
     assert on["garden/beds.md#North bed"] == "search match"  # the search found it
     assert on["garden/compost.md#Heap"] == "linked to a row"  # only the harvest's led-to brought it
     capsys.readouterr()
-    main(["timeline", "north-bed", "--domain", "garden"])
+    main(["timeline", "north-bed", "--repo", "garden"])
     assert capsys.readouterr().out.splitlines()[1] == "n\tdate\twho\tkind\twhat\tid"  # no milestone, no after: empty in every row
-    main(["timeline", "what happened with the north bed this season?", "--domain", "garden"])
+    main(["timeline", "what happened with the north bed this season?", "--repo", "garden"])
     assert capsys.readouterr().out.splitlines()[1] == "n\tdate\ton\twho\tkind\twhat\tid\tafter"
     import contextlib
     from engram.index import open_index
     from engram.paths import index_path
     with contextlib.closing(open_index(index_path("garden"))) as idx:
         idx.record_error("repo-sections", "boom")
-    main(["timeline", "north-bed", "--domain", "garden"])
+    main(["timeline", "north-bed", "--repo", "garden"])
     assert json.loads(capsys.readouterr().out.splitlines()[0])["errors in"] == "repo-sections"  # a read that failed is said
     assert timeline.render({"records": 0}, [], "tsv") == '{"records":0}'  # no rows, no column line
     with pytest.raises(SystemExit):
@@ -367,10 +367,10 @@ def test_a_lens_weighs_records_by_kind(repo, env, capsys):
     assert f({"ref": "stories/a.md#x", "node": "story", "milestone": 1}, w) == 2.0
     assert f({"ref": "consults/a.md#x", "node": "visit", "milestone": 1, "author": "clinician:x (doctor)"}, w) == 3.0
     assert f({"ref": "reference/a.md#x"}, w) == 1.0  # a record on no story isn't day-to-day
-    main(["lenses", "--domain", "medical"])
+    main(["lenses", "--repo", "medical"])
     assert "milestones [medical]: turning points" in capsys.readouterr().out
     with pytest.raises(SystemExit):
-        main(["search", "soreness", "--domain", "medical", "--lens", "nowhere"])
+        main(["search", "soreness", "--repo", "medical", "--lens", "nowhere"])
 
 
 def test_a_timeline_is_a_storys_records_in_time_order_cleaned_for_reading(repo, env, capsys, monkeypatch):
@@ -387,7 +387,7 @@ def test_a_timeline_is_a_storys_records_in_time_order_cleaned_for_reading(repo, 
                      "about": ["story/ankle"], "from": rows[1]["ref"], "to": rows[0]["ref"], "family": "timeline", "rel": "led-to"}, "")
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     env["set_repo"]("medical", repo)
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     assert timeline.names("medical")["stories"] == ["ankle"]
     header, chain = timeline.chain("medical", "ankle")
     assert [r["_ref"] for r in chain] == [rows[1]["ref"], rows[0]["ref"], rows[2]["ref"]]  # dated first, the standing analysis after
@@ -398,14 +398,14 @@ def test_a_timeline_is_a_storys_records_in_time_order_cleaned_for_reading(repo, 
     assert chain[1]["after"] == [1] and chain[1]["who"] == "me"
     assert header["records"] == 3 and header["undated after"] == 2 and "me = Sam" in header["key"]
     capsys.readouterr()
-    main(["show", first["id"], "--domain", "medical"])
+    main(["show", first["id"], "--repo", "medical"])
     out = capsys.readouterr().out
     assert "First session" in out and "by: Dr. A (PT)?" in out and "who: me = Sam" in out  # the timeline's label, with its key
-    main(["search", "soreness gone", "--domain", "medical"])
+    main(["search", "soreness gone", "--repo", "medical"])
     out = capsys.readouterr().out
     assert "by: me" in out and "Sam" not in out.replace("who: me = Sam", "") and out.count("who: me = Sam") == 1
     monkeypatch.setenv("ENGRAM_TAG", "tl-test")
-    main(["timeline", "ankle", "--domain", "medical", "--format", "tsv"])
+    main(["timeline", "ankle", "--repo", "medical", "--format", "tsv"])
     out = capsys.readouterr().out.splitlines()
     assert out[1].startswith("n\tdate\twho") and "_ref" not in out[1] and len(out) == 5
     assert {r["ref"] for s in usage.searches("medical", "tl-test") for r in s["results"]} == {r["ref"] for r in rows}
@@ -418,7 +418,7 @@ def test_a_timeline_is_a_storys_records_in_time_order_cleaned_for_reading(repo, 
     lane = [r for r in merged if r["on"] == "ankle"]
     assert [r["_ref"] for r in lane] == [r["_ref"] for r in chain] and lane[1]["after"] == [lane[0]["n"]]
     assert {r["on"] for r in merged} - {"ankle"} <= {"search match"}  # the search's own hits off the story, marked
-    main(["timeline", "why", "is", "my", "ankle", "sore", "--domain", "medical", "--format", "tsv"])
+    main(["timeline", "why", "is", "my", "ankle", "sore", "--repo", "medical", "--format", "tsv"])
     assert "\ton\t" in capsys.readouterr().out.splitlines()[1]
 
 
@@ -437,7 +437,7 @@ def test_a_timeline_across_domains_answers_from_each_with_stories_under_its_name
                 {"ref": f"logs/example.md#{story_on}", "node": "symptom", "by": "sam", "stories": ["ankle"]}) + "\n")
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         env["set_repo"](name, root)
-        main(["ingest", "--domain", name])
+        main(["ingest", "--repo", name])
         return root
 
     record("medical", "2026-03-01 — First session")
@@ -445,16 +445,16 @@ def test_a_timeline_across_domains_answers_from_each_with_stories_under_its_name
     monkeypatch.chdir(record("blog", None))
     capsys.readouterr()
     for scope in ("blog,medical", "medical,blog"):  # the one with stories answers, in either order
-        main(["timeline", "ankle", "--domain", scope])
+        main(["timeline", "ankle", "--repo", scope])
         out = capsys.readouterr().out
         assert out.startswith('{"domain":"medical",') and "First session" in out and '"blog"' not in out
-    main(["timeline", "ankle", "--domain", "medical,clinic"])  # both with stories: both answer, each under its name
+    main(["timeline", "ankle", "--repo", "medical,clinic"])  # both with stories: both answer, each under its name
     out = capsys.readouterr().out
     assert out.index('{"domain":"medical",') < out.index("First session") < out.index('{"domain":"clinic",') < out.index("Soreness gone")
-    main(["timeline", "ankle", "--domain", "medical,clinic", "--format", "jsonl"])  # still JSON lines, every one
+    main(["timeline", "ankle", "--repo", "medical,clinic", "--format", "jsonl"])  # still JSON lines, every one
     assert all(json.loads(l) for l in capsys.readouterr().out.splitlines())
     with pytest.raises(SystemExit, match="no stories here"):
-        main(["timeline", "ankle", "--domain", "blog"])
+        main(["timeline", "ankle", "--repo", "blog"])
 
 
 @pytest.mark.fast
@@ -471,7 +471,7 @@ def test_a_way_in_lights_its_records_and_names_a_chain(repo, env):
                                       '[people.a]\nname = "Dr. A"\naliases = ["Dr. A (PT)"]\nsay = ["Dr. A"]\n')
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     env["set_repo"]("medical", repo)
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     db = open_index(index_path("medical"), readonly=True).db
     assert waysin.named(db, "how did zentrazole go") == [("treatment", "zentrafen", "zentrazole")]  # the generic names it too
     assert waysin.named(db, "a topical cream") == []  # a dosage form names no key
@@ -495,7 +495,7 @@ def test_what_sam_said_in_a_session_is_a_row_on_its_story(repo, env):
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     env["set_repo"]("medical", repo)
     from engram.cli import main
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     idx = open_index(index_path("medical"))
     idx.sync_source("sessions:s1:summary", [Doc(ref="summary:s1", source="sessions:s1:summary", cls="summary", kind="summary",
                                                  title="s1", body="summary", pointer="s1")])
@@ -846,7 +846,7 @@ def test_a_consult_is_one_row_opened_whole(repo, env, capsys):
     (repo / ".engram/engram.toml").write_text((repo / ".engram/engram.toml").read_text() + '[timeline]\nwhole = ["consults/*"]\n')
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     env["set_repo"]("medical", repo)
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     header, chain = timeline.chain("medical", "ankle")
     assert len(chain) == 1  # one visit, one row
     row = chain[0]
@@ -854,11 +854,11 @@ def test_a_consult_is_one_row_opened_whole(repo, env, capsys):
     assert row["who"] == "PT?" and row["milestone"] == 1
     assert matches("consults/past/pt-2026-03-04.md#Background", row["_ref"])  # the whole file holds each section
     capsys.readouterr()
-    main(["show", row["id"], "--domain", "medical"])
+    main(["show", row["id"], "--repo", "medical"])
     out = capsys.readouterr().out
     assert "Ankle sore since February" in out and "Mild sprain" in out
     assert "[ref: consults/past/pt-2026-03-04.md#Visit Outcome]" in out  # each part's ref, so it can be cited
-    main(["show", "consults/past/pt-2026-03-04.md#Visit", "--domain", "medical"])  # a heading cut short
+    main(["show", "consults/past/pt-2026-03-04.md#Visit", "--repo", "medical"])  # a heading cut short
     assert "Mild sprain" in capsys.readouterr().out
 
 
@@ -923,7 +923,7 @@ def _searchable(tmp_path, env, toml: str, files: dict[str, str], entries: list[t
             tx.add({"domain": "medical", **fm}, body)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     env["set_repo"]("medical", repo, exclude=["events/"])  # entries are indexed as themselves
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     return repo
 
 

@@ -46,7 +46,7 @@ def medical(env):
                                           "rows.jsonl": '{"id": "x1", "date": "2026-07-17", "entity": "Med X"}\n'},
                      origin="git@github.com:example/med.git")
     env["set_repo"]("medical", repo, remotes=["github.com:example/med"])
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     return repo
 
 
@@ -67,26 +67,26 @@ def test_a_question_reads_the_record_again_only_when_it_changed(medical, monkeyp
     from engram.paths import data_path
     reads, real = [], ingest._record
     monkeypatch.setattr(ingest, "_record", lambda d, derived: reads.append((d, derived)) or real(d, derived))
-    main(["search", "HbA1c", "--domain", "medical"])
+    main(["search", "HbA1c", "--repo", "medical"])
     assert reads == []  # nothing changed since the ingest
     (medical / "notes/plan.md").write_text("# Plan\n\nWalk daily, and stretch the zygomorph.\n")  # saved, not committed
     capsys.readouterr()
-    main(["search", "zygomorph", "--domain", "medical"])
+    main(["search", "zygomorph", "--repo", "medical"])
     assert "notes/plan.md" in capsys.readouterr().out and reads == [("medical", False)]  # the files only: nothing built by searching
-    main(["search", "zygomorph", "--domain", "medical"])
+    main(["search", "zygomorph", "--repo", "medical"])
     assert len(reads) == 1
     monkeypatch.setattr(ingest, "STALE", timedelta(0))  # a pack's own sources aren't in git: those are read again by the clock
-    main(["search", "zygomorph", "--domain", "medical"])
+    main(["search", "zygomorph", "--repo", "medical"])
     assert len(reads) == 1
     monkeypatch.setattr(ingest, "_own_sources", lambda d: True)
-    main(["search", "zygomorph", "--domain", "medical"])
+    main(["search", "zygomorph", "--repo", "medical"])
     assert len(reads) == 2
     monkeypatch.setattr(ingest, "PATIENCE", 0.2)
     with open(data_path("{domain}.lock", "medical"), "a") as held:  # a read under way: a question waits a little, then answers
         fcntl.flock(held, fcntl.LOCK_EX)
-        main(["search", "zygomorph", "--domain", "medical"])
+        main(["search", "zygomorph", "--repo", "medical"])
         assert len(reads) == 2
-    main(["search", "zygomorph", "--domain", "medical"])
+    main(["search", "zygomorph", "--repo", "medical"])
     assert len(reads) == 3
     monkeypatch.undo()
 
@@ -94,15 +94,15 @@ def test_a_question_reads_the_record_again_only_when_it_changed(medical, monkeyp
 def test_a_record_in_a_subfolder_of_a_bigger_repo_is_read_again_at_each_edit(env, capsys):
     outer = make_repo(env["tmp"] / "outer", {"notes/plan.md": "# Plan\n\nWalk daily.\n", "other/x.md": "# X\n\nElsewhere.\n"})
     env["set_repo"]("notes", outer / "notes")
-    main(["ingest", "--domain", "notes"])
+    main(["ingest", "--repo", "notes"])
     for word in ("zygomorph", "quixotry"):  # a second edit to a file git already calls changed
         (outer / "notes/plan.md").write_text(f"# Plan\n\nWalk daily, and mind the {word}.\n")
         capsys.readouterr()
-        main(["search", word, "--domain", "notes"])
+        main(["search", word, "--repo", "notes"])
         assert "plan.md" in capsys.readouterr().out, word
     (outer / "notes/plan.md").unlink()  # and a file that's gone
     capsys.readouterr()
-    main(["search", "quixotry", "--domain", "notes"])
+    main(["search", "quixotry", "--repo", "notes"])
     assert "plan.md" not in capsys.readouterr().out
 
 
@@ -161,7 +161,7 @@ def test_a_folder_outside_git_is_searched_and_its_hidden_files_skipped(env, tmp_
     (notes / ".obsidian/app.md").write_text("# Settings\n\nbasil\n")
     (notes / "beds.md").write_text("# Beds\n\n## South bed\nThe basil bolted.\n")
     env["set_repo"]("notes", notes, pack=None)
-    main(["ingest", "--domain", "notes"])
+    main(["ingest", "--repo", "notes"])
     assert [r["ref"] for r in search.search("basil", ["notes"])] == ["beds.md#South bed"]
     assert resolve(notes, config.load()) == ["notes"]
 
@@ -174,10 +174,10 @@ def test_one_page_with_bad_front_matter_is_skipped_by_name_and_the_rest_still_re
     (notes / "broken.md").write_text("---\ntitle: [unclosed\n---\n# Broken\n\nbasil here too\n")
     (notes / "odd.md").write_text("---\ntitle: a\x01b\n---\n# Odd\n")  # a control character YAML refuses
     env["set_repo"]("notes", notes, pack=None)
-    main(["ingest", "--domain", "notes"])
+    main(["ingest", "--repo", "notes"])
     assert [r["ref"] for r in search.search("basil", ["notes"])] == ["beds.md#South bed"]
     (notes / "beds.md").write_text("# Beds\n\n## North bed\nThe basil thrived.\n")  # an edit after it is still read
-    main(["ingest", "--domain", "notes"])
+    main(["ingest", "--repo", "notes"])
     assert [r["ref"] for r in search.search("basil", ["notes"])] == ["beds.md#North bed"]
     capsys.readouterr()
     health(main)
@@ -186,7 +186,7 @@ def test_one_page_with_bad_front_matter_is_skipped_by_name_and_the_rest_still_re
     assert len(named) == 1 and "skipped" in named[0] and "broken.md (line 2: " in named[0]
     assert "odd.md (unacceptable character #x0001" in named[0] and "<unicode string>" not in told  # each in one line
     (notes / "broken.md").write_text("---\ntitle: mended\n---\n# Broken\n\nbasil here too\n")
-    main(["ingest", "--domain", "notes"])
+    main(["ingest", "--repo", "notes"])
     health(main)
     assert "broken.md" not in capsys.readouterr().out and len(search.search("basil", ["notes"])) == 2
 
@@ -224,7 +224,7 @@ def test_scope_follows_the_repo_including_worktrees(medical, env, tmp_path):
     wt = tmp_path / "wt"
     git(medical, "worktree", "add", "-q", str(wt), "-b", "side")
     assert resolve(wt, doms) == ["medical"]
-    with pytest.raises(SystemExit, match="not in a repo engram serves; known: medical, general; pass --domain"):
+    with pytest.raises(SystemExit, match="not in a repo engram serves; known: medical, general; pass --repo"):
         resolve(tmp_path, doms)
     assert resolve(tmp_path, doms, "all") == list(config.load())
     assert resolve(medical, doms, "medical,general") == ["medical", "general"]
@@ -260,7 +260,7 @@ def test_scope_is_the_deepest_configured_folder_holding_cwd_then_the_repo_then_t
 def test_outside_every_repo_a_scope_wide_read_says_so(medical, tmp_path, monkeypatch, capsys, call):
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
-    with pytest.raises(SystemExit, match="not in a repo engram serves; known: medical, general; pass --domain"):
+    with pytest.raises(SystemExit, match="not in a repo engram serves; known: medical, general; pass --repo"):
         main(call)
 
 
@@ -268,7 +268,7 @@ def test_outside_every_repo_a_scope_wide_read_says_so(medical, tmp_path, monkeyp
 def test_outside_every_repo_general_is_asked_for_by_name_and_a_ref_still_opens(medical, tmp_path, monkeypatch, capsys):
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
-    main(["search", "HbA1c", "--domain", "general"])
+    main(["search", "HbA1c", "--repo", "general"])
     assert "HbA1c" not in capsys.readouterr().out  # the general pile, not the medical record
     main(["show", "log.md#Lab"])
     assert "HbA1c 5.4%" in capsys.readouterr().out
@@ -277,20 +277,20 @@ def test_outside_every_repo_general_is_asked_for_by_name_and_a_ref_still_opens(m
 def test_show_opens_its_own_repos_record_first_and_anothers_when_only_there(medical, env, tmp_path, monkeypatch, capsys):
     blog = make_repo(tmp_path / "blog", {"log.md": "# Log\n\n## Lab\nA post about the lab visit.\n"})
     env["set_repo"]("blog", blog)  # listed after medical
-    main(["ingest", "--domain", "blog"])
+    main(["ingest", "--repo", "blog"])
     monkeypatch.chdir(blog)
     main(["show", "log.md#Lab"])
     assert "A post about the lab visit" in capsys.readouterr().out
     main(["show", "log.md#Supplements"])  # only in the medical record, which the blog draws on
     assert "Zeta-R-XL" in capsys.readouterr().out
-    main(["show", "log.md#Lab", "--domain", "medical"])
+    main(["show", "log.md#Lab", "--repo", "medical"])
     assert "HbA1c 5.4%" in capsys.readouterr().out
 
 
 def test_search_and_open_are_logged(medical, monkeypatch, capsys):
     monkeypatch.setenv("ENGRAM_TAG", "t1")
-    main(["search", "HbA1c", "--domain", "medical"])
-    main(["show", "log.md#Lab", "--domain", "medical"])
+    main(["search", "HbA1c", "--repo", "medical"])
+    main(["show", "log.md#Lab", "--repo", "medical"])
     runs = usage.searches("medical", "t1")
     assert runs and runs[0]["results"][0]["ref"] == "log.md#Lab"
     assert "HbA1c 5.4%" in capsys.readouterr().out

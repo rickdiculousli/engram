@@ -34,16 +34,33 @@ def repo_domain(cwd: Path, domains: dict[str, Domain]) -> str | None:
     return None
 
 
+def named(given: str, domains: dict[str, Domain]) -> str | None:
+    """The domain a repo is named by, the one way every command takes it: its name in the config, or a folder at or
+    inside its repo (a worktree of it too). None when it names none."""
+    if given in domains:
+        return given
+    p = Path(given).expanduser()
+    return repo_domain(p, domains) if p.exists() else None
+
+
+def folder(given: str, domains: dict[str, Domain]) -> Path:
+    """The folder a repo named by its name in the config, or by a folder, is in: a folder is taken as given, so one
+    the config doesn't list (a scratch clone) is named the same way."""
+    d = domains.get(given)
+    return d.repo if d and d.repo else Path(given).expanduser()
+
+
 def resolve(cwd: Path, domains: dict[str, Domain], requested: str | None = None) -> list[str]:
+    """The domains in scope: `requested` names them (`named`, a comma list, `general` or `all`), else cwd's own."""
     if requested:
         if requested == "all":
             return list(domains)
         names = [n.strip() for n in requested.split(",") if n.strip()]
-        unknown = [n for n in names if n not in domains]
+        unknown = [n for n in names if not named(n, domains)]
         if unknown:
-            raise SystemExit(f"engram: unknown domain {', '.join(unknown)} (known: {', '.join(domains)})")
-        return names
+            raise SystemExit(f"engram: {', '.join(unknown)} names no repo engram serves (known: {', '.join(domains)})")
+        return list(dict.fromkeys(named(n, domains) for n in names))
     own = repo_domain(cwd, domains)  # a repo searches only itself; general or another domain only when asked by name
     if not own:
-        raise SystemExit(f"engram: not in a repo engram serves; known: {', '.join(domains)}; pass --domain")
+        raise SystemExit(f"engram: not in a repo engram serves; known: {', '.join(domains)}; pass --repo")
     return [own]

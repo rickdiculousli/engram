@@ -185,7 +185,7 @@ def test_a_document_by_id_opens_whole(rec, capsys):
     ingest.record("medical")
     doc = docreg.Registry(rec["repo"]).owner("plans/rehab.md")
     capsys.readouterr()
-    main(["show", doc, "--domain", "medical"])
+    main(["show", doc, "--repo", "medical"])
     out = capsys.readouterr().out
     assert out.startswith("plans/rehab.md\nref: plans/rehab.md\n")
     for heading, text in [("Rehab plan", "Intro."), ("Why", "Tendon load."), ("Phase 1 — Isometrics", "Hold 45 seconds."),

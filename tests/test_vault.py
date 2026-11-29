@@ -577,7 +577,7 @@ def test_a_left_out_tag_in_a_heading_leaves_its_title_and_address(env, capsys):
     assert found("milk", "small") == ["A.md#Shopping"]
     assert "#todo" not in db("small").execute("SELECT title FROM doc WHERE ref = 'A.md#Shopping'").fetchone()[0]
     assert {r for (r,) in db("small").execute("SELECT ref FROM doc WHERE ref LIKE 'B.md%'")} == {"B.md#Plan #todo", "B.md#Plan"}  # two sections, two addresses
-    cli.main(["show", "A.md#Shopping", "--domain", "small"])
+    cli.main(["show", "A.md#Shopping", "--repo", "small"])
     assert "milk" in capsys.readouterr().out
 
 

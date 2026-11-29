@@ -86,7 +86,7 @@ def rec(env):
     add(kind="status", title="Bracing: active", date="2026-07-20", about=["treatment/bracing", "series/bracing"], status="active",
         treatment="Bracing", body="- Bracing: Active, 4-week cycles")
     env["set_repo"]("medical", repo)
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     return {"repo": repo, "ankle": ankle.id, "join": join.id}
 
 
@@ -130,7 +130,7 @@ def test_a_loop_counts_weakening_records_against_it_not_for_it(rec):
     cramp = next(e for e in st.events() if e.fm.get("title") == "Cramp flare")
     st.add({"kind": "link", "family": "evidence", "rel": "strengthens", "from": knee.id, "to": "loop/1", "title": "ev"}, "")
     st.add({"kind": "link", "family": "evidence", "rel": "weakens", "from": cramp.id, "to": "loop/1", "title": "ev"}, "")
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     _, rows = timeline.chain("medical", ["knee", "calf"])
     [loop] = [r for r in rows if r.get("theory") == "Loop 1"]
     n = {r["_ref"]: r["n"] for r in rows if "_ref" in r}
@@ -153,7 +153,7 @@ def test_a_hit_on_an_old_version_returns_the_unit_with_the_current_version_first
     st = Store(rec["repo"])
     fix = _fix(st, rec["ankle"], "Ankle achy only in the evening", "2026-10-21", "2026-10-21T10:00:00-07:00",
                note="- when: all day became evening only", body="- Sam: achy in the evening, not all day.\n")
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     results = search.search("ankle achy all day", ["medical"], limit=5)
     refs = [r["ref"] for r in results]
     assert fix.id in refs and rec["ankle"] not in refs  # one result, at its current version
@@ -172,7 +172,7 @@ def test_two_disagreeing_records_come_back_side_by_side(rec):
     st = Store(rec["repo"])
     other = _fix(st, rec["ankle"], "Ankle achy mornings per the physiotherapist", "2026-09-01", "2026-10-02T10:00:00-07:00",
                  rel="disagrees", note="- when achy: all day against mornings", body="- achy all day? mornings.\n")
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     results = search.search("ankle achy all day", ["medical"], limit=5)
     r = _unit_of(results, rec["ankle"])
     u = r["unit"]
@@ -188,7 +188,7 @@ def test_an_as_of_question_centres_on_the_version_current_then(rec):
                   "about": ["series/_observations", "story/knee"], "by": "sam"}, "- knee clicks on stairs\n")
     new = _fix(st, old.id, "Knee clicks only on the left", "2026-08-02", "2026-08-02T09:00:00-07:00", about=("series/_observations", "story/knee"),
                note="- side: both knees became the left only", body="- left knee clicks on stairs.\n")
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     then = _unit_of(search.search("did my knee click on stairs in June 2026", ["medical"], limit=5), old.id)
     assert then["ref"] == old.id and then["unit"]["lines"][0]["later"]  # the question's past date
     assert then["unit"]["text"][1].startswith("changed later, 2026-08-02")
@@ -204,7 +204,7 @@ def test_a_past_date_before_every_version_centres_on_the_current_one_unless_read
                   "about": ["series/_observations", "story/knee"], "by": "sam"}, "- knee clicks on stairs\n")
     new = _fix(st, old.id, "Only the left one", "2026-05-03", "2026-09-05T09:00:00-07:00", about=("series/_observations", "story/knee"),
                note="- side: both knees became the left only", body="- the left only.\n")
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     then = _unit_of(search.search("did my knee click on stairs in June 2026", ["medical"], limit=5), old.id)
     assert then["ref"] == new.id  # every version came after June: none stood then, so the current one
     stood = _unit_of(search.search("knee clicks on stairs", ["medical"], limit=5, as_of="2026-06-01", as_it_stood=True), old.id)
@@ -219,7 +219,7 @@ def test_a_chain_longer_than_six_is_capped(rec):
         fixes.append(_fix(st, to, f"Ankle achy revision {k}", f"2026-10-{k + 10}", f"2026-10-{k + 10}T10:00:00-07:00",
                           rel="supersedes" if k % 2 else "revises", note=f"- revision {k}"))
         to = fixes[-1].id
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     results = search.search("ankle achy all day", ["medical"], limit=5)
     r = _unit_of(results, rec["ankle"])
     u = r["unit"]
@@ -236,7 +236,7 @@ def test_two_siblings_correcting_one_record_stay_separate_units_sharing_it(rec):
              body="- evening grit.\n")
     b = _fix(st, rec["ankle"], "Warm compress stopped helping", "2026-10-21", "2026-10-21T10:00:00-07:00", note="- compress: no longer helps",
              body="- compress no longer helps.\n")
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     ua = _unit_of(search.search("evening grit", ["medical"], limit=5), a.id)["unit"]
     ub = _unit_of(search.search("compress no longer helps", ["medical"], limit=5), b.id)["unit"]
     assert set(ua["members"]) == {a.id, rec["ankle"]} and set(ub["members"]) == {b.id, rec["ankle"]}
@@ -253,7 +253,7 @@ def test_a_unit_takes_one_top_five_place(rec):
     for k in range(5):
         st.add({"kind": "symptom", "title": f"Ankle achy again {k}", "date": f"2026-09-1{k}", "recorded": f"2026-10-0{k + 2}T11:00:00-07:00",
                 "about": ["series/sore-ankle", "story/ankle"], "by": "sam"}, "- ankle achy\n")
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     results = search.search("ankle achy all day", ["medical"], limit=5)
     r = _unit_of(results, rec["ankle"])
     members = set(r["unit"]["members"])
@@ -276,7 +276,7 @@ def test_an_entry_with_no_story_takes_its_series_or_chain_stories():
 def test_an_unplaced_question_sits_on_the_stories_its_words_find(rec):
     (rec["repo"] / "questions").mkdir()
     (rec["repo"] / "questions/Q-achy.md").write_text("---\nid: question/Q-achy\n---\n# Why is the ankle achy all day\n\n- open\n")
-    main(["ingest", "--domain", "medical"])
+    main(["ingest", "--repo", "medical"])
     idx = open_index(index_path("medical"), readonly=True)
     on = {s for (s,) in idx.db.execute("SELECT story FROM on_story WHERE ref LIKE 'questions/Q-achy.md#%'")}
     idx.close()

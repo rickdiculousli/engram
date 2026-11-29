@@ -14,7 +14,7 @@ PROMPT = """You're testing a search tool over {owner}'s {domain} records. {owner
 
 "{question}"
 
-Find the record section that answers it. Use only the shell command `engram search --domain {domain} --limit 5 "<query>"`, choosing your own query words; run at most 3 searches. You may run `engram show <ref>` to read a result. Don't read files any other way.
+Find the record section that answers it. Use only the shell command `engram search --repo {domain} --limit 5 "<query>"`, choosing your own query words; run at most 3 searches. You may run `engram show <ref>` to read a result. Don't read files any other way.
 
 Reply with one line only: the ref of the best result exactly as printed after "ref:", or NONE."""
 
@@ -331,7 +331,7 @@ ANSWER_PROMPT = """{owner} asked, about their {domain} records:
 
 "{question}"
 
-Answer them from their records. Use only the shell commands `engram search --domain {domain} --limit 5 "<query>"` (your own query words; at most {cap} searches) and `engram show <ref>`. Don't read files any other way.
+Answer them from their records. Use only the shell commands `engram search --repo {domain} --limit 5 "<query>"` (your own query words; at most {cap} searches) and `engram show <ref>`. Don't read files any other way.
 {lenses}{timelines}
 How answers must read:
 - Lead with the arc, not a list of every day-to-day report.
@@ -432,11 +432,11 @@ def timeline_lines(domain: str) -> str:
     if not timeline.names(domain)["stories"]:
         return ""
     return (f"\nFor a single fact (a dose, a date, a result, who said something), search: it's cheaper. "
-            f"For a question about how something went, or to set the frame around a complaint, `engram timeline --domain {domain} "
+            f"For a question about how something went, or to set the frame around a complaint, `engram timeline --repo {domain} "
             f"<the question in your words>` prints, in one call, the whole chains it bears on merged into one timeline in time "
             f"order: one record per row with its ref, the complaints each row is on, and which rows it follows on (branches and "
-            f"joins). Naming stories or recurring symptoms instead (`engram timeline --domain {domain} neck eyes`) merges just those, and "
-            f"naming a treatment, clinician, test or theory node gives its history; `engram timeline --domain {domain}` lists them all. Timelines don't count against the search limit. Read the timeline, "
+            f"joins). Naming stories or recurring symptoms instead (`engram timeline --repo {domain} neck eyes`) merges just those, and "
+            f"naming a treatment, clinician, test or theory node gives its history; `engram timeline --repo {domain}` lists them all. Timelines don't count against the search limit. Read the timeline, "
             f"then open what you need with `engram show <ref>`.\n")
 
 

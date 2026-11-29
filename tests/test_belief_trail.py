@@ -271,11 +271,11 @@ def test_engram_theory_trail_prints_the_trail_and_its_cut_tells_the_command_for_
     ids = stated_all(w, [(f"{BURDEN}, again ({n})", f"2026-10-{1 + n // 3:02d}", ["belief/burden"]) for n in range(30)])
     ingest.record(D)
     monkeypatch.setattr(cli, "_window", lambda: 3000)
-    cli.main(["theory", "trail", "belief/burden", "--domain", D])
+    cli.main(["theory", "trail", "belief/burden", "--repo", D])
     header, *rows = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
     assert header["more"].startswith(f"engram theory trail belief/burden --skip {len(rows)}")
     monkeypatch.setattr(cli, "_window", lambda: 100_000)
-    cli.main(["theory", "trail", "belief/burden", "--domain", D, "--skip", str(len(rows))])
+    cli.main(["theory", "trail", "belief/burden", "--repo", D, "--skip", str(len(rows))])
     _, *rest = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
     assert [r["id"] for r in rows + rest] == ids
 

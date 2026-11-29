@@ -1,8 +1,11 @@
 """The engram command."""
 import argparse
 import contextlib
+import io
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +15,7 @@ from datetime import date, datetime
 from engram import archive, config, dates, evalset, ingest, labels, lint, llm, search, store, summarize, usage
 from engram.index import open_index
 from engram.paths import RECORD_TOML, data_path, index_path, record_toml, vault_map
-from engram.scope import repo_domain, resolve
+from engram.scope import folder, named, repo_domain, resolve
 from engram.sources import sections, sessions
 
 # Old names kept for callers outside engram's own code: the pinned packs' tests call `_ingest(domain, sections)`, and
@@ -353,13 +356,14 @@ def cmd_stats(a):
 
 def cmd_lint(a):
     from engram import docreg
-    bad = lint.staged_event_violations(Path(a.repo))
+    root = _folder(a.repo)
+    bad = lint.staged_event_violations(root)
     if bad:
         print("engram lint: event files and notes are append-only; these staged changes edit, delete or rename one:", file=sys.stderr)
         for b in bad:
             print("  " + b, file=sys.stderr)
         sys.exit(1)
-    hand, pasted = lint.staged_wiki_violations(Path(a.repo), list(config.record(Path(a.repo)).wiki.plain))
+    hand, pasted = lint.staged_wiki_violations(root, list(config.record(root).wiki.plain))
     if hand:
         print("engram lint: wiki/ is written only by engram's compiler; this commit changes:", file=sys.stderr)
         for p in hand:
@@ -372,9 +376,9 @@ def cmd_lint(a):
             print("  " + p, file=sys.stderr)
     if hand or pasted:
         sys.exit(1)
-    problems, fixed = docreg.staged_problems(Path(a.repo))
+    problems, fixed = docreg.staged_problems(root)
     for f in fixed:
-        print(f"engram lint: recorded {f} in {docreg.Registry(Path(a.repo)).rel}, staged with this commit", file=sys.stderr)
+        print(f"engram lint: recorded {f} in {docreg.Registry(root).rel}, staged with this commit", file=sys.stderr)
     if problems:
         print("engram lint: links point at what this commit moves or removes, and the registry doesn't say where it went. "
               "Run the command for each (it stages the record beside your change), then commit again:", file=sys.stderr)
@@ -434,8 +438,13 @@ def cmd_eval(a):
 
 
 
+def _folder(given: str) -> Path:
+    return folder(given, config.load())
+
+
 def _repo(a) -> store.Store:
-    root = a.repo or __import__("subprocess").run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
+    root = _folder(a.repo) if a.repo else subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
+                                                         text=True).stdout.strip()
     if not root or not record_toml(root).exists():
         sys.exit(f"engram: not in a repo with a {RECORD_TOML} (pass --repo)")
     return store.Store(Path(root))
@@ -570,7 +579,7 @@ def cmd_capture(a):
         print("\n".join(setup.install() if a.action == "install" else setup.uninstall()))
     elif a.action == "status":
         from engram import setup
-        print("\n".join(setup.status(Path(a.repo).expanduser() if a.repo else None)))
+        print("\n".join(setup.status(_folder(a.repo) if a.repo else None)))
     elif a.action == "refile":
         if not a.sessions:
             sys.exit("engram capture refile: name at least one session id prefix")
@@ -642,13 +651,13 @@ def cmd_release(a):
 
 def cmd_setup(a):
     from engram import setup
-    print("\n".join(setup.setup(Path(a.repo).expanduser(), Path(a.launch_agents_dir).expanduser() if a.launch_agents_dir else None,
+    print("\n".join(setup.setup(_folder(a.repo), Path(a.launch_agents_dir).expanduser() if a.launch_agents_dir else None,
                                load=not a.no_load)))
 
 
 def cmd_teardown(a):
     from engram import setup
-    print("\n".join(setup.teardown(Path(a.repo).expanduser())))
+    print("\n".join(setup.teardown(_folder(a.repo))))
 
 
 def cmd_nodes(a):
@@ -681,7 +690,7 @@ def cmd_rewire(a):
     from engram import rewire
     if a.step == "map":
         return _vault_map(a)
-    repo = Path(a.repo).expanduser().resolve()
+    repo = _folder(a.repo).resolve()
     out = Path(a.out).expanduser() if a.out else data_path("rewire") / repo.name
     if a.drift:
         if a.step != "check":
@@ -710,6 +719,7 @@ def cmd_rewire(a):
 def _vault_map(a):
     """A vault's reading map: its facts, or `--save <draft> --session <id>` (docs/shape.md, "A vault read your way")."""
     from engram import rewire
+    a.repo = named(a.repo, config.load()) or a.repo
     try:
         facts = rewire.vault_facts(a.repo)
     except ValueError as e:
@@ -734,6 +744,7 @@ def cmd_refine(a):
         sys.exit("engram refine run --approved: \"apply\" builds the spec in this session, on a refinement/ branch in a worktree, "
                  "each piece landing through `engram refine review <worktree> --spec <spec>` and `engram refine land <worktree>`; "
                  "don't start a pass instead")
+    a.only = a.only and (named(a.only, config.load()) or a.only)
     if a.action == "run" and a.only and not (a.print or a.dry_run or a.attached):
         print(refine.start(a.only))  # a pass on request outlives the session that asked for it
     elif a.action == "run":
@@ -741,10 +752,10 @@ def cmd_refine(a):
                                    attached=a.attached)))
     elif a.action == "surface":
         with contextlib.suppress(Exception):  # a session start never fails on this
-            if text := refine.surface(Path(a.repo).expanduser()):
+            if text := refine.surface(_folder(a.repo)):
                 print(text)
     elif a.action == "conversations":
-        repo = refine.repos().get(a.repo) or Path(a.repo).expanduser().resolve()
+        repo = refine.repos().get(a.repo) or _folder(a.repo).resolve()
         if not repo.is_dir():
             sys.exit(f"engram refine conversations: {a.repo} is neither a folder nor one of {', '.join(refine.repos())}")
         print(refine.conversations(repo, a.days, a.session))
@@ -755,7 +766,7 @@ def cmd_refine(a):
         sys.exit(0 if passed else 1)
     elif a.action in ("base", "land"):
         from engram import landing
-        at = Path(a.repo).expanduser().resolve()
+        at = _folder(a.repo).resolve()
         print(landing.target(at)[1] if a.action == "base" else landing.land(at))
     else:
         print(f"timed job: {refine.install()}")
@@ -801,13 +812,28 @@ def cmd_summarize(a):
         sys.exit(f"engram: stopped, a session's summary failed: {out['stopped']}. Run it again later to pick up the rest.")
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(prog="engram")
-    sub = p.add_subparsers(dest="cmd", required=True)
+REPO = "a repo engram serves, by its name in the config or its folder; a comma list, general or all; default the working directory's"
+REPO_ONE = "a repo engram serves, by its name in the config or its folder; default the working directory's"
+REPO_FOLDER = "the repo, by its name in the config or its folder"
+
+
+GROUPS = {  # how `engram --help` lists the commands; every command is in one
+    "find in a record": ["search", "timeline", "show", "now", "theory", "lenses", "session"],
+    "write to a record": ["add", "status", "link", "source", "fix", "exclude", "moved", "docs", "nodes", "wiki", "feedback"],
+    "set up and run": ["setup", "teardown", "capture", "daily", "refine", "archive", "release", "health"],
+    "index, measure and rewire": ["ingest", "stats", "summarize", "rewire", "eval", "review", "callers", "lint"],
+}
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="engram", formatter_class=argparse.RawDescriptionHelpFormatter,
+                                description="A repo is named the one way every command takes it: --repo <its name in "
+                                            "engram's config, or its folder>, default the working directory's.")
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="<command>")
 
     s = sub.add_parser("search", help="keyword search over the records in scope")
     s.add_argument("query")
-    s.add_argument("--domain", help="a domain, general, a comma list, or all; default from the working directory")
+    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
     s.add_argument("--limit", type=int, default=10)
     s.add_argument("--after", help="only records dated on or after YYYY-MM-DD")
     s.add_argument("--kind")
@@ -822,13 +848,13 @@ def main(argv=None):
     s = sub.add_parser("timeline", help="whole chains in time order, merged into one: name stories or recurring things, or "
                        "give free text to pick them by search; no argument lists them")
     s.add_argument("name", nargs="*", help="story or recurring-thing names, or free text to pick them by search")
-    s.add_argument("--domain")
+    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
     s.add_argument("--format", choices=["jsonl", "tsv"], default=os.environ.get("ENGRAM_TIMELINE_FORMAT", "tsv"))
     s.set_defaults(fn=cmd_timeline)
 
     s = sub.add_parser("now", help="where things stand: what's current, what's coming, open questions, built from the "
                        "record")
-    s.add_argument("--domain")
+    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
     s.set_defaults(fn=cmd_now)
 
     s = sub.add_parser("session", help="a chat's messages without tool calls or their output, for one not saved yet")
@@ -846,7 +872,7 @@ def main(argv=None):
     s.add_argument("target", nargs="?", help="for recheck: the loop or Discovery whose links engram placed are read again; "
                    "for sweep: the one thing every record is read against; for trail: the belief")
     s.add_argument("--skip", type=int, help="for trail: start after this many statements, as a cut trail's header says")
-    s.add_argument("--domain")
+    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
     s.add_argument("--mermaid", action="store_true", help="as a Mermaid diagram")
     s.add_argument("--as-of", help="the graph as it stood on YYYY-MM-DD")
     s.add_argument("--add-node", help="a new condition or state: node/<name> or state/<name>")
@@ -882,12 +908,12 @@ def main(argv=None):
     s.set_defaults(fn=cmd_theory)
 
     s = sub.add_parser("lenses", help="the lenses a search can weigh results by, and what each is for")
-    s.add_argument("--domain")
+    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
     s.set_defaults(fn=cmd_lenses)
 
     s = sub.add_parser("show", help="print a record in full")
     s.add_argument("ref")
-    s.add_argument("--domain")
+    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
     s.add_argument("--search", type=int, help="the search id this open came from")
     s.add_argument("--as-of", help="the record as it stood on this date (YYYY-MM-DD), from git")
     s.set_defaults(fn=cmd_show)
@@ -900,7 +926,7 @@ def main(argv=None):
     s.set_defaults(fn=cmd_feedback)
 
     s = sub.add_parser("ingest", help="index the configured repos")
-    s.add_argument("--domain")
+    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO_FOLDER + "; default every one")
     s.add_argument("--source", default="sections",
                    help="sections (the files and what a pack reads before each search), sessions, all, or a source a pack reads on request")
     s.set_defaults(fn=cmd_ingest)
@@ -926,21 +952,21 @@ def main(argv=None):
 
     s = sub.add_parser("lint", help="check a repo's staged changes")
     s.add_argument("--staged", action="store_true", required=True)
-    s.add_argument("--repo", default=".")
+    s.add_argument("--repo", default=".", help=REPO_FOLDER)
     s.set_defaults(fn=cmd_lint)
 
     s = sub.add_parser("moved", help="record where a document or a linked heading went, so links to it still resolve: "
                                      "engram moved <old path>[#heading] <new path>[#heading]")
     s.add_argument("old")
     s.add_argument("new")
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.set_defaults(fn=cmd_moved)
 
     s = sub.add_parser("docs", help="the document registry (events/docs.jsonl): sync gives every indexed document an id "
                                     "and every linked heading an anchor, in one commit; check counts link ends and "
                                     "lists any that point at nothing")
     s.add_argument("action", choices=["sync", "check"])
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--strict", action="store_true", help="check: exit 1 when any end dangles")
     s.set_defaults(fn=cmd_docs)
@@ -976,7 +1002,7 @@ def main(argv=None):
     s.add_argument("--supersedes")
     s.add_argument("--landmark", help="the life event this entry dates (a slug: birth)")
     s.add_argument("--author", default="claude")
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.set_defaults(fn=cmd_add)
 
     s = sub.add_parser("status", help="a status event on a thread")
@@ -985,7 +1011,7 @@ def main(argv=None):
     s.add_argument("--why", required=True)
     s.add_argument("--date")
     s.add_argument("--author", default="claude")
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.set_defaults(fn=cmd_status)
 
     s = sub.add_parser("link", help="a link event: engram link <from> <family>:<rel> <to> --why ...")
@@ -996,7 +1022,7 @@ def main(argv=None):
     s.add_argument("--weight")
     s.add_argument("--date")
     s.add_argument("--author", default="claude")
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.set_defaults(fn=cmd_link)
 
     s = sub.add_parser("source", help="keep what the owner hands over, as saved: a page (fetched from --url), a video, an "
@@ -1010,12 +1036,12 @@ def main(argv=None):
     s.add_argument("--by", help="its author or speaker")
     s.add_argument("--transcribed-by", dest="transcribed_by", help="the model that read the text from it")
     s.add_argument("--sparked-by", dest="sparked_by", help="the source that set a spark off without being its point")
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.set_defaults(fn=cmd_source)
 
     s = sub.add_parser("wiki", help="the compiled wiki (wiki/): compile (every item due), check (the health check)")
     s.add_argument("action", choices=["compile", "check"])
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.set_defaults(fn=cmd_wiki)
 
     s = sub.add_parser("capture", help="file what the owner says in a repo's sessions: run (the hourly job), check (the "
@@ -1030,7 +1056,7 @@ def main(argv=None):
     s.add_argument("--anywhere", action="store_true", help="check: the one in your own settings, run in every folder")
     s.add_argument("sessions", nargs="*", help="refile: session id prefixes")
     s.add_argument("--payload", help="check: the hook's JSON payload (default: stdin)")
-    s.add_argument("--repo", help="status: just this repo")
+    s.add_argument("--repo", help="status: just this repo, by its name in the config or its folder")
     s.add_argument("--dry-run", action="store_true", help="run: ask the model, print what it would file, file nothing")
     s.add_argument("--prompt-only", action="store_true", help="run: print each prompt; spends nothing, files nothing")
     s.set_defaults(fn=cmd_capture)
@@ -1060,7 +1086,7 @@ def main(argv=None):
     s = sub.add_parser("nodes", help="the node list (_nodes.jsonl in the events folder): prune drops rows for files that are gone, "
                                      "in one commit")
     s.add_argument("action", choices=["prune"])
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_nodes)
 
@@ -1072,13 +1098,13 @@ def main(argv=None):
     s.add_argument("--drop-link", action="append")
     s.add_argument("--drop-run", metavar="COMMIT", action="append", help="drop every link that run of the evidence sweep filed; "
                    "name each run a backlog landed in")
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.set_defaults(fn=cmd_fix)
 
     s = sub.add_parser("exclude", help="keep a path of the record out of the index ([index] exclude in its engram.toml), "
                                        "in one commit")
     s.add_argument("path")
-    s.add_argument("--repo")
+    s.add_argument("--repo", help=REPO_ONE)
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_exclude)
 
@@ -1109,7 +1135,7 @@ def main(argv=None):
     s.add_argument("repo", nargs="?", help="surface, base: the repo's folder; conversations: its folder or its name; review, "
                    "land: the pass's worktree")
     s.add_argument("--spec", help="review: the approved spec this builds")
-    s.add_argument("--repo", dest="only", metavar="NAME", help="run: only this repo, even if it passed this week")
+    s.add_argument("--repo", dest="only", metavar="NAME", help="run: only this repo (its name in the config or its folder), even if it passed this week")
     s.add_argument("--dry-run", metavar="DIR", help="run: each pass lands nothing and writes its plan to DIR/<repo>.md")
     s.add_argument("--approved", action="store_true", help=argparse.SUPPRESS)  # refused, with the route that replaced it
     s.add_argument("--print", action="store_true", help="run: print each pass's command; spends nothing")
@@ -1128,7 +1154,7 @@ def main(argv=None):
 
     s = sub.add_parser("summarize", help="summarize sessions (docs/summaries.md)")
     s.add_argument("--estimate", action="store_true", help="what a full run would take; spends nothing")
-    s.add_argument("--domain")
+    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO_FOLDER + "; default every one")
     s.add_argument("--session", help="comma list of session ids")
     s.add_argument("--limit", type=int)
     s.add_argument("--sample", type=int, help="a reproducible sample of this many sessions, picked by --seed")
@@ -1136,7 +1162,45 @@ def main(argv=None):
     s.add_argument("--workers", type=int, default=4)
     s.set_defaults(fn=cmd_summarize)
 
-    a = p.parse_args(argv)
+    helps = {c.dest: c.help for c in sub._choices_actions}  # listed by group below, not in one long list
+    sub._choices_actions.clear()
+    for c, sp in sub.choices.items():  # and whole atop each command's own help
+        sp.description = helps[c]
+    p.epilog = "\n\n".join(f"{g}:\n" + "\n".join(f"  {c:<10} {helps[c].split(': ')[0].split('; ')[0]}" for c in cs)
+                            for g, cs in GROUPS.items())
+    return p
+
+
+QUOTED = re.compile(r"`(?:uv run )?engram ([a-z]+(?: [^`]*)?)`")  # an engram command quoted in an instruction file
+
+
+def refused(text: str) -> list[tuple[str, str]]:
+    """Each engram command quoted in `text` (an AGENTS.md, a skill) that this engram refuses as it's spelled, with
+    argparse's reason: an option or a choice it doesn't take. A mention short of its arguments isn't one, and a
+    placeholder (`<ref>`, `${CLAUDE_SESSION_ID}`, `[--skip N]`'s brackets) stands for any value."""
+    out, p = [], parser()
+    commands = p._subparsers._group_actions[0].choices
+    for m in QUOTED.finditer(text):
+        line = re.sub(r"<[^>]*>|\$\{[^}]*\}", "x", m.group(1)).split(" | ")[0]
+        try:
+            words = shlex.split(line.replace("[", "").replace("]", "").replace("...", ""))
+        except ValueError:
+            continue
+        if words[0] not in commands:  # prose: `engram value review`
+            continue
+        said = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(said):
+                p.parse_args(words)
+        except SystemExit as e:
+            why = said.getvalue().strip().splitlines()[-1] if said.getvalue().strip() else ""
+            if e.code and ("unrecognized arguments" in why or "invalid choice" in why and "'x'" not in why):
+                out.append((f"engram {m.group(1)}", why))
+    return out
+
+
+def main(argv=None):
+    a = parser().parse_args(argv)
     if getattr(a, "as_of", None):  # one form of a day for git, the theory's dates and the period header
         try:
             a.as_of = date.fromisoformat(a.as_of).isoformat()
@@ -1149,6 +1213,10 @@ def main(argv=None):
             if not (a.fn is cmd_capture and a.action in ("run", "check") or a.fn is cmd_daily and a.action == "word"):
                 raise
         domain = getattr(a, "domain", None)  # one area named, for the spend ledger; a job sets its own where it knows more
+        if isinstance(domain, str) and "," not in domain and domain != "all":  # one repo, by its name or its folder
+            if not (name := named(domain, config.load())):
+                sys.exit(f"engram: {domain} names no repo engram serves (known: {', '.join(config.load())})")
+            domain = a.domain = name
         with llm.stopping(), llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),
                                     area=domain if isinstance(domain, str) and "," not in domain else ""):
             a.fn(a)

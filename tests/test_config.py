@@ -158,7 +158,7 @@ def test_a_search_of_every_area_skips_a_broken_record_in_one_line(env, garden, c
     other = make_repo(env["tmp"] / "shed", {".engram/engram.toml": '[domain]\nname = "shed"\n' + REWIRE, "roof.md": "# Roof\n\nThe shed roof leaks.\n"})
     env["set_repo"]("shed", other, pack=None)
     (garden / ".engram/engram.toml").write_text(TOML + '[index]\nevent = true\n')
-    cli.main(["search", "roof leaks", "--domain", "all"])
+    cli.main(["search", "roof leaks", "--repo", "all"])
     out, err = capsys.readouterr()
     assert "roof.md" in out
     assert err.count("\n") == 1 and "[index] event isn't a key engram reads" in err and err.endswith("; searching the rest\n")

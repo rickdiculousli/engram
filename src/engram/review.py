@@ -83,7 +83,7 @@ REDIRECT = re.compile(r"\d?[<>]{1,2}&?\S*")
 
 
 def engram_args(command: str) -> list[str] | None:
-    """The engram call in a shell command (`engram search "x" --domain notes | head`), or None."""
+    """The engram call in a shell command (`engram search "x" --repo notes | head`), or None."""
     for part in re.split(r"&&|\|\||[;|]", command):
         try:
             words = shlex.split(part)

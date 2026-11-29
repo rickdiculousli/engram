@@ -27,6 +27,11 @@ Two rules hold in every phase:
 
 **Escape hatch.** Until the first new entry lands, a migrator bug is fixed by resetting to the tag and re-migrating. After that, a mechanical error is edited out with `engram fix` ([technical](technical.md#mechanical-errors)).
 
+## When the command line changes
+
+A record repo's instruction files (`AGENTS.md`, `CLAUDE.md`, its skills) quote engram commands, and a spelling engram no longer takes fails the advisor mid-session. When engram's command line changes, each repo's instruction files are read for the commands it refuses (`engram.cli.refused`), in a scratch clone, and each is rewritten to the new spelling, in one commit; the owner sees the diff before it lands, as any instruction rewrite. The rewrites, as the command line now is:
+- `--domain <name>` is `--repo <name>`, on every command that took it.
+
 ## What gets deleted
 
 Each deletion lands in the same phase as its replacement, and only after a check shows engram holds all of it: hand-kept state, rendered logs and joins, staging pages, the old capture machinery and the repo's own shape checks give way to entries, threads with status entries, the theory graph, `engram now` and `engram lint`. `engram callers --deleted <paths>` must return zero hits. The repo's skills keep their judgment and read through engram.

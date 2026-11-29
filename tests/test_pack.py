@@ -110,7 +110,7 @@ def test_a_pack_reads_what_core_cant_and_core_indexes_it_like_any_source(env, tm
     (tmp_path / "rows-pack").mkdir()
     (tmp_path / "rows-pack/__init__.py").write_text(ROWS_PACK)
     env["set_repo"]("garden", repo, pack=tmp_path / "rows-pack")
-    cli.main(["ingest", "--domain", "garden"])
+    cli.main(["ingest", "--repo", "garden"])
     idx = open_index(index_path("garden"), readonly=True)
     db = idx.db
     assert tuple(db.execute("SELECT author, date_key FROM doc WHERE ref = 'views.jsonl#a1'").fetchone()) == ("sam", "2026-10-01")
@@ -122,7 +122,7 @@ def test_a_pack_reads_what_core_cant_and_core_indexes_it_like_any_source(env, tm
     idx.close()
     [hit] = [h for h in search.search("tomatoes", ["garden"], limit=5) if h["ref"].startswith("views")]
     assert hit["ref"] == "views.jsonl#a2" and hit["unit"]["size"] == 2  # the revision and what it revised: one result
-    cli.main(["ingest", "--domain", "garden", "--source", "loose"])
+    cli.main(["ingest", "--repo", "garden", "--source", "loose"])
     assert "loose 3" in capsys.readouterr().out  # a long record is cut into chunks
     assert summarize.segment_version("garden") == summarize.SEGMENT_VERSION + "g1"
     assert "\nRULES Sam\n" in summarize._segment_prompt("garden", "turns", set(), "")
@@ -144,7 +144,7 @@ def test_the_example_shop_is_read_through_its_pack_and_never_filed_for(env, tmp_
     make_repo(shop, {})
     env["set_repo"]("shop", shop, pack=shop / ".engram", summaries=True)
     assert not pack.load("shop").prompts.get("file") and config.load()["shop"].summaries
-    main(["ingest", "--domain", "shop"])
+    main(["ingest", "--repo", "shop"])
     hits = search.search("what's happening with the Hendersons", ["shop"], limit=3)
     assert hits and hits[0]["ref"] == "jobs.jsonl#oak-table"
     with pytest.raises(SystemExit, match="can't file"):

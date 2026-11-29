@@ -1258,3 +1258,70 @@ def session_start_line(mine, monkeypatch) -> str:
 def test_the_session_start_line_names_the_file_that_conflicts(two_clones, monkeypatch):
     conflicting(two_clones)
     assert "notes.md conflicts with the upstream's" in session_start_line(two_clones["mine"], monkeypatch)
+
+
+def stopped_am(mine):
+    """The owner's `git am`, stopped on a patch that doesn't apply: HEAD stays on its branch."""
+    (mine / "edit.patch").write_text("From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001\n"
+                                     "From: t <t@example.com>\nDate: Thu, 1 Oct 2026 00:00:00 +0000\nSubject: [PATCH] edit\n\n---\n"
+                                     "diff --git a/gone.md b/gone.md\n--- a/gone.md\n+++ b/gone.md\n@@ -1 +1 @@\n-old\n+new\n")
+    assert subprocess.run(["git", "-C", str(mine), "am", "-q", "edit.patch"], capture_output=True).returncode
+    (mine / "edit.patch").unlink()
+    assert git(mine, "symbolic-ref", "HEAD") == "refs/heads/main\n"
+
+
+def test_an_am_under_way_stops_the_rebase_and_is_never_called_a_conflict_nor_a_rebase(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    stopped_am(mine)
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
+    w["file"]()
+    why = w["failure"]()[1]
+    assert "an am is under way here, so no rebase onto it; finish it" in why
+    assert "conflict" not in why and "abort" not in why  # `git am --abort` would throw the owner's am away
+    assert (mine / ".git/rebase-apply").exists()  # the owner's am is still theirs to finish
+
+
+def test_a_push_that_fails_during_an_am_keeps_gits_own_line(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    stopped_am(mine)
+    git(mine, "commit", "-q", "--allow-empty", "-m", "mine")
+    git(mine, "remote", "set-url", "origin", str(w["hub"]) + "-gone")  # the hub can't be reached
+    assert not Store(mine).push()
+    why = w["failure"]()[1]
+    assert "gone" in why and "under way" not in why
+
+
+def test_a_rebase_of_the_owners_under_way_is_named_by_every_push_in_one_line(two_clones, monkeypatch):
+    w, mine = two_clones, two_clones["mine"]
+    (mine / "notes.md").write_text("# Notes\nmine\n")
+    git(mine, "commit", "-qam", "mine")
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
+    git(mine, "fetch", "-q")
+    assert subprocess.run(["git", "-C", str(mine), "rebase", "-q", "origin/main"], capture_output=True).returncode  # stopped
+    for _ in range(2):  # the filing's push, then the hourly retry
+        assert not Store(mine).push()
+        why = w["failure"]()[1]
+        assert why == "a rebase is under way here, so the branch can't be pushed; finish or abort it"
+    assert (mine / ".git/rebase-merge").exists()  # still the owner's to finish
+    line = session_start_line(mine, monkeypatch)
+    assert line.count("under way") == 1 and "(push mine: a rebase is under way here, so the branch can't be pushed; finish or abort it)" in line
+
+
+def test_a_repo_git_cant_read_keeps_gits_own_line_and_its_advice(two_clones, monkeypatch):
+    w, mine = two_clones, two_clones["mine"]
+    git(mine, "commit", "-q", "--allow-empty", "-m", "mine")
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")  # as a repo owned by another user reads to git
+    assert not Store(mine).push()
+    why = w["failure"]()[1]
+    assert "safe.directory" in why and "under way" not in why
+
+
+def test_a_check_for_a_rebase_that_times_out_after_a_failed_push_keeps_gits_line(two_clones, monkeypatch):
+    w, mine = two_clones, two_clones["mine"]
+    git(mine, "commit", "-q", "--allow-empty", "-m", "mine")
+    git(mine, "remote", "set-url", "origin", str(w["hub"]) + "-gone")
+    def slow(self, a):
+        if a[0] in ("symbolic-ref", "rev-parse"):
+            raise subprocess.TimeoutExpired("git", 1)
+    spy_git(monkeypatch, slow)
+    assert not Store(mine).push() and "gone" in w["failure"]()[1]

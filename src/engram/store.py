@@ -226,11 +226,18 @@ class Store:
     def push(self) -> bool:
         """Push to the upstream; the outcome is recorded either way, so a failure shows until a later push succeeds. A
         push the upstream rejects, having moved on, is rebased onto it once and pushed again (never forced); a rebase
-        that can't apply is aborted, and uncommitted changes stop it before it starts. A git call that hasn't answered
-        in PUSH_TIMEOUT seconds (a dead link) is killed and is a failed push, so it can't hold the hourly job or the
-        filer's lock."""
+        that can't apply is aborted, and uncommitted changes or a git operation under way stop it before it starts. A
+        git call that hasn't answered in PUSH_TIMEOUT seconds (a dead link) is killed and is a failed push, so it can't
+        hold the hourly job or the filer's lock. A push during a rebase (HEAD detached) says so, not git's advice on
+        pushing a detached HEAD."""
         err = self._push()
-        if err and "[rejected]" in err:
+        try:
+            rebasing = bool(err) and self._detached() and self._underway() == "rebase"
+        except subprocess.TimeoutExpired:
+            rebasing = False
+        if rebasing:
+            err = "a rebase is under way here, so the branch can't be pushed; finish or abort it"
+        elif err and "[rejected]" in err:
             err = self._rebase() or self._push()
         record_push(self.root, err is None, err)
         return err is None
@@ -255,6 +262,8 @@ class Store:
         try:
             if self._git("status", "--porcelain", "--untracked-files=no").stdout.strip():
                 return "push rejected, the upstream moved on: uncommitted changes stop the rebase onto it; commit them"
+            if busy := self._underway():
+                return f"push rejected, the upstream moved on: {'an' if busy == 'am' else 'a'} {busy} is under way here, so no rebase onto it; finish it"
             if (r := self._git("fetch", "-q")).returncode:
                 return f"push rejected, then the fetch failed: {(r.stderr or r.stdout).strip()[:200]}"
             sides = self._git("rev-parse", "HEAD", "@{u}").stdout.split()
@@ -276,6 +285,20 @@ class Store:
                     self._git("rebase", "--abort")
             return f"push rejected, then a git call timed out after {PUSH_TIMEOUT}s"
 
+    def _underway(self) -> str | None:
+        """The git operation stopped part way in this repo, if any: a rebase, an am (git's rebase-apply with HEAD on its
+        branch, where a rebase's is detached), a merge, a cherry-pick or a revert. None too when git can't read the
+        repo, so its own error stands."""
+        r = self._git("rev-parse", *(a for name, _ in UNDERWAY for a in ("--git-path", name)))
+        paths = r.stdout.splitlines() if r.returncode == 0 else []
+        what = next((w for (name, w), p in zip(UNDERWAY, paths) if p and (self.root / p).exists()), None)
+        if what == "rebase or am":
+            return "rebase" if self._detached() else "am"
+        return what
+
+    def _detached(self) -> bool:
+        return self._git("symbolic-ref", "-q", "HEAD").returncode == 1  # 1: not a branch; 128: git can't read HEAD
+
     def _failed(self, out: str) -> tuple[str, bool]:
         """Why the rebase stopped, its files first, and whether both sides changed them: the files that conflict, an
         untracked one in the upstream's way, or git's own first error."""
@@ -289,6 +312,8 @@ class Store:
 
 
 PUSH_TIMEOUT = 120  # seconds; a push to a reachable hub takes a few
+UNDERWAY = (("rebase-merge", "rebase"), ("rebase-apply", "rebase or am"), ("MERGE_HEAD", "merge"),
+            ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"))  # what git leaves in its dir, and whose
 PUSH = "CREATE TABLE IF NOT EXISTS push (root TEXT PRIMARY KEY, at TEXT, ok INTEGER, error TEXT, failed_since TEXT)"
 REBASE_TRIED = "CREATE TABLE IF NOT EXISTS rebase_tried (root TEXT PRIMARY KEY, sides TEXT, error TEXT)"
 

@@ -41,9 +41,11 @@ def _gate(code: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def _tests(code: Path) -> subprocess.CompletedProcess:
-    """Every test of the code under release, in its own checkout: the pre-commit runs only the fast ones."""
-    return subprocess.run(["uv", "run", "--quiet", "pytest", "-q", "-p", "no:cacheprovider"], cwd=code, capture_output=True,
-                          text=True)
+    """Every test of the code under release, in its own checkout: the pre-commit runs only the fast ones. Run as the
+    checkout's own Python's module, since `uv run pytest` takes a pytest on PATH when the checkout's has none, and
+    tests another checkout."""
+    return subprocess.run(["uv", "run", "--quiet", "python", "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=code,
+                          capture_output=True, text=True)
 
 
 def _log(tag: str) -> None:

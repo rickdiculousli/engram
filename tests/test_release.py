@@ -237,3 +237,22 @@ def test_a_failed_gate_sends_nothing_to_the_second_box(env, box, second):
     with pytest.raises(SystemExit, match="isn't \"same\""):
         release.release(box["code"])
     assert second["sent"] == []
+
+
+def test_the_releases_tests_are_the_checkouts_own_never_a_pytest_found_on_path(tmp_path, monkeypatch):
+    import os
+    import stat
+    code = tmp_path / "code"  # a checkout whose own environment has no pytest
+    code.mkdir()
+    (code / "pyproject.toml").write_text('[project]\nname = "code"\nversion = "0"\nrequires-python = ">=3.10"\n'
+                                         'dependencies = []\n\n[tool.uv]\npackage = false\n')
+    (code / "test_it.py").write_text("def test_it():\n    assert False\n")
+    other = tmp_path / "bin/pytest"  # another checkout's pytest, early on PATH
+    other.parent.mkdir()
+    other.write_text("#!/bin/sh\necho '1 passed'\n")
+    other.chmod(other.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{other.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    r = release._tests(code)
+    assert r.returncode != 0 and "No module named pytest" in r.stderr, r.stderr

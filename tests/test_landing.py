@@ -348,21 +348,33 @@ def test_a_diff_that_isnt_utf8_is_reviewed_and_lands(repo):
     assert "landed" in landing.land(w)
 
 
-@pytest.mark.parametrize("key", ["diff.external", "diff.txt.textconv", "color.ui"])
-def test_the_diff_a_review_reads_and_passes_is_the_commits_own_whatever_the_boxs_diff_settings(repo, key):
+def two_hunks(first="2", last="20"):
+    """A file whose lines `first` and `last` fall in hunks of their own, each with a blank line in its context."""
+    return "".join(f"{l}\n" for l in ["1", "", first, *map(str, range(3, 11)), "", *map(str, range(11, 20)), last, "", "21"])
+
+
+@pytest.mark.parametrize("key", ["diff.external", "diff.txt.textconv", "color.ui", "diff.suppressBlankEmpty", "GIT_DIFF_OPTS"])
+def test_the_diff_a_review_reads_and_passes_is_the_commits_own_whatever_the_boxs_diff_settings(repo, monkeypatch, key):
     tool = repo.parent / "difftool"  # an owner's diff tool or text conversion: its own output, never a patch
     tool.write_text("#!/bin/sh\necho a tool's own view\n")
     tool.chmod(0o755)
     (repo / ".git/info/attributes").write_text("*.txt diff=txt\n")
-    git(repo, "config", key, "always" if key == "color.ui" else str(tool))
-    w = change(repo)
+    (repo / "a.txt").write_text(two_hunks())
+    git(repo, "commit", "-qam", "a longer file")
+    git(repo, "push", "-q", "origin", "main")
+    if key == "GIT_DIFF_OPTS":  # git's unified option for every diff it prints
+        monkeypatch.setenv(key, "--unified=0")
+    else:
+        git(repo, "config", key, {"color.ui": "always", "diff.suppressBlankEmpty": "true"}.get(key, str(tool)))
+    w = change(repo, files={"a.txt": two_hunks("two", "twenty")})
     run, calls = reviewer(PASS)
     assert landing.review(w, runner=run)[0]
-    assert "\n-one\n+two\n" in calls[0]["prompt"]  # the change itself, as a patch
-    (w / "a.txt").write_text("three\n")
-    git(w, "commit", "-qa", "--amend", "--no-edit")  # the same line over another diff: no review saw it
+    (w / "a.txt").write_text(two_hunks("two", "TWENTY"))
+    git(w, "commit", "-qa", "--amend", "--no-edit")  # the same line over another diff past its first hunk: no review saw it
     with pytest.raises(SystemExit, match="no review passed"):
         landing.land(w)
+    said = calls[0]["prompt"]  # the change itself, as a patch, with its context
+    assert "\n 1\n \n-2\n+two\n 3\n" in said and "\n 19\n-20\n+twenty\n \n 21\n" in said
 
 
 def test_a_binary_files_review_holds_as_the_repos_short_ids_grow(repo):

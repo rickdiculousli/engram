@@ -58,8 +58,8 @@ it stands, the fix included, on your own judgment:
 """
 
 
-def _git(cwd: Path, *args: str, stdin: str | None = None, strip: bool = True) -> str:
-    r = subprocess.run(["git", "-C", str(cwd), *args], input=stdin, capture_output=True, text=True,
+def _git(cwd: Path, *args: str, stdin: str | None = None, strip: bool = True, env: dict | None = None) -> str:
+    r = subprocess.run(["git", "-C", str(cwd), *args], input=stdin, capture_output=True, text=True, env=env,
                        errors="surrogateescape")  # a record's bytes needn't be UTF-8
     if r.returncode:
         sys.exit(f"engram refine: git {' '.join(args)}: {(r.stderr or r.stdout).strip()}")
@@ -95,12 +95,14 @@ def target(repo: Path) -> tuple[str, str]:
 
 def _change(worktree: Path, landing: bool = False) -> dict:
     """What a pass's worktree would land: its repo, branch and target, its one commit and its diff, what the owner would
-    be told, and a mark of the two that a review vouches for. The diff is git's plumbing one, which no diff setting of
-    the box's shapes (an external tool, a text conversion, colour); the mark is its `git patch-id`, which counts its
-    lines, context and file names, and a binary file's blob ids, but not its place in the file, so a rebase that leaves
-    it alone keeps the mark. More than one commit, a diff patch-id finds no patch in, or under a pass a path it may not
-    change, is refused here, before a review is paid for. For `land`, a commit the default branch has already, the
-    remote's or the checkout's, comes back `taken`, from there: a landing cut short after one took it leaves it so."""
+    be told, and a mark of the two that a review vouches for. The diff is git's plumbing one, which an external tool, a
+    text conversion, colour, `GIT_DIFF_OPTS` or a blank line printed empty doesn't shape; a file git treats as binary
+    (by an attribute, `diff.<driver>.binary` or `core.bigFileThreshold`) reads as "Binary files ... differ". The mark
+    is its `git patch-id`, which counts its lines, context and file names, and a binary file's blob ids, but not its
+    place in the file, so a rebase that leaves it alone keeps the mark. More than one commit, a diff patch-id finds no
+    patch in, or under a pass a path it may not change, is refused here, before a review is paid for. For `land`, a
+    commit the default branch has already, the remote's or the checkout's, comes back `taken`, from there: a landing cut
+    short after one took it leaves it so."""
     repo = Path(_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
     branch = _git(worktree, "symbolic-ref", "--short", "HEAD")
     if not branch.startswith("refinement/"):
@@ -117,7 +119,8 @@ def _change(worktree: Path, landing: bool = False) -> dict:
     if on:
         return at | {"commit": commit, "taken": True}
     base = _git(worktree, "merge-base", ref, "HEAD")
-    diff = _git(worktree, "diff-tree", "-p", "--full-index", base, "HEAD", strip=False)
+    diff = _git(worktree, "-c", "diff.suppressBlankEmpty=false", "diff-tree", "-p", "--full-index", base, "HEAD",
+                strip=False, env={k: v for k, v in os.environ.items() if k != "GIT_DIFF_OPTS"})
     if not diff:
         sys.exit(f"engram refine: {branch} changes nothing")
     if len(commits := _git(worktree, "rev-list", f"{base}..HEAD").split()) != 1:

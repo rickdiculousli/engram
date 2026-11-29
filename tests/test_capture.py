@@ -241,6 +241,11 @@ def loaded(world, monkeypatch):
     return {"ran": ran, "plist": plist, "untouched": untouched}
 
 
+def repair_all() -> list[dict]:
+    """What a session start repairs: the repo's pieces, then the box's jobs."""
+    return setup.repair("medical") + setup.repair_jobs()
+
+
 def test_a_scratch_data_folder_leaves_the_real_install_alone(world, loaded, monkeypatch):
     import shutil
     real, scratch = world["tmp"] / "real", world["tmp"] / "data"
@@ -248,26 +253,26 @@ def test_a_scratch_data_folder_leaves_the_real_install_alone(world, loaded, monk
     shutil.copy(scratch / "capture.sqlite", real / "capture.sqlite")  # the scratch copy holds the real rows
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: real)
     monkeypatch.setattr("engram.release.clone", lambda: world["tmp"] / "no-release")  # the release rule off
-    assert setup.repair("medical") == [] and loaded["untouched"]()
+    assert repair_all() == [] and loaded["untouched"]()
     with pytest.raises(SystemExit, match="scratch data folder"):
         setup.setup(world["repo"], world["tmp"] / "LaunchAgents", load=True)
     assert loaded["untouched"]()
     (world["tmp"] / "sub").mkdir()
     monkeypatch.setenv("ENGRAM_DATA", str(world["tmp"] / "sub/../real"))  # the default, named another way
     shutil.copy(scratch / "capture.sqlite", real / "capture.sqlite")
-    assert len([d for d in setup.repair("medical") if d["ok"]]) == 3 and loaded["plist"].exists()
+    assert len([d for d in repair_all() if d["ok"]]) == 3 and loaded["plist"].exists()
 
 
 def test_only_the_release_repairs_a_loaded_install(world, loaded, monkeypatch):
     rel = world["tmp"] / "data/release"
     rel.mkdir()  # the scratch rule off: the test's data folder is the box's own
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: world["tmp"] / "data")
-    assert setup.repair("medical") == [] and loaded["untouched"]()
+    assert repair_all() == [] and loaded["untouched"]()
     with pytest.raises(SystemExit, match="not the release clone"):
         setup.setup(world["repo"], world["tmp"] / "LaunchAgents", load=True)
     assert hourly.session_start(world["payload"]) == "" and loaded["untouched"]()
     monkeypatch.setattr("engram.release.clone", lambda: Path(setup.this_code()).parents[1])  # running from the release
-    assert len([d for d in setup.repair("medical") if d["ok"]]) == 3 and loaded["plist"].exists()
+    assert len([d for d in repair_all() if d["ok"]]) == 3 and loaded["plist"].exists()
     assert [a[1] for a in loaded["ran"] if a[1] in ("bootout", "bootstrap")] == ["bootout", "bootstrap"]
 
 
@@ -286,7 +291,22 @@ def test_the_daily_and_weekly_jobs_are_installed_only_where_a_repair_would_be(wo
 
 def test_any_engram_repairs_a_loaded_install_with_no_release_clone(world, loaded, monkeypatch):
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: world["tmp"] / "data")
-    assert len([d for d in setup.repair("medical") if d["ok"]]) == 3 and loaded["plist"].exists()
+    assert len([d for d in repair_all() if d["ok"]]) == 3 and loaded["plist"].exists()
+
+
+def test_another_config_than_the_jobs_read_leaves_the_real_jobs_alone(world, loaded, monkeypatch):
+    import shutil
+    from engram import daily
+    monkeypatch.setattr("engram.paths.default_data_dir", lambda: world["tmp"] / "data")  # the box's own data folder
+    assert [d["what"] for d in setup.repair_jobs() if d["ok"]] == ["the hourly job is missing"]  # as the box's config has it
+    job = plistlib.loads(loaded["plist"].read_bytes())
+    loaded["plist"].write_bytes(plistlib.dumps(job | {"ProgramArguments": job["ProgramArguments"][2:]}))  # stale
+    stale = loaded["plist"].read_bytes()
+    shutil.copy(world["tmp"] / "config.toml", world["tmp"] / "scratch.toml")
+    monkeypatch.setenv("ENGRAM_CONFIG", str(world["tmp"] / "scratch.toml"))  # a scratch config, the real data folder
+    assert "ENGRAM_CONFIG" in setup.refused()["job"] and setup.repair_jobs() == [] and loaded["plist"].read_bytes() == stale
+    with pytest.raises(SystemExit, match="ENGRAM_CONFIG"):
+        daily.install(world["tmp"] / "LaunchAgents", load=True)
 
 
 def test_setup_refuses_a_repo_with_no_current_rewiring(world):
@@ -1386,7 +1406,7 @@ def test_a_launcher_at_another_path_running_the_same_code_is_not_old(world):
     hook.write_text(hook.read_text().replace(here, str(other)))
     plist = tmp / "LaunchAgents" / f"{setup.LABEL}.plist"
     conf = plistlib.loads(plist.read_bytes())
-    conf["ProgramArguments"][0] = str(other)
+    conf["ProgramArguments"][2] = str(other)  # after the wrapper that keeps the Mac awake
     plist.write_bytes(plistlib.dumps(conf))
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "installed from elsewhere")
@@ -1652,7 +1672,7 @@ def test_the_hourly_job_installs_on_a_box_with_no_repo_set_up(env, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["tmp"] / "claude"))
     monkeypatch.setattr(setup.jobs, "install", lambda agents, label, args, log, load, **when: got.update(label=label, args=args, load=load, **when))
     setup.install()
-    assert got["label"] == setup.LABEL and got["args"][-2:] == ["capture", "run"] and got["load"] and got["every"] == 3600
+    assert got["label"] == setup.LABEL and got["args"][-2:] == ["capture", "run"] and got["load"] and got["hourly"]
 
 
 def test_a_job_that_exits_doesnt_end_the_hourly_run_which_still_finishes_and_logs_itself(world, env):  # test 45, second half

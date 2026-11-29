@@ -3,6 +3,7 @@ the tag, moves the release clone the hourly job runs to it and logs the tag with
 the new baseline. `engram release <tag>` moves the clone to a tag already made: the second box's release, or a
 rollback. On the gated box, either ends by moving the second box (`[daily] box`) to the same tag. Every step reads what's there first, so a rerun after a stop finishes the same release under the same tag."""
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -60,8 +61,8 @@ def _log(tag: str) -> None:
 
 def advance(tag: str, source: Path, gated: dict | None = None) -> str:
     """The release clone moved to `tag` (fetched from `source`) and the tag logged with the pins it runs with, so a
-    rollback moves both back. Refuses, before moving anything, when the gate's run measured another pack than the one
-    pinned."""
+    rollback moves both back, then the box's jobs repaired by the code it moved to. Refuses, before moving anything,
+    when the gate's run measured another pack than the one pinned."""
     from engram import pack
     dom, _ = gate()
     if gated is not None and dom in pins():
@@ -72,7 +73,22 @@ def advance(tag: str, source: Path, gated: dict | None = None) -> str:
         _git(clone(), "fetch", "-q", str(source), f"refs/tags/{tag}:refs/tags/{tag}")
     _git(clone(), "checkout", "-q", tag)
     _log(tag)
+    if (r := _repair_jobs()).returncode:
+        print(f"engram release: {tag} runs here, but the box's jobs aren't all as it writes them; the next session start "
+              f"tries again\n{(r.stdout + r.stderr).strip()}", flush=True)
     return tag
+
+
+def _repair_jobs() -> subprocess.CompletedProcess:
+    """The box's timed jobs rewritten by the release's own engram (`~/.local/bin/engram`), now at the new tag, in its
+    own process: this one still runs the code from before the move. Why here: the runs after a release, a flip's
+    catch-up included, then run under the job files the new code writes, and no job rewrites its own from its run."""
+    path = f"{Path.home() / '.local/bin'}{os.pathsep}{os.environ.get('PATH', '')}"
+    try:
+        return subprocess.run(["engram", "capture", "repair"], env=os.environ | {"PATH": path}, capture_output=True,
+                              text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess([], 1, "", f"engram capture repair: {e}")
 
 
 def _tag_for(source: Path, sha: str) -> tuple[str, bool]:

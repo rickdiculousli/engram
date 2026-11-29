@@ -5,12 +5,13 @@ STORE GARBAGE" that means their checked summaries, kept current for the repos se
 `summaries = true`, which files nothing; raw transcripts are never indexed); files each session started in a repo set up that has grown since it was last filed and has been idle an hour
 (`capture.file_session`, then `capture.renew`); saves what the owner typed in his own apps (`capture.app_rows`); for the areas that have them, narrows hedged dates by new dated
 documents (`narrow.run`), compiles onto the map, summarizes long records and runs the value review; re-checks theory
-changes whose re-check never ran, syncs each repo's document ids, repairs the install, retries a failed push, and
+changes whose re-check never ran, syncs each repo's document ids, repairs each repo's settings and hook (never a
+job's file, which a Mac's reload would stop mid-run: the session start and the release do that), retries a failed push, and
 re-reads every domain's record into its index, what's built by searching it included (`ingest.record`), so no question
 waits for that; then writes the session pages of each vault that asks for them (`vaultpages`).
 
-The install's health: the SessionStart hook checks the install and repairs it (it's the only thing that notices a dead
-job), printing one line if a repair fails; then, where setup widened Claude's Bash window, that engram's output is read
+The install's health: the SessionStart hook checks the install and repairs it, the box's jobs included (it's the only
+thing that notices a dead job), printing one line if a repair fails; then, where setup widened Claude's Bash window, that engram's output is read
 whole; then, in a repo with notes, where the last session stopped and whether the latest chat is saved yet; then where things stand (`engram now`), cut from its end to fit what Claude Code shows whole; then the weekly
 refinement's files that won't parse. `engram capture status` shows the record's side of it (`record_state`). State
 lives in the data folder, never in the repo.
@@ -69,7 +70,7 @@ def lock(wait: bool = False):
 
 
 def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime | None = None) -> dict:
-    """The hourly job: index changed sessions, file every due session of each repo set up, repair the install. A dry
+    """The hourly job: index changed sessions, file every due session of each repo set up, repair the repos. A dry
     run files nothing and moves no mark; with `ask` set to `capture.prompt_only` it also spends nothing. What it spent
     (`usd`) is the spend ledger's for its run: every call it made, written as it was made."""
     out = {"sessions": 0, "filed": 0, "renewed": 0, "dropped": [], "kept": [], "would_file": [], "usd": 0.0, "skipped": False,
@@ -279,8 +280,9 @@ def record_state(root: Path) -> list[str]:
 
 
 def problems(domain: str) -> list[str]:
-    """What's wrong with capture for a repo set up for it, after repairing what can be; empty when healthy."""
-    out = [f"couldn't repair {r['what']} ({r['error']})" for r in setup.repair(domain) if not r["ok"]]
+    """What's wrong with capture for a repo set up for it, after repairing what can be, the box's timed jobs included;
+    empty when healthy."""
+    out = [f"couldn't repair {r['what']} ({r['error']})" for r in setup.repair(domain) + setup.repair_jobs() if not r["ok"]]
     with contextlib.closing(capture.db()) as c:
         row = c.execute("SELECT at FROM repo WHERE domain = ?", (domain,)).fetchone()
         if not row:
@@ -366,8 +368,8 @@ def last_session(root: Path, current: str) -> list[str]:
 
 def vault_start(payload: dict) -> str:
     """The session-start check `engram capture install` puts in the owner's own settings, run in every folder: silent
-    unless the session starts in a vault whose summaries are on, where a missing or stale hourly job is put back, with
-    one line only when that fails."""
+    unless the session starts in a vault whose summaries are on, where any of the box's timed jobs that's missing or
+    stale is put back, with one line only when that fails."""
     cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")
     try:
         if not cwd or not any(d.summaries and vault.is_vault(d.repo) and Path(cwd).resolve().is_relative_to(d.repo.resolve())
@@ -378,9 +380,9 @@ def vault_start(payload: dict) -> str:
             if capture.repo_of(cwd):
                 return ""
         return broken(e)
-    why = setup.heal()
-    return (f"engram's hourly job isn't running, so this vault's sessions aren't remembered ({why}): run "
-            f"`engram capture status` and tell {config.owner()} in one line.") if why else ""
+    bad = [f"{r['what']}, and repairing it failed: {r['error']}" for r in setup.repair_jobs() if not r["ok"]]
+    return (f"engram's jobs aren't all running, so this vault's sessions may not be remembered ({'; '.join(bad)}): run "
+            f"`engram capture status` and tell {config.owner()} in one line.") if bad else ""
 
 
 def session_start(payload: dict) -> str:

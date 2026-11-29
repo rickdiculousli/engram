@@ -10,11 +10,13 @@ def test_a_linux_job_is_a_systemd_service_and_timer_that_reads_back(tmp_path, mo
     monkeypatch.setattr(jobs, "KIND", "systemd")
     monkeypatch.setenv("ENGRAM_DATA", str(tmp_path / "my data"))
     args = ["/home/sam/.local/bin/engram", "capture", "run"]
-    p = jobs.install(tmp_path, "engram.capture", args, tmp_path / "capture.log", load=False, every=3600)
-    assert p.name == "engram.capture.service" and jobs.command(tmp_path, "engram.capture") == args
+    p = jobs.install(tmp_path, "engram.capture", args, tmp_path / "capture.log", load=False, hourly=True)
+    assert p.name == "engram.capture.service" and jobs.written(tmp_path, "engram.capture")[0] == args
+    assert jobs.current(tmp_path, "engram.capture", args, tmp_path / "capture.log", hourly=True)
     assert "'ENGRAM_DATA=" + str(tmp_path / "my data") + "'" in p.read_text()
-    timer = (tmp_path / "engram.capture.timer").read_text()
-    assert "OnUnitActiveSec=3600" in timer and "Persistent=true" in timer
+    timer = (tmp_path / "engram.capture.timer").read_text().splitlines()
+    # on the clock, so a run missed while the box slept catches up when it wakes (Persistent has no effect otherwise)
+    assert "OnCalendar=hourly" in timer and "Persistent=true" in timer and not any("OnUnitActiveSec" in l for l in timer)
 
     jobs.install(tmp_path, "engram.refine", ["engram", "refine", "run"], tmp_path / "r.log", load=False, at=refine.SCHEDULE)
     jobs.install(tmp_path, "engram.daily", ["engram", "daily", "run"], tmp_path / "d.log", load=False,
@@ -25,7 +27,31 @@ def test_a_linux_job_is_a_systemd_service_and_timer_that_reads_back(tmp_path, mo
     assert jobs.awake(["engram"]) == ["engram"]
 
     jobs.remove(tmp_path, "engram.capture", load=False)
-    assert jobs.command(tmp_path, "engram.capture") is None and not (tmp_path / "engram.capture.timer").exists()
+    assert jobs.written(tmp_path, "engram.capture") is None and not (tmp_path / "engram.capture.timer").exists()
+
+
+@pytest.mark.fast
+def test_a_mac_job_stays_awake_and_carries_where_engrams_config_and_claudes_sign_in_are(tmp_path, monkeypatch):
+    import plistlib
+    monkeypatch.setenv("ENGRAM_CONFIG", str(tmp_path / "my config.toml"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-not-a-real-key")
+    args = ["/Users/sam/.local/bin/engram", "daily", "run"]
+    p = jobs.install(tmp_path, "engram.daily", args, tmp_path / "d.log", load=False, at=[{"Hour": 4, "Minute": 0}])
+    job = plistlib.loads(p.read_bytes())
+    assert job["ProgramArguments"] == ["/usr/bin/caffeinate", "-i", *args] and jobs.written(tmp_path, "engram.daily")[0] == args
+    current = lambda: jobs.current(tmp_path, "engram.daily", args, tmp_path / "d.log", at=[{"Hour": 4, "Minute": 0}])
+    monkeypatch.setenv("PATH", "/elsewhere")  # a session's own PATH is no reason to rewrite it
+    assert current()
+    env = job["EnvironmentVariables"]
+    assert env["ENGRAM_CONFIG"] == str(tmp_path / "my config.toml") and env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "claude")
+    assert "ANTHROPIC_API_KEY" not in env and "sk-not-a-real-key" not in p.read_text()
+    monkeypatch.setenv("ENGRAM_CONFIG", str(tmp_path / "moved.toml"))
+    assert not current()  # it doesn't carry where the config is now
+    monkeypatch.setenv("ENGRAM_CONFIG", str(tmp_path / "my config.toml"))
+    job["ProgramArguments"] = args  # as an engram that didn't keep it awake wrote it
+    p.write_bytes(plistlib.dumps(job))
+    assert jobs.written(tmp_path, "engram.daily")[0] == args and not current()  # not install's: a repair rewrites it
 
 
 def test_each_jobs_log_starts_afresh_past_its_cap_and_keeps_a_few(env, monkeypatch):
@@ -47,6 +73,19 @@ def test_each_jobs_log_starts_afresh_past_its_cap_and_keeps_a_few(env, monkeypat
     (env["data"] / "logs/daily.log").write_text("x" * 200)
     daily.run()
     assert (env["data"] / "logs/daily.log.1").read_text() == "x" * 200
+
+
+@pytest.mark.fast
+def test_a_linux_hourly_job_that_runs_on_an_interval_is_put_back_on_the_clock(tmp_path, monkeypatch):
+    from engram import setup
+    monkeypatch.setattr(jobs, "KIND", "systemd")
+    setup.install_job({"launch_agents_dir": str(tmp_path), "load": False})
+    assert setup.job_problem(tmp_path, load=False) is None
+    timer = tmp_path / f"{setup.LABEL}.timer"
+    timer.write_text(timer.read_text().replace("OnCalendar=hourly", "OnUnitActiveSec=3600"))  # as an older engram wrote it
+    assert setup.job_problem(tmp_path, load=False)
+    setup.install_job({"launch_agents_dir": str(tmp_path), "load": False})  # what a repair does with it
+    assert "OnCalendar=hourly" in timer.read_text() and setup.job_problem(tmp_path, load=False) is None
 
 
 @pytest.mark.fast

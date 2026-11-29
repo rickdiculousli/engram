@@ -634,6 +634,15 @@ def cmd_capture(a):
             missing += [] if hits else [pre]
         if missing:
             sys.exit(f"no filed session starts with: {', '.join(missing)}")
+    elif a.action == "repair":
+        from engram import setup
+        if why := setup.refused().get("job"):
+            sys.exit(f"engram capture repair: the box's jobs are left alone: {why}")
+        done = setup.repair_jobs()
+        for r in done:
+            print(f"repaired: {r['what']}" + ("" if r["ok"] else f" (failed: {r['error']})"))
+        if any(not r["ok"] for r in done):
+            sys.exit(1)
     elif a.action == "check":
         line = (hourly.vault_start if a.vault else hourly.session_start)(_payload(a))
         if line:
@@ -1047,12 +1056,13 @@ def main(argv=None):
     s.set_defaults(fn=cmd_wiki)
 
     s = sub.add_parser("capture", help="file what the owner says in a repo's sessions: run (the hourly job), check (the "
-                                       "session-start health check and repair), status (whether it's running), install (the "
+                                       "session-start health check and repair), repair (the box's timed jobs put right, as a release does), status "
+                                       "(whether it's running), install (the "
                                        "hourly job on its own, with a session-start check in your own Claude Code settings that "
                                        "keeps it running from a vault whose summaries are on), uninstall (undoes install), "
                                        "refile <session-prefix>... (clear sessions' filed mark so the next run reads them "
                                        "again; deletes nothing)")
-    s.add_argument("action", choices=["run", "check", "status", "install", "uninstall", "refile"])
+    s.add_argument("action", choices=["run", "check", "repair", "status", "install", "uninstall", "refile"])
     s.add_argument("--vault", action="store_true", help="check: the one install puts in your own settings, for a vault")
     s.add_argument("sessions", nargs="*", help="refile: session id prefixes")
     s.add_argument("--payload", help="check: the hook's JSON payload (default: stdin)")

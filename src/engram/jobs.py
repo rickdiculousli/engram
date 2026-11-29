@@ -1,8 +1,9 @@
 """engram's timed jobs (the hourly filer, the weekly pass, the daily copy): a launchd job on macOS, a systemd user timer
-on Linux, WSL2 included once systemd is on there. A job is a label, the command it runs, its log, and when: `every`
-seconds from when it's loaded, or `at` times in launchd's calendar keys (`Hour`, `Minute`, and `Weekday`, 0 for
-Sunday, for a weekly one). A time missed asleep runs on wake on both. Linux runs user timers only while the user's manager runs, so
-`loginctl enable-linger` keeps them going logged out."""
+on Linux, WSL2 included once systemd is on there. A job is a label, the command it runs, its log, and when: `hourly`,
+at the top of each hour on Linux and every hour from when it's loaded on a Mac, or `at` times in launchd's calendar
+keys (`Hour`, `Minute`, and `Weekday`, 0 for Sunday, for a weekly one). A time missed asleep runs on wake on both, and a
+Mac stays awake while a job runs. Linux runs user timers only while the user's manager runs, so `loginctl
+enable-linger` keeps them going logged out."""
 import contextlib
 import os
 import plistlib
@@ -27,9 +28,16 @@ def path(d: Path, label: str) -> Path:
     return d / f"{label}.{'plist' if KIND == 'launchd' else 'service'}"
 
 
+AWAKE = ["/usr/bin/caffeinate", "-i"]
+# What a job carries from the shell that installs it, beside PATH and HOME: where engram's data and config are and where
+# Claude Code keeps its sign-in, each only when set. Never a secret: a unit file is readable, so a job signs in as Claude
+# Code's own stored login does.
+CARRIED = ("ENGRAM_DATA", "ENGRAM_CONFIG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR")
+
+
 def awake(args: list[str]) -> list[str]:
     """A command kept from sleep while it runs: macOS's caffeinate; a Linux box is left to its own power settings."""
-    return ["/usr/bin/caffeinate", "-i", *args] if KIND == "launchd" else args
+    return [*AWAKE, *args] if KIND == "launchd" else args
 
 
 LOG_CAP, LOGS_KEPT = 1_000_000, 3  # bytes a job's log grows to before it starts afresh, and how many full ones stay
@@ -53,39 +61,50 @@ def _run(*a: str) -> subprocess.CompletedProcess:
     return subprocess.run(list(a), capture_output=True, text=True)
 
 
+def carried() -> dict[str, str]:
+    """What a job installed from here carries of CARRIED, as absolute paths."""
+    return {k: str(Path(os.environ[k]).expanduser().absolute()) for k in CARRIED if os.environ.get(k)}
+
+
 def _env() -> dict:
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(Path.home())}
-    if os.environ.get("ENGRAM_DATA"):
-        env["ENGRAM_DATA"] = os.environ["ENGRAM_DATA"]
-    return env
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(Path.home()), **carried()}
 
 
-def install(d: Path, label: str, args: list[str], log: Path, load: bool, every: int | None = None,
-            at: list[dict] | None = None) -> Path:
-    """Write the job with this PATH, HOME and data folder, and (re)load it; running it again changes nothing."""
-    d.mkdir(parents=True, exist_ok=True)
-    p = path(d, label)
+def _files(d: Path, label: str, args: list[str], log: Path, hourly: bool, at: list[dict] | None,
+           env: dict) -> dict[Path, bytes]:
+    """The job's files and what `install` writes in each."""
+    p, args = path(d, label), awake(args)
     if KIND == "launchd":
-        when = ({"StartInterval": every, "RunAtLoad": True} if every else
+        when = ({"StartInterval": 3600, "RunAtLoad": True} if hourly else
                 {"StartCalendarInterval": at[0] if len(at) == 1 else at})
-        p.write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": args, **when, "EnvironmentVariables": _env(),
-                                      "StandardOutPath": str(log), "StandardErrorPath": str(log)}))
-        if load:
-            uid = os.getuid()
-            _run("launchctl", "bootout", f"gui/{uid}/{label}")
-            r = _run("launchctl", "bootstrap", f"gui/{uid}", str(p))
-            if r.returncode:
-                raise RuntimeError(f"launchctl bootstrap: {r.stderr.strip()[:200]}")
-        return p
-    env = " ".join(shlex.quote(f"{k}={v}") for k, v in _env().items())
-    p.write_text(f"[Unit]\nDescription=engram: {label}\n\n[Service]\nType=oneshot\nExecStart={shlex.join(args)}\n"
-                 f"Environment={env}\nStandardOutput=append:{log}\nStandardError=append:{log}\n")
-    when = (f"OnActiveSec=1\nOnUnitActiveSec={every}\n" if every else
+        return {p: plistlib.dumps({"Label": label, "ProgramArguments": args, **when, "EnvironmentVariables": env,
+                                   "StandardOutPath": str(log), "StandardErrorPath": str(log)})}
+    env = " ".join(shlex.quote(f"{k}={v}") for k, v in env.items())
+    when = ("OnActiveSec=1\nOnCalendar=hourly\n" if hourly else  # calendar time, which Persistent catches up on resume
             "".join(f"OnCalendar={DAYS[t['Weekday']] + ' ' if 'Weekday' in t else ''}*-*-* {t['Hour']:02d}:{t['Minute']:02d}:00\n"
                     for t in at))
-    p.with_suffix(".timer").write_text(f"[Unit]\nDescription=engram: {label}\n\n[Timer]\n{when}Persistent=true\n\n"
-                                       "[Install]\nWantedBy=timers.target\n")
-    if load:
+    return {p: (f"[Unit]\nDescription=engram: {label}\n\n[Service]\nType=oneshot\nExecStart={shlex.join(args)}\n"
+                f"Environment={env}\nStandardOutput=append:{log}\nStandardError=append:{log}\n").encode(),
+            p.with_suffix(".timer"): (f"[Unit]\nDescription=engram: {label}\n\n[Timer]\n{when}Persistent=true\n\n"
+                                      "[Install]\nWantedBy=timers.target\n").encode()}
+
+
+def install(d: Path, label: str, args: list[str], log: Path, load: bool, hourly: bool = False,
+            at: list[dict] | None = None) -> Path:
+    """Write the job, kept awake, with this PATH, HOME and what it carries (CARRIED), and (re)load it; running it again
+    changes nothing. On a Mac the reload stops a run of the job that's going, so a job is never rewritten from its own
+    run."""
+    d.mkdir(parents=True, exist_ok=True)
+    for f, text in _files(d, label, args, log, hourly, at, _env()).items():
+        f.write_bytes(text)
+    p = path(d, label)
+    if load and KIND == "launchd":
+        uid = os.getuid()
+        _run("launchctl", "bootout", f"gui/{uid}/{label}")
+        r = _run("launchctl", "bootstrap", f"gui/{uid}", str(p))
+        if r.returncode:
+            raise RuntimeError(f"launchctl bootstrap: {r.stderr.strip()[:200]}")
+    elif load:
         _run("systemctl", "--user", "daemon-reload")
         r = _run("systemctl", "--user", "enable", "--now", f"{label}.timer")
         if r.returncode:
@@ -93,15 +112,38 @@ def install(d: Path, label: str, args: list[str], log: Path, load: bool, every: 
     return p
 
 
-def command(d: Path, label: str) -> list[str] | None:
-    """The command the job's file runs, or None when there's no file."""
+def written(d: Path, label: str) -> tuple[list[str], dict[str, str]] | None:
+    """The command the job's file runs, less the wrapper that keeps a Mac awake, and the environment it gives it; None
+    when there's no file, and nothing of either from a file that doesn't read as a job."""
     p = path(d, label)
     if not p.exists():
         return None
+    try:
+        if KIND == "launchd":
+            job = plistlib.loads(p.read_bytes())
+            args = job.get("ProgramArguments", [])
+            return args[len(AWAKE):] if args[:len(AWAKE)] == AWAKE else args, job.get("EnvironmentVariables", {})
+        lines = p.read_text().splitlines()
+        key = lambda k: next((l.removeprefix(k) for l in lines if l.startswith(k)), "")
+        return shlex.split(key("ExecStart=")), dict(kv.split("=", 1) for kv in shlex.split(key("Environment=")))
+    except (ValueError, plistlib.InvalidFileException):
+        return [], {}
+
+
+def current(d: Path, label: str, args: list[str], log: Path, hourly: bool = False, at: list[dict] | None = None) -> bool:
+    """Whether the job's files are what `install` writes from here, but for the PATH and HOME of the shell that wrote
+    them: on a Mac kept awake, on Linux with its timer on the clock, carrying CARRIED as this process has it."""
+    if not (had := written(d, label)) or not had[0]:
+        return False
+    env = _env() | {k: had[1][k] for k in ("PATH", "HOME") if k in had[1]}
+    return all(f.exists() and f.read_bytes() == text for f, text in _files(d, label, args, log, hourly, at, env).items())
+
+
+def running(label: str) -> bool:
+    """Whether launchd or systemd has a run of the job going now."""
     if KIND == "launchd":
-        return plistlib.loads(p.read_bytes()).get("ProgramArguments", [])
-    line = next((l for l in p.read_text().splitlines() if l.startswith("ExecStart=")), "ExecStart=")
-    return shlex.split(line.removeprefix("ExecStart="))
+        return "state = running" in _run("launchctl", "print", f"gui/{os.getuid()}/{label}").stdout
+    return _run("systemctl", "--user", "is-active", f"{label}.service").stdout.strip() in ("activating", "deactivating")
 
 
 def loaded(label: str) -> bool:

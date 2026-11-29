@@ -75,7 +75,7 @@ def week(now: datetime | None = None) -> str:
 
 def _dir() -> Path:
     """The ledger's folder, the real one under a pass too (`fenced` names it), so its reviews are counted and kept."""
-    d = Path(os.environ.get("ENGRAM_REFINE") or data_path("refine"))
+    d = job_log().parent
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -235,7 +235,7 @@ def start(name: str) -> str:
         sys.exit("engram refine: a pass is running now; nothing started, ask again when it's done")
     if (cap := config.get().refine.weekly_cap) - spent(week()) < 1:
         sys.exit(f"engram refine: this week's ${cap:.0f} is spent; nothing started")
-    log = _dir() / "launchd.log"
+    log = job_log()
     from engram import jobs
     subprocess.Popen(jobs.awake([sys.executable, "-m", "engram.cli", "refine", "run", "--repo", name, "--attached"]),
                      pass_fds=(fh.fileno(),),
@@ -252,7 +252,7 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
     if why := config.get().jobs.paused:
         return [f"paused ({why}); no pass ran"]
     from engram import jobs
-    jobs.rotate(_dir() / "launchd.log")
+    jobs.rotate(job_log())
     s, wk, targets = config.get().refine, week(), repos()
     if only and only not in targets:
         sys.exit(f"engram refine: {only} is none of {', '.join(targets)}")
@@ -674,6 +674,10 @@ def page(targets: dict[str, Path], runner=subprocess.run) -> str:
 def install(agents: Path | None = None, load: bool = True) -> Path:
     """The timed job that runs the week's passes, kept awake until they end; a time missed asleep fires on wake.
     Running it again rewrites and reloads the same job."""
-    from engram import jobs, setup
-    return setup.timed_job(agents, LABEL, jobs.awake([*setup.engram_cmd(), "refine", "run"]), _dir() / "launchd.log", load,
-                           at=SCHEDULE)
+    from engram import setup
+    return setup.timed_job(agents, LABEL, load)
+
+
+def job_log() -> Path:
+    """The weekly job's log, in the ledger's folder."""
+    return Path(os.environ.get("ENGRAM_REFINE") or data_path("refine")) / "launchd.log"

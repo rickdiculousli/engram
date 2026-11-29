@@ -140,3 +140,55 @@ def test_a_settings_file_the_owner_made_read_only_is_left_as_it_is(tmp_path):
     with pytest.raises(PermissionError):
         setup.install_settings(tmp_path / "repo", {})
     assert sp.read_text() == "{}\n" and sp.stat().st_mode & 0o777 == 0o444
+
+
+# The box's timed jobs are put right at a session start and by `engram capture repair`, never by a job's own run
+from test_capture import LATER, TOML, fake, world  # noqa: E402,F401  (world is the fixture)
+
+
+def test_a_daily_job_an_older_engram_wrote_is_rewritten_at_the_next_session_start(world, env):
+    import plistlib
+    from engram import daily, hourly
+    agents = world["tmp"] / "LaunchAgents"
+    p = daily.install(agents, load=False)
+    job = plistlib.loads(p.read_bytes())
+    args = job["ProgramArguments"][2:]
+    env_was = {k: v for k, v in job["EnvironmentVariables"].items() if k != "ENGRAM_CONFIG"}
+    p.write_bytes(plistlib.dumps(job | {"ProgramArguments": args, "EnvironmentVariables": env_was}))  # as it writes now
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    job = plistlib.loads(p.read_bytes())
+    assert job["ProgramArguments"] == ["/usr/bin/caffeinate", "-i", *args]  # kept awake
+    assert job["EnvironmentVariables"]["ENGRAM_CONFIG"] == str(env["tmp"] / "config.toml")  # the config path carried
+    p.write_bytes(plistlib.dumps(job | {"ProgramArguments": args}))
+    from engram.cli import main
+    main(["capture", "repair"])  # what a release runs, with the code it moved to
+    assert plistlib.loads(p.read_bytes())["ProgramArguments"][:2] == ["/usr/bin/caffeinate", "-i"]
+    status = setup.status()
+    assert "daily job: in place, not loaded (test setup)" in status and "  the daily job isn't the one this engram writes — fixed" in status
+    assert not (agents / "engram.refine.plist").exists()  # a job never installed isn't put in
+
+
+def test_the_hourly_run_never_rewrites_a_job_and_the_next_session_start_does(world, monkeypatch):
+    import plistlib
+    from engram import hourly
+    plist = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist"
+    job = plistlib.loads(plist.read_bytes())
+    plist.write_bytes(plistlib.dumps(job | {"ProgramArguments": job["ProgramArguments"][2:]}))  # not kept awake
+    stale = plist.read_bytes()
+    out = hourly.run(ask=fake([], []), summaries=False, now=LATER)  # on a Mac, its reload would stop this very run
+    assert plist.read_bytes() == stale and not out["repairs"]
+    monkeypatch.setattr(setup.jobs, "running", lambda label: True)
+    with capture_db() as c, c:  # loaded, with a run of it going: the session start waits for the run to end
+        c.execute("UPDATE repo SET setup = json_set(setup, '$.load', json('true'))")
+    monkeypatch.setattr(setup.jobs, "loaded", lambda label: True)
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE and plist.read_bytes() == stale
+    monkeypatch.setattr(setup.jobs, "running", lambda label: False)
+    monkeypatch.setattr(setup.jobs, "_run", lambda *a: setup.jobs.subprocess.CompletedProcess(a, 0, "", ""))
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    assert plistlib.loads(plist.read_bytes())["ProgramArguments"][:2] == ["/usr/bin/caffeinate", "-i"]
+
+
+def capture_db():
+    import contextlib
+    from engram import capture
+    return contextlib.closing(capture.db())

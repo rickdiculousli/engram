@@ -67,8 +67,11 @@ def box(env, tmp_path, monkeypatch):
         return subprocess.CompletedProcess([], 0, "1 passed\n", "")
 
     monkeypatch.setattr(release, "_tests", fake_tests)
+    repaired = []  # the commit the clone was on as each repair of the box's jobs ran: never this box's own
+    monkeypatch.setattr(release, "_repair_jobs", lambda: repaired.append(git(rel, "rev-parse", "HEAD").strip())
+                        or subprocess.CompletedProcess([], 0, "", ""))
     return {"code": code, "origin": origin, "rel": rel, "base": base, "cfg": cfg, "measured": measured, "ran": ran,
-            "tested": tested, "repo": repo, "pin": sha}
+            "tested": tested, "repo": repo, "pin": sha, "repaired": repaired}
 
 
 def land(code: Path, text: str) -> str:
@@ -126,6 +129,7 @@ def test_a_passing_release_leaves_what_the_manual_steps_did(env, box):
     [line] = log(env)
     assert line["tag"] == TODAY and line["pins"] == {"notes": box["pin"]}
     assert json.loads(box["base"].read_text())["meta"] == {"at": "now"}  # the run is the baseline
+    assert box["repaired"] == [sha]  # the box's jobs, by the code it moved to
     sha2 = land(box["code"], "three\n")
     assert release.release(box["code"]) == TODAY + "b" and remote_tags(box)[TODAY + "b"] == sha2  # a letter after the first
 
@@ -182,6 +186,14 @@ def test_the_second_box_releases_a_tag_by_name_and_logs_it(env, box, monkeypatch
         main(["release"])
     main(["release", "release-x"])
     assert at(box["rel"]) == sha and [l["tag"] for l in log(env)] == ["release-x"] and box["ran"] == []
+    assert box["repaired"] == [sha]  # the second box's jobs too, by the code it moved to
+
+
+def test_a_failed_repair_of_the_jobs_leaves_the_release_standing_and_says_so(env, box, monkeypatch, capsys):
+    sha = land(box["code"], "two\n")
+    monkeypatch.setattr(release, "_repair_jobs", lambda: subprocess.CompletedProcess([], 1, "", "launchctl bootstrap: denied"))
+    assert release.release(box["code"]) == TODAY and at(box["rel"]) == sha
+    assert "the next session start tries again\nlaunchctl bootstrap: denied" in capsys.readouterr().out
 
 
 def test_the_gated_box_moves_by_name_only_back_to_a_tag_it_released(env, box):

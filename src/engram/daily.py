@@ -16,6 +16,7 @@ REMOTE = ".local/share/engram/"  # the data folder on the second box, under its 
 SESSIONS = REMOTE + "mirror/claude-projects/"  # where the session files land there, for summaries of cleaned-up ones
 KEEP = 7  # backups kept here
 STALE = timedelta(days=2)  # a copy older than this has stopped running
+AT = [{"Hour": 4, "Minute": 0}]  # when its timed job runs
 STEP_TIMEOUT = 4 * 3600  # seconds a step may take, the first full mirror included, before it's stopped as failed
 # How every step reaches the box: never a prompt, and a link that drops gives up in a couple of minutes, not never.
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"]
@@ -103,8 +104,6 @@ def stalled() -> str | None:
 
 
 def install(agents: Path | None = None, load: bool = True) -> Path:
-    """The timed job that runs the copy at 04:00, or on wake if the box slept through it."""
+    """The timed job that runs the copy at 04:00 (AT), or on wake if the box slept through it."""
     from engram import setup
-    data_path("logs").mkdir(exist_ok=True)
-    return setup.timed_job(agents, LABEL, [*setup.engram_cmd(), "daily", "run"], data_path("logs") / "daily.log", load,
-                           at=[{"Hour": 4, "Minute": 0}])
+    return setup.timed_job(agents, LABEL, load)

@@ -8,14 +8,15 @@ Setup installs three pieces, each idempotent and each repairable on its own:
 - git: core.hooksPath points at a tracked .engram/hooks/ whose pre-commit runs `engram lint --staged`, after any
   pre-commit the repo already had.
 - job: one timed job for every repo set up (`engram.jobs`: launchd on macOS, systemd on Linux), running
-  `engram capture run` every hour.
+  `engram capture run` every hour; the box's (`repair_jobs`), with the daily and weekly ones, not a repo's.
 
 `engram capture install` installs the job on its own, for domains whose summaries are on where no repo is set up, and a
-session-start check in the owner's own Claude Code settings that keeps it running from a vault (`install`, `heal`);
-`uninstall` undoes it.
+session-start check in the owner's own Claude Code settings that keeps it running from a vault (`install`); `uninstall`
+undoes it.
 
-What setup found before it changed anything is kept in the data folder, so teardown restores it exactly. Every hourly
-run and every session start checks the pieces and re-installs a missing or stale one; each repair is recorded."""
+What setup found before it changed anything is kept in the data folder, so teardown restores it exactly. Every session
+start checks the pieces and the box's jobs and re-installs a missing or stale one, and every hourly run the repos'
+pieces alone; each repair is recorded."""
 import contextlib
 import errno
 import fcntl
@@ -241,9 +242,22 @@ def install_git(root: Path, man: dict):
     _git(root, "config", "core.hooksPath", HOOKS_DIR)
 
 
+def timed_jobs() -> dict[str, tuple[str, list[str], Path, dict]]:
+    """Every timed job engram installs, by label: how a line names it, the engram command it runs, its log, and when."""
+    from engram import daily, refine
+    return {LABEL: ("hourly", ["capture", "run"], data_path("capture.log"), {"hourly": True}),
+            daily.LABEL: ("daily", ["daily", "run"], data_path("logs") / "daily.log", {"at": daily.AT}),
+            refine.LABEL: ("weekly", ["refine", "run"], refine.job_log(), {"at": refine.SCHEDULE})}
+
+
+def _install(d: Path, label: str, load: bool) -> Path:
+    _, run, log, when = timed_jobs()[label]
+    log.parent.mkdir(parents=True, exist_ok=True)
+    return jobs.install(d, label, [*engram_cmd(), *run], log, load, **when)
+
+
 def install_job(man: dict) -> Path:
-    return jobs.install(Path(man["launch_agents_dir"]), LABEL, [*engram_cmd(), "capture", "run"], data_path("capture.log"),
-                        bool(man.get("load")), every=3600)
+    return _install(Path(man["launch_agents_dir"]), LABEL, bool(man.get("load")))
 
 
 def user_settings() -> Path:
@@ -297,25 +311,47 @@ def uninstall() -> list[str]:
     return out
 
 
-def heal() -> str | None:
-    """Put the hourly job `install` installed back when it's missing or stale; why it still isn't right, or None."""
-    if (man := _installed()) is None or "job" in refused():
-        return None
-    agents, load = Path(man["launch_agents_dir"]), bool(man["load"])
-    if not (why := job_problem(agents, load)):
-        return None
-    try:
-        install_job(man)
-    except Exception as e:
-        return f"{why}, and putting it back failed: {type(e).__name__}: {e}"[:300]
-    return f"{why}, and putting it back didn't take: {still}" if (still := job_problem(agents, load)) else None
+def jobs_at() -> tuple[Path, bool] | None:
+    """Where the box's timed jobs are and whether they're loaded, as setup or `install` put the hourly job in; None
+    when neither has."""
+    from engram import capture
+    with contextlib.closing(capture.db()) as c:
+        row = c.execute("SELECT setup FROM repo LIMIT 1").fetchone()
+    man = json.loads(row[0]) if row else _installed()
+    return (Path(man["launch_agents_dir"]), bool(man.get("load"))) if man else None
 
 
-def timed_job(agents: Path | None, label: str, args: list[str], log: Path, load: bool, **when) -> Path:
+def timed_job(agents: Path | None, label: str, load: bool) -> Path:
     """A job no repo owns (the daily copy, the weekly pass), installed only where `refused()` lets the hourly job be."""
     if why := refused().get("job"):
         raise SystemExit(f"engram: {label} isn't installed from here: {why}")
-    return jobs.install(agents or jobs.default_dir(), label, args, log, load, **when)
+    return _install(agents or jobs.default_dir(), label, load)
+
+
+def repair_jobs() -> list[dict]:
+    """Re-install each of the box's timed jobs that's stale (`job_problem`): the hourly one while it serves anything,
+    the daily and weekly ones where they're installed. Never one whose run is going, which a Mac's reload would stop,
+    and none `refused()` leaves alone. Each attempt is recorded under the job's label."""
+    from engram import capture
+    if not (at := jobs_at()) or "job" in refused():
+        return []
+    d, load = at
+    done, stamp = [], _now()
+    for label in timed_jobs():
+        if label != LABEL and not jobs.path(d, label).exists() or not (why := job_problem(d, load, label)):
+            continue
+        if load and jobs.running(label):  # its run ends first; the next session start repairs it
+            continue
+        try:
+            _install(d, label, load)
+            err = f"still: {still}" if (still := job_problem(d, load, label)) else None
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"[:300]
+        done.append({"what": why, "ok": err is None, "error": err})
+        with contextlib.closing(capture.db()) as c, c:
+            c.execute(REPAIR)
+            c.execute("INSERT INTO repair VALUES (?, ?, ?, ?, ?)", (stamp, label, why, int(err is None), err))
+    return done
 
 
 def settings(root: Path) -> dict:
@@ -350,21 +386,23 @@ def missing(root: Path, man: dict) -> dict[str, str]:
             rest for prog, rest in (_launcher(l.removeprefix("exec ")) for l in text.splitlines()[2:]) if runs_this_engram(prog)]
             ) != len(PRE_COMMIT) or not all(rest.startswith(check) for rest, check in zip(ours, PRE_COMMIT)):
         out["git"] = "the pre-commit hook is missing, runs other checks than engram's own, or runs an old engram"
-    if why := job_problem(Path(man["launch_agents_dir"]), bool(man.get("load"))):
-        out["job"] = why
     return out
 
 
-def job_problem(agents: Path, load: bool) -> str | None:
-    """What's wrong with the hourly job, or None."""
-    args = jobs.command(agents, LABEL)
-    if args is None:
-        return "the hourly job is missing"
-    rest = args[3:] if args[1:3] == ["-m", "engram.cli"] else args[1:]
-    if not args or rest != ["capture", "run"] or not runs_this_engram(args[0]):
-        return "the hourly job runs an old engram"
-    if load and not jobs.loaded(LABEL):
-        return "the hourly job isn't loaded"
+def job_problem(agents: Path, load: bool, label: str = LABEL) -> str | None:
+    """What's wrong with one of the box's timed jobs (`timed_jobs`), or None: it's current when it runs this engram,
+    from any launcher, and its file is otherwise what `jobs.install` writes now."""
+    name, run, log, when = timed_jobs()[label]
+    if (had := jobs.written(agents, label)) is None:
+        return f"the {name} job is missing"
+    args = had[0]
+    prog = args[:-len(run)] if args[-len(run):] == run else []
+    if not prog or prog[1:] not in ([], ["-m", "engram.cli"]) or not runs_this_engram(prog[0]):
+        return f"the {name} job runs an old engram"
+    if not jobs.current(agents, label, args, log, **when):
+        return f"the {name} job isn't the one this engram writes"
+    if load and not jobs.loaded(label):
+        return f"the {name} job isn't loaded"
     return None
 
 
@@ -386,7 +424,8 @@ def refused(root: Path | None = None) -> dict[str, str]:
     """piece -> why this engram leaves it alone, so only the release repairs the box's real install. Under another data
     folder (a scratch copy holding the real rows): the job, whose file would carry that folder, and a real repo's
     settings and hooks. From any engram but the release clone's, when there is one: every piece, or a worktree's
-    `engram capture check` would call the release's hooks old and repoint the real repos and job at itself. With no
+    `engram capture check` would call the release's hooks old and repoint the real repos and job at itself. Reading
+    another `ENGRAM_CONFIG` than the box's jobs carry (a scratch one): the jobs, whose files would carry it. With no
     root, the jobs no repo owns (`timed_job`)."""
     if not (real := real_install()):
         return {}
@@ -397,6 +436,12 @@ def refused(root: Path | None = None) -> dict[str, str]:
     rel = release.clone()
     if rel.exists() and not Path(this_code()).is_relative_to(rel.resolve()):
         return dict.fromkeys(("settings", "git", "job"), f"this engram runs from {this_code()}, not the release clone {rel}")
+    d = Path(next(iter(real.values()))["launch_agents_dir"])
+    had = next((w for label in timed_jobs() if (w := jobs.written(d, label))), None)  # none left: nothing to keep
+    mine, theirs = jobs.carried().get("ENGRAM_CONFIG"), had and had[1].get("ENGRAM_CONFIG")
+    if had and mine != theirs:
+        return {"job": f"this engram reads ENGRAM_CONFIG {mine or 'unset'} and the box's jobs {theirs or 'unset'}; "
+                       "the box's install is the release's"}
     return {}
 
 
@@ -483,8 +528,9 @@ def _teardown(root: Path) -> list[str]:
 
 
 def repair(domain: str) -> list[dict]:
-    """Re-install each missing or stale piece for a repo set up, but none `refused()` leaves alone; every attempt is
-    recorded, and a piece left alone isn't an attempt."""
+    """Re-install each missing or stale piece of a repo set up (its settings and its hook; the jobs are the box's,
+    `repair_jobs`), but none `refused()` leaves alone; every attempt is recorded, and a piece left alone isn't an
+    attempt."""
     from engram import capture
     c = capture.db()
     c.execute(REPAIR)
@@ -499,8 +545,7 @@ def repair(domain: str) -> list[dict]:
         if piece in skip:
             continue
         try:
-            {"settings": lambda: install_settings(root, man), "git": lambda: install_git(root, man),
-             "job": lambda: install_job(man)}[piece]()
+            (install_settings if piece == "settings" else install_git)(root, man)
             still = missing(root, man).get(piece)
             err = f"still: {still}" if still else None
         except Exception as e:
@@ -529,7 +574,6 @@ def status(root: Path | None = None) -> list[str]:
         out.append(f"{domain} ({r})")
         out.append(f"  session-start check: {bad.get('settings', 'in place')}")
         out.append(f"  git pre-commit: {bad.get('git', 'in place')}")
-        out.append(f"  hourly job: {bad.get('job', 'in place' + (', loaded' if man.get('load') else ', not loaded (test setup)'))}")
         at = c.execute("SELECT max(at) FROM repair WHERE domain = ?", (domain,)).fetchone()[0]
         reps = c.execute("SELECT what, ok, error FROM repair WHERE domain = ? AND at = ?", (domain, at)).fetchall()
         out.append(f"  last repair: {at}" if reps else "  last repair: none")
@@ -552,8 +596,17 @@ def status(root: Path | None = None) -> list[str]:
             out.append(f"  narrowing: marked at {mark[:8]}; so far " + (", ".join(f"{v} {k}" for k, v in json.loads(counts).items()) or "nothing"))
     if man := _installed():
         hooked = any(_ours(e) for e in (_read(Path(man["settings"])).get("hooks") or {}).get("SessionStart", []))
-        out.append(f"capture install: hourly job {job_problem(Path(man['launch_agents_dir']), bool(man['load'])) or 'in place'}; "
-                   f"session-start check {'in place' if hooked else 'missing'} in {man['settings']}")
+        out.append(f"capture install: session-start check {'in place' if hooked else 'missing'} in {man['settings']}")
+    if where := jobs_at():  # the box's timed jobs, which every repo shares
+        labels = [l for l in timed_jobs() if l == LABEL or jobs.path(where[0], l).exists()]
+        out += [f"{timed_jobs()[l][0]} job: " + (job_problem(*where, l) or "in place" + (", loaded" if where[1] else
+                                                                                       ", not loaded (test setup)"))
+                for l in labels]
+        at = c.execute(f"SELECT max(at) FROM repair WHERE domain IN ({','.join('?' * len(labels))})", labels).fetchone()[0]
+        reps = c.execute("SELECT what, ok, error FROM repair WHERE at = ? AND domain IN "
+                         f"({','.join('?' * len(labels))})", (at, *labels)).fetchall()
+        out.append(f"last job repair: {at}" if reps else "last job repair: none")
+        out += [f"  {w} — {'fixed' if ok else 'failed: ' + str(err)}" for w, ok, err in reps]
     if last:  # what it spent is the spend ledger's for its run
         out.append(f"last hourly run: {last[0]} {'ok' if last[1] else 'failed'}; {last[2]} sessions read, {last[3]} filed, "
                    f"{last[4]} dropped, ${llm.spent(job='hourly', run=last[6] or ''):.2f}" + (f"; error: {last[5]}" if last[5] else ""))

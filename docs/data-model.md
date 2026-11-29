@@ -108,7 +108,7 @@ st.events(kind="observation", about="story/frost")
 
 ## A transaction
 
-1. Take an exclusive `flock` on `<repo>/.git/engram.lock`.
+1. Take an exclusive `flock` on `<repo>/.git/engram.lock`, and read the entries afresh, so a duplicate check sees what another writer filed meanwhile.
 2. Write each entry to a temporary file, then rename it into place.
 3. `git commit --only` those paths, so anything else that's staged stays out.
 4. Release the lock; the next search's refresh takes the entries into the index.

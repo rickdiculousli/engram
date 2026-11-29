@@ -250,6 +250,22 @@ def test_a_return_to_a_chat_whose_note_doesnt_read_waits_so_its_note_follows_it_
     assert len(notes) == 2 and notes[1]["fm"].get("follows") == first["fm"]["id"] and len(filer.of("file")) == 1
 
 
+
+def test_a_note_whose_id_alone_is_edited_is_still_its_sessions_and_health_doesnt_list_it(inner, capsys):
+    from engram.cli import main
+    w = inner(record=False)
+    w.chat(1, upto=40)
+    w.run(Model(chat1_note()))
+    first = one_note(w)
+    first["path"].write_text(first["path"].read_text().replace(f"id: {first['fm']['id']}", "id: my-own-name", 1))
+    w.chat(1)  # its second session: the note is still the first one's, found by its chat and start
+    filer = Model(chat1_second_note())
+    w.run(filer, now=LATER + timedelta(days=1))
+    assert len(filer.of("file")) == 1 and w.notes_of(1)[1]["fm"].get("follows") == "my-own-name"
+    capsys.readouterr()
+    main(["health"])
+    assert "no session takes" not in capsys.readouterr().out
+
 def test_a_file_with_no_front_matter_in_the_notes_folder_is_read_whole(inner):
     from engram import relink
     w = inner()

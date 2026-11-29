@@ -129,14 +129,13 @@ def unread(root: Path, stem: str, parts: list[Part]) -> dict[int, str]:
 
 
 def untaken(root: Path | None) -> list[str]:
-    """The notes whose front matter reads but that no session takes as its own: no id, or one its chat and start
-    don't make (edited by hand). One that doesn't read is named under `front matter`."""
+    """The notes whose front matter reads but that no session takes as its own: no id, or a chat or start edited by
+    hand, which no longer make its file's name. One that doesn't read is named under `front matter`."""
     base = Path(root) / folder(root) if root and folder(root) else None
     out = []
     for p in sorted(base.rglob("*-note-*.md")) if base and base.exists() else []:
         fm, _, bad = frontmatter.page(p.read_text())
-        made = hashlib.sha256((str((fm or {}).get("chat", "")) + str((fm or {}).get("start", ""))).encode()).hexdigest()[:4]
-        if not bad and (not fm or fm.get("id") != p.stem or not p.stem.endswith(made)):
+        if not bad and (not (fm or {}).get("id") or not p.stem.endswith(_tag(str(fm.get("chat", "")), str(fm.get("start", ""))))):
             out.append(p.relative_to(root).as_posix())
     return out
 
@@ -149,7 +148,11 @@ def refs(root: Path | None) -> dict[str, str]:
 def note_id(stem: str, part: Part) -> str:
     t = _ts(part.exchanges[0].ts)
     t = t.astimezone() if t else datetime.now().astimezone()
-    return f"{t:%Y%m%d-%H%M%S}-note-{hashlib.sha256((stem + part.start).encode()).hexdigest()[:4]}"
+    return f"{t:%Y%m%d-%H%M%S}-note-{_tag(stem, part.start)}"
+
+
+def _tag(chat: str, start: str) -> str:
+    return hashlib.sha256((chat + start).encode()).hexdigest()[:4]
 
 
 def note_path(folder: str, nid: str) -> str:

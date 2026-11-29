@@ -559,3 +559,12 @@ def test_on_a_mac_the_page_opens_and_is_marked_shown(served, monkeypatch):  # te
     assert len(json.loads((served["data"] / "refine/seen.json").read_text())) == 1
     refine.digest({"med": served["med"]}, 3.0, run)
     assert len(calls) == 2  # shown: nothing left for a page
+
+
+def test_a_paused_box_runs_and_starts_no_pass(served):
+    cfg = served["tmp"] / "config.toml"
+    cfg.write_text('[jobs]\npaused = "the rebuild"\n' + cfg.read_text())
+    calls = []
+    assert refine.run(runner=lambda *a, **k: calls.append(a)) == ["paused (the rebuild); no pass ran"] and not calls
+    with pytest.raises(SystemExit, match="paused"):
+        refine.start("med")

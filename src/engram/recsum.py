@@ -118,8 +118,11 @@ def keep(domain: str, ref: str, body: str, summary: str):
     cut off halfway would fail every later read of the area's summaries."""
     p = _cache(domain) / f"{_key(body)}.json"
     tmp = p.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"ref": ref, "summary": summary}))
-    tmp.replace(p)
+    try:
+        tmp.write_text(json.dumps({"ref": ref, "summary": summary}))
+        tmp.replace(p)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def cached(domain: str, body: str) -> str:

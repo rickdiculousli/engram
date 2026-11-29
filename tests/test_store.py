@@ -809,6 +809,7 @@ def test_a_record_summary_write_cut_off_halfway_leaves_the_summary_it_had(env, m
         recsum.keep("notes", "log.md#Dose", body, "The dose was cut to 10mg after a dizzy spell.")
     monkeypatch.setattr(Path, "write_text", whole)
     assert recsum.summaries("notes") == {"log.md#Dose": "The dose went from 20mg to 10mg."}  # every later read still reads
+    assert [f.name for f in recsum._cache("notes").iterdir()] == [f"{recsum._key(body)}.json"]  # no half-written file left
 
 
 @pytest.mark.fast

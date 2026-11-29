@@ -9,7 +9,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from engram.index import now
+from engram.index import connect as _connect, now
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS record (
@@ -37,8 +37,7 @@ TEXT_EXT = {".md", ".txt", ".json", ".json3", ".jsonl", ".html", ".csv", ".diff"
 
 def connect(db: Path) -> sqlite3.Connection:
     db.parent.mkdir(parents=True, exist_ok=True)
-    c = sqlite3.connect(db, timeout=30)
-    c.execute("PRAGMA journal_mode=WAL")
+    c = _connect(db, 30)
     c.executescript(SCHEMA)
     return c
 

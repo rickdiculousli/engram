@@ -325,3 +325,26 @@ def test_a_synonym_adds_to_the_score_and_never_filters(medical, env):
     refs = [r["ref"] for r in search.search("walking plan", ["medical"])]
     assert refs[0] == "notes/plan.md#Plan"  # "Walk daily." found through the synonym; "plan" alone found it before too
     assert search.search("glucose", ["medical"])[0]["ref"] == "log.md#Lab"
+
+
+@pytest.mark.parametrize("opens", [
+    "from engram.index import Index\nIndex(Path(path))",
+    "from engram import usage\nos.environ['ENGRAM_DATA'] = str(Path(path).parent)\n"
+    "usage.log_search(Path(path).stem, 'q', [], 'p', [])",
+    "from engram import archive\narchive.connect(Path(path))",
+], ids=["index", "usage log", "archive"])
+def test_a_fresh_file_opened_by_several_at_once_opens_for_each(tmp_path, opens):
+    """Eight processes open each of twelve fresh SQLite files in the same instant (two searches logging at once, a
+    question's read beside the hourly job's): each opens and writes, none stops on "database is locked", since the
+    switch to WAL that one of them makes can't wait its turn as a write does."""
+    script = ("import os, sys, time\nfrom pathlib import Path\n"
+              "for n, at in enumerate(sys.argv[2:]):\n"
+              "    path = f'{sys.argv[1]}/f{n}/d{n}.sqlite'\n"
+              "    Path(path).parent.mkdir(exist_ok=True)\n"
+              "    time.sleep(max(0, float(at) - time.time()))\n"
+              + textwrap.indent(opens, "    ") + "\n")
+    start = time.time() + 3
+    ats = [str(start + n * 0.25) for n in range(12)]
+    ps = [subprocess.Popen([sys.executable, "-c", script, str(tmp_path), *ats], stderr=subprocess.PIPE, text=True)
+          for _ in range(8)]
+    assert [(p.wait(), p.stderr.read()[-300:]) for p in ps] == [(0, "")] * 8

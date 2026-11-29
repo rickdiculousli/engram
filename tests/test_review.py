@@ -6,7 +6,7 @@ import pytest
 
 from conftest import make_repo
 from engram import hourly, llm, refine, review
-from test_capture import LATER, TOML, fake, reply, said, turn, world  # noqa: F401
+from test_capture import LATER, TOML, fake, reply, said, second_box, turn, world  # noqa: F401
 
 TS = "2026-10-18T20:00:00Z"
 
@@ -55,6 +55,17 @@ def test_the_hourly_job_reviews_an_idle_session_once_a_day(rv):
     assert review.hourly("medical", rv["repo"], idle, LATER + timedelta(days=1)) is not None
     assert len(rv["prompts"]) == 2  # the next day, the session not yet reviewed
     assert "review" not in hourly.session_start(rv["payload"])  # its news never comes at session start
+
+
+def test_a_session_filed_from_the_second_box_is_never_reviewed_as_its_file_is_gone(rv, second_box):
+    rv["s2"].unlink()
+    hourly.run(ask=fake([], []), summaries=False, dry_run=True, now=LATER)  # this box sees it
+    copy = second_box / rv["path"].relative_to(rv["path"].parents[1])
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(rv["path"].read_bytes())
+    rv["path"].unlink()
+    out = hourly.run(ask=fake([], []), summaries=False, now=LATER)
+    assert out["error"] is None and out["sessions"] == 1 and not rv["prompts"]
 
 
 @pytest.mark.fast

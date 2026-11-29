@@ -279,3 +279,13 @@ def test_a_job_left_stale_because_its_run_is_going_is_recorded_and_capture_repai
     assert "left: the hourly job isn't the one this engram writes (a run of it is going" in capsys.readouterr().out
     assert "  the hourly job isn't the one this engram writes — left: a run of it is going; the next session start repairs it" in setup.status()
     assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # a run going is nothing to fix
+
+
+def test_on_linux_a_job_whose_run_is_going_is_still_put_right(world, monkeypatch):
+    monkeypatch.setattr(setup.jobs, "KIND", "systemd")
+    monkeypatch.setattr(setup.jobs, "_run", lambda *a: setup.jobs.subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setattr(setup.jobs, "running", lambda label: True)  # systemd's reload leaves a running oneshot be
+    with capture_db() as c, c:
+        c.execute("UPDATE repo SET setup = json_set(setup, '$.load', json('true'))")
+    assert [(d["what"], d["ok"]) for d in setup.repair_jobs()] == [("the hourly job is missing", True)]
+    assert (world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.timer").exists()

@@ -334,11 +334,13 @@ def timed_job(agents: Path | None, label: str, load: bool) -> Path:
 
 def repair_jobs() -> list[dict]:
     """Re-install each of the box's timed jobs that's stale (`job_problem`): the hourly one while it serves anything,
-    the daily and weekly ones where they're installed. Never one whose run is going, which a Mac's reload would stop,
-    and none `refused()` leaves alone: one whose run is going is left, its `ok` None. A repair keeps what the job carries (PATH, HOME and `jobs.CARRIED`), set when it
-    was installed, and puts only the rest right: a session start's environment depends on what started it, and a job
-    that followed it would be rewritten and reloaded each time two of them alternate. Each attempt is recorded under
-    the job's label."""
+    missing or not, the daily and weekly ones where they're installed (a missing one was never installed, or removed).
+    None `refused()` leaves alone. A repair keeps what the job carries (PATH, HOME and `jobs.CARRIED`), set when it was
+    installed, and puts only the rest right: a session start's environment depends on what started it, and a job that
+    followed it would be rewritten and reloaded each time two of them alternate. Left, its `ok` None: on a Mac, one
+    whose run is going, which the reload would stop (systemd's reload leaves a running oneshot be); and one with nothing
+    to keep (missing or unreadable) under another `ENGRAM_CONFIG` than the box's jobs carry (`other_config`). Each
+    attempt is recorded under the job's label."""
     from engram import capture
     if not (at := jobs_at()) or "job" in refused():
         return []
@@ -348,8 +350,10 @@ def repair_jobs() -> list[dict]:
         for label in timed_jobs():
             if label != LABEL and not jobs.path(d, label).exists() or not (why := job_problem(d, load, label)):
                 continue
-            if load and jobs.running(label):  # its run ends first: left, ok None, so a release can tell it's stale
+            if load and jobs.KIND == "launchd" and jobs.running(label):  # its run ends first: left, so a release can tell
                 ok, err = None, LEFT
+            elif (not (had := jobs.written(d, label)) or not had[0]) and (other := other_config(d)):
+                ok, err = None, other  # a scratch config's shell would put it back carrying that config
             else:
                 try:
                     _install(d, label, load, keep=True)
@@ -434,8 +438,7 @@ def refused(root: Path | None = None) -> dict[str, str]:
     """piece -> why this engram leaves it alone, so only the release repairs the box's real install. Under another data
     folder (a scratch copy holding the real rows): the job, whose file would carry that folder, and a real repo's
     settings and hooks. From any engram but the release clone's, when there is one: every piece, or a worktree's
-    `engram capture check` would call the release's hooks old and repoint the real repos and job at itself. Reading
-    another `ENGRAM_CONFIG` than the box's jobs carry (a scratch one): the jobs, whose files would carry it. With no
+    `engram capture check` would call the release's hooks old and repoint the real repos and job at itself. With no
     root, the jobs no repo owns (`timed_job`)."""
     if not (real := real_install()):
         return {}
@@ -446,13 +449,19 @@ def refused(root: Path | None = None) -> dict[str, str]:
     rel = release.clone()
     if rel.exists() and not Path(this_code()).is_relative_to(rel.resolve()):
         return dict.fromkeys(("settings", "git", "job"), f"this engram runs from {this_code()}, not the release clone {rel}")
-    d = Path(next(iter(real.values()))["launch_agents_dir"])
-    had = next((w for label in timed_jobs() if (w := jobs.written(d, label))), None)  # none left: nothing to keep
+    return {}
+
+
+def other_config(d: Path) -> str | None:
+    """Why a repair here puts no missing job back: this engram reads another `ENGRAM_CONFIG` than the box's other jobs
+    carry (a scratch one, say), and the job it wrote would carry this one. None when they match or no job is left to
+    say. An install is the owner's own choice of what the jobs carry, so it's never stopped by this."""
+    had = next((w for label in timed_jobs() if (w := jobs.written(d, label)) and w[0]), None)
     mine, theirs = jobs.carried().get("ENGRAM_CONFIG"), had and had[1].get("ENGRAM_CONFIG")
     if had and mine != theirs:
-        return {"job": f"this engram reads ENGRAM_CONFIG {mine or 'unset'} and the box's jobs {theirs or 'unset'}; "
-                       "the box's install is the release's"}
-    return {}
+        return (f"this engram reads ENGRAM_CONFIG {mine or 'unset'} and the box's jobs {theirs or 'unset'}; "
+                "an install from the shell the jobs should follow puts it in")
+    return None
 
 
 # ---- the commands --------------------------------------------------------------------------------------------------

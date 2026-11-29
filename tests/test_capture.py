@@ -294,19 +294,33 @@ def test_any_engram_repairs_a_loaded_install_with_no_release_clone(world, loaded
     assert len([d for d in repair_all() if d["ok"]]) == 3 and loaded["plist"].exists()
 
 
-def test_another_config_than_the_jobs_read_leaves_the_real_jobs_alone(world, loaded, monkeypatch):
-    import shutil
-    from engram import daily
+def test_an_install_puts_its_shells_config_in_the_jobs_and_a_repair_keeps_the_jobs_own(world, loaded, monkeypatch):
+    from engram import daily, refine
+    from engram.cli import main
+    agents, box, other = world["tmp"] / "LaunchAgents", str(world["tmp"] / "config.toml"), world["tmp"] / "other.toml"
+    carried = lambda p: plistlib.loads(p.read_bytes())["EnvironmentVariables"].get("ENGRAM_CONFIG")
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: world["tmp"] / "data")  # the box's own data folder
     assert [d["what"] for d in setup.repair_jobs() if d["ok"]] == ["the hourly job is missing"]  # as the box's config has it
+    daily.install(agents, load=True)
     job = plistlib.loads(loaded["plist"].read_bytes())
     loaded["plist"].write_bytes(plistlib.dumps(job | {"ProgramArguments": job["ProgramArguments"][2:]}))  # stale
-    stale = loaded["plist"].read_bytes()
-    shutil.copy(world["tmp"] / "config.toml", world["tmp"] / "scratch.toml")
-    monkeypatch.setenv("ENGRAM_CONFIG", str(world["tmp"] / "scratch.toml"))  # a scratch config, the real data folder
-    assert "ENGRAM_CONFIG" in setup.refused()["job"] and setup.repair_jobs() == [] and loaded["plist"].read_bytes() == stale
-    with pytest.raises(SystemExit, match="ENGRAM_CONFIG"):
-        daily.install(world["tmp"] / "LaunchAgents", load=True)
+    other.write_text((world["tmp"] / "config.toml").read_text())
+    monkeypatch.setenv("ENGRAM_CONFIG", str(other))  # a shell that reads another config
+    assert [d["ok"] for d in setup.repair_jobs()] == [True] and carried(loaded["plist"]) == box  # the job's own kept
+    loaded["plist"].unlink()
+    left = setup.repair_jobs()  # put back from here, it would carry this shell's config
+    assert [(d["what"], d["ok"]) for d in left] == [("the hourly job is missing", None)] and "ENGRAM_CONFIG" in left[0]["error"]
+    with pytest.raises(SystemExit):
+        main(["capture", "repair"])
+    assert not loaded["plist"].exists()
+    for install in (daily.install, refine.install):  # an install puts in what its shell carries
+        assert carried(install(agents, load=True)) == str(other)
+    setup.setup(world["repo"], agents, load=True)
+    assert carried(loaded["plist"]) == str(other)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world["tmp"] / "claude"))
+    monkeypatch.setenv("ENGRAM_CONFIG", box)
+    setup.install(agents, load=True)
+    assert carried(loaded["plist"]) == box
 
 
 def test_setup_refuses_a_repo_with_no_current_rewiring(world):

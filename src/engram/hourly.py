@@ -369,8 +369,8 @@ def last_session(root: Path, current: str) -> list[str]:
 
 def vault_start(payload: dict) -> str:
     """The session-start check `engram capture install` puts in the owner's own settings, run in every folder: silent
-    unless the session starts in a vault whose summaries are on, where any of the box's timed jobs that's missing or
-    stale is put back, with one line only when that fails."""
+    unless the session starts in a vault whose summaries are on, where a missing hourly job is put back and any of the
+    box's timed jobs that's stale put right, with one line only when that fails."""
     cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")
     try:
         if not cwd or not any(d.summaries and vault.is_vault(d.repo) and Path(cwd).resolve().is_relative_to(d.repo.resolve())

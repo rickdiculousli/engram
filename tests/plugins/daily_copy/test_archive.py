@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from engram import archive
+from engram.plugins.daily_copy import archive
 
 
 def write(p, text, mtime=None):

@@ -10,11 +10,10 @@ from engram.sources import sessions, vault
 
 Line = tuple[str, bool]  # its text, indented under the line it belongs to, and whether it's a problem
 WEEKLY_PROBLEMS = ("FAILED", "stopped mid-run", "doesn't read")  # how a weekly pass's line says it went wrong
-DAILY_PROBLEM = "FAILED"
 
 
 def report() -> list[Line]:
-    from engram import daily, refine
+    from engram import refine
     out: list[Line] = []
     say = lambda text, problem=False: out.append((text, bool(problem)))
     domains, broken = config.load(), set()
@@ -28,10 +27,8 @@ def report() -> list[Line]:
         say(f"The hourly job and the weekly pass are paused: {why}. The daily copy and search keep running.")
     for line in plugin.problems():
         say(line, True)
-    if line := daily.status():
-        say(line, DAILY_PROBLEM in line)
-    if line := daily.heard_status():  # the other box's word: a problem while it names a failure
-        say(line, daily.heard())
+    for lines in plugin.each("health"):
+        out.extend(lines())
     if refine.own():
         for line in refine.status():
             say(line, any(w in line for w in WEEKLY_PROBLEMS))

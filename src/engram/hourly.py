@@ -15,7 +15,7 @@ waits for that, each read followed by the plugins' steps for it (`read`, engram.
 The install's health: the SessionStart hook (a set-up repo's own, and in every other folder the one in the owner's
 settings, `anywhere_start`) checks the install and repairs it, the box's jobs included (it's the only thing that
 notices a dead job), printing one line only when this box's background jobs still fail after that (`failing`), in any
-area, or the other box's did when it last said (`daily.heard`, which the daily copy relays); then, in a set-up repo, where setup widened Claude's Bash window, that engram's output is read
+area, or the other box's did when it last said (`heard`, which the daily copy relays); then, in a set-up repo, where setup widened Claude's Bash window, that engram's output is read
 whole; then, in a repo with notes, where the last session stopped and whether the latest chat is saved yet; then where things stand (`engram now`), cut from its end to fit what Claude Code shows whole; then the weekly
 refinement's files that won't parse. `engram capture status` shows the record's side of it (`record_state`). State
 lives in the data folder, never in the repo.
@@ -29,7 +29,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import capture, config, daily, ingest, jobs, llm, narrow, notes, pack, parking, plugin, recsum, refine, relink, review, setup, store, summarize
+from engram import capture, config, ingest, jobs, llm, narrow, notes, pack, parking, plugin, recsum, refine, relink, review, setup, store, summarize
 from engram import now as now_mod
 from engram.paths import data_path
 from engram.sources import sessions
@@ -62,7 +62,7 @@ def due(domain: str, now: datetime | None = None, root: Path | None = None) -> d
     with contextlib.closing(capture.db()) as c:
         done = dict(c.execute("SELECT session, bytes FROM filed WHERE domain = ?", (domain,)).fetchall())
         setup_at = (c.execute("SELECT at FROM repo WHERE domain = ?", (domain,)).fetchone() or (None,))[0]
-    copied = bool(daily.box()) and setup_at
+    copied = bool(summarize.copies()) and setup_at
     out, none = {}, parking.aside(parking.MIRROR)
     for path, size, gone in rows:
         p = Path(path)
@@ -369,7 +369,7 @@ def failing() -> list[str]:
     (with no run error, for a pack); the hourly job's last FAILS runs since its file was last written all failed, with
     what of the last one's error no part before says (a push that keeps failing is one), and unsaid when they say all
     of it; the hourly job with no run at all for STALE since its file was written or the box last came up, and none
-    going; the daily copy's own (`daily.stalled`); and a plugin that didn't load. Empty when all is well."""
+    going; a plugin's own (`failing`, the daily copy's); and a plugin that didn't load. Empty when all is well."""
     with contextlib.closing(capture.db()) as c:
         repos = [(d, Path(r)) for d, r in c.execute("SELECT domain, root FROM repo ORDER BY domain")]
         runs = c.execute("SELECT at, ok, error FROM run ORDER BY rowid DESC LIMIT ?", (FAILS,)).fetchall()
@@ -399,9 +399,14 @@ def failing() -> list[str]:
                 out.append(f"the hourly job's last {FAILS} runs failed ({'; '.join(why)[:200]})")
         elif capture._now() - max([written, jobs.up_since(), *(r[0] for r in ended[:1])]) > STALE and not running():
             out.append(f"the hourly job hasn't run since {max([written, *(r[0] for r in ended[:1])]):%Y-%m-%d %H:%M}")
-    if copy := daily.stalled():
-        out.append(f"the daily copy {copy}")
+    for theirs in plugin.each("failing"):
+        out += theirs()
     return out + plugin.problems()
+
+
+def heard() -> list[str]:
+    """What another box last said fails there, as the daily copy relays it: the session-start line's last parts."""
+    return [x for theirs in plugin.each("heard") for x in theirs()]
 
 
 def needs_fixing(bad: list[str]) -> str:
@@ -475,7 +480,7 @@ def last_session(root: Path, current: str) -> list[str]:
 def anywhere_start(payload: dict) -> str:
     """The session-start check in the owner's own settings, run in every folder: every set-up repo's pieces and the
     box's jobs repaired, with one line only when something still fails (`failing`), here or on the other box
-    (`daily.heard`). Silent in a folder whose own
+    (`heard`). Silent in a folder whose own
     settings run a set-up repo's check (`setup.hooked`), which says that line itself: one line a session, not two."""
     cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")
     if cwd and setup.hooked(Path(cwd)):
@@ -484,12 +489,12 @@ def anywhere_start(payload: dict) -> str:
         config.get()
     except config.ConfigError as e:  # nothing of engram's runs on this box until it's fixed
         return broken(e)
-    return needs_fixing([*failing(), *daily.heard()])
+    return needs_fixing(failing() + heard())
 
 
 def session_start(payload: dict) -> str:
     """The SessionStart hook: check the install and repair it, saying one line only if something on this box, in any
-    area, still fails after that (`failing`), or the other box last said something fails there (`daily.heard`); then, where setup's Bash window is in place, that engram's output fits it whole;
+    area, still fails after that (`failing`), or the other box last said something fails there (`heard`); then, where setup's Bash window is in place, that engram's output fits it whole;
     then, for a record whose entries are read straight from events, where things stand (`engram now`); then, for the
     agent, any weekly-refinement file that won't parse (`engram refine surface`). Only the picture is cut, to what
     HOOK_BUDGET leaves it. A config engram can't use is the one line instead."""
@@ -501,7 +506,7 @@ def session_start(payload: dict) -> str:
         config.record(found[1])
     except config.ConfigError as e:
         return broken(e)
-    out = [line] if (line := needs_fixing([*failing(), *daily.heard()])) else []
+    out = [line] if (line := needs_fixing(failing() + heard())) else []
     if isinstance(w := setup.settings(found[1]).get(setup.WINDOW_KEY), int) and w >= setup.BASH_BUDGET:  # only a window that wide holds a long timeline whole
         out.append(READ_WHOLE)
     with contextlib.suppress(Exception):  # where the last session stopped is a help too, never a block

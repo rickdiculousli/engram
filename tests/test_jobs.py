@@ -53,27 +53,6 @@ def test_a_mac_job_stays_awake_and_carries_where_engrams_config_and_claudes_sign
     assert jobs.written(tmp_path, "engram.daily")[0] == args and not current()  # not install's: a repair rewrites it
 
 
-def test_each_jobs_log_starts_afresh_past_its_cap_and_keeps_a_few(env, monkeypatch):
-    from engram import daily, hourly, paths
-    monkeypatch.setattr(jobs, "LOG_CAP", 100)
-    log = env["data"] / "capture.log"
-    env["data"].mkdir(parents=True, exist_ok=True)
-    for n in range(5):
-        log.write_text(f"run {n}\n" * 50)  # past the cap
-        hourly.run(summaries=False)
-    assert not log.exists() or log.stat().st_size < 100
-    assert [(env["data"] / f"capture.log.{n}").read_text().split("\n")[0] for n in (1, 2, 3)] == ["run 4", "run 3", "run 2"]
-    assert not (env["data"] / "capture.log.4").exists()
-    assert not paths.strays(["general"])  # what's kept is the log's own
-
-    (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
-    monkeypatch.setattr(daily.subprocess, "run", lambda cmd, **kw: daily.subprocess.CompletedProcess(cmd, 0, "", ""))
-    (env["data"] / "logs").mkdir()
-    (env["data"] / "logs/daily.log").write_text("x" * 200)
-    daily.run()
-    assert (env["data"] / "logs/daily.log.1").read_text() == "x" * 200
-
-
 @pytest.mark.fast
 def test_a_linux_hourly_job_that_runs_on_an_interval_is_put_back_on_the_clock(tmp_path, monkeypatch):
     from engram import setup

@@ -12,7 +12,6 @@ import pytest
 from conftest import health
 
 from engram import hourly, ingest, search, summarize
-from test_capture import second_box  # noqa: F401  (a fixture)
 from inner_work import (D, LATER, SAMPLE, SECTIONS, Model, answering, chat1_note, chat1_second_note, fact, guide,
                         inner, line_of, made, note, rows, said, text_of, zone)  # noqa: F401  (fixtures)
 

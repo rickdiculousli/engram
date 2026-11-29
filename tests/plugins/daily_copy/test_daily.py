@@ -4,7 +4,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from engram import daily, summarize
+from engram import summarize
+from engram.plugins.daily_copy import daily
 
 
 @pytest.mark.fast

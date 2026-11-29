@@ -12,7 +12,7 @@ from pathlib import Path
 
 from datetime import date, datetime
 
-from engram import archive, config, dates, evalset, ingest, labels, lint, llm, search, store, summarize, usage
+from engram import config, dates, evalset, ingest, labels, lint, llm, plugin, search, store, summarize, usage
 from engram.index import open_index
 from engram.paths import RECORD_TOML, data_path, index_path, record_toml, vault_map
 from engram.scope import folder, named, repo_domain, resolve
@@ -314,34 +314,6 @@ def cmd_ingest(a):
     if not read:
         sys.exit(f"engram: no pack reads a source called {a.source}")
     if failed:
-        sys.exit(1)
-
-
-def cmd_archive(a):
-    mirror = Path(a.mirror).expanduser() if a.mirror else config.get().archive.mirror
-    if not mirror:
-        sys.exit("engram: no mirror to archive; set `[archive] mirror` in engram's config, or pass --mirror")
-    db = Path(a.db).expanduser() if a.db else data_path("archive.sqlite")
-    if a.action == "ingest":
-        out = archive.ingest(mirror, db)
-        if a.backup:
-            out["backup"] = str(archive.backup(db, data_path("backups"), a.keep))
-    elif a.action == "verify":
-        out = archive.verify(mirror, db)
-    else:
-        out = archive.stats(db)
-    print(json.dumps(out))
-    if a.action == "verify" and (out["missing_store_lines"] or out["missing_files"]):
-        sys.exit(1)
-
-
-def cmd_daily(a):
-    from engram import daily
-    if a.action == "install":
-        print(daily.install())
-    elif a.action == "word":
-        print(json.dumps(daily.answer(sys.stdin.read())))
-    elif not daily.run()["ok"]:
         sys.exit(1)
 
 
@@ -837,10 +809,10 @@ REPO_ONE = "a repo engram serves, by its name in the config or its folder; defau
 REPO_FOLDER = "the repo, by its name in the config or its folder"
 
 
-GROUPS = {  # how `engram --help` lists the commands; every command is in one
+GROUPS = {  # how `engram --help` lists core's commands; every one is in one, and a plugin's in the one it names
     "find in a record": ["search", "timeline", "show", "now", "theory", "lenses", "session"],
     "write to a record": ["add", "status", "link", "source", "fix", "exclude", "moved", "docs", "nodes", "wiki", "feedback"],
-    "set up and run": ["setup", "teardown", "capture", "daily", "refine", "archive", "release", "health"],
+    "set up and run": ["setup", "teardown", "capture", "refine", "release", "health"],
     "index, measure and rewire": ["ingest", "stats", "summarize", "rewire", "eval", "review", "callers", "lint"],
 }
 
@@ -952,19 +924,6 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--source", default="sections",
                    help="sections (the files and what a pack reads before each search), sessions, all, or a source a pack reads on request")
     s.set_defaults(fn=cmd_ingest)
-
-    s = sub.add_parser("archive", help="a versioned archive of a mirrored folder (`[archive] mirror` in engram's config)")
-    s.add_argument("action", choices=["ingest", "verify", "stats"])
-    s.add_argument("--mirror")
-    s.add_argument("--db")
-    s.add_argument("--backup", action="store_true", help="after ingest, write a dated backup and keep the newest --keep")
-    s.add_argument("--keep", type=int, default=7)
-    s.set_defaults(fn=cmd_archive)
-
-    s = sub.add_parser("daily", help="copy what can't be fetched again to the second box (`[daily]` in engram's config); "
-                                     "word, on the second box: keep the other box's word on its jobs, from stdin, and print this one's")
-    s.add_argument("action", choices=["run", "install", "word"])
-    s.set_defaults(fn=cmd_daily)
 
     s = sub.add_parser("health", help="each area's sources, filing, jobs and repairs; exits 1 when anything is wrong")
     s.add_argument("--problems", action="store_true", help="only what's wrong, each with the lines it sits under")
@@ -1082,7 +1041,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--dry-run", action="store_true", help="run: ask the model, print what it would file, file nothing")
     s.add_argument("--prompt-only", action="store_true", help="run: print each prompt; spends nothing, files nothing")
     s.add_argument("--json", action="store_true", help="run: what it read, filed, dropped, repaired and spent, as JSON")
-    s.set_defaults(fn=cmd_capture)
+    s.set_defaults(fn=cmd_capture, unchecked=("run", "check"))  # the hourly run and session start say a broken config
 
     s = sub.add_parser("review", help="engram's value review of one session (when the value wasn't there): findings by "
                                       "count and the cost, recorded for the weekly pass")
@@ -1185,12 +1144,16 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--workers", type=int, default=4)
     s.set_defaults(fn=cmd_summarize)
 
+    groups = {g: list(cs) for g, cs in GROUPS.items()}
+    for add in plugin.each("commands"):  # a plugin's, in the group it names
+        for c, g in add(sub).items():
+            groups[g].append(c)
     helps = {c.dest: c.help for c in sub._choices_actions}  # listed by group below, not in one long list
     sub._choices_actions.clear()
     for c, sp in sub.choices.items():  # and whole atop each command's own help
         sp.description = helps[c]
     p.epilog = "\n\n".join(f"{g}:\n" + "\n".join(f"  {c:<10} {helps[c].split(': ')[0].split('; ')[0]}" for c in cs)
-                            for g, cs in GROUPS.items())
+                            for g, cs in groups.items())
     return p
 
 
@@ -1236,7 +1199,7 @@ def main(argv=None):
         try:
             config.use_zone()
         except config.ConfigError:  # the hourly run and session start say it where the owner hears it, and go no further
-            if not (a.fn is cmd_capture and a.action in ("run", "check") or a.fn is cmd_daily and a.action == "word"):
+            if getattr(a, "action", None) not in getattr(a, "unchecked", ()):
                 raise
         domain = getattr(a, "domain", None)  # one area named, for the spend ledger; a job sets its own where it knows more
         if isinstance(domain, str) and "," not in domain and domain != "all":  # one repo, by its name or its folder

@@ -1,7 +1,7 @@
 """The release (docs/operations.md, "The release"): `engram release` gates a commit of engram's `main`, tags it, pushes
 the tag, moves the release clone the hourly job runs to it and logs the tag with the pins, then makes the gate's run
 the new baseline. `engram release <tag>` moves the clone to a tag already made: the second box's release, or a
-rollback. On the gated box, either ends by moving the second box (`[daily] box`) to the same tag. Every step reads what's there first, so a rerun after a stop finishes the same release under the same tag."""
+rollback. On the gated box, either ends with the plugins' steps after a release (`_moved`). Every step reads what's there first, so a rerun after a stop finishes the same release under the same tag."""
 import json
 import os
 import shutil
@@ -10,7 +10,7 @@ import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-from engram import config as config_mod
+from engram import config as config_mod, plugin
 from engram.paths import data_path
 
 PREFIX = "release-"
@@ -153,23 +153,13 @@ def release(source: Path) -> str:
         base.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(out, base.with_name(base.name + ".new"))
         base.with_name(base.name + ".new").replace(base)
-    return follow(tag)
+    return _moved(tag)
 
 
-def _ssh(host: str, command: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", host, command], capture_output=True, text=True)
-
-
-def follow(tag: str) -> str:
-    """The second box moved to the tag the gated box runs, through its own `engram release <tag>` in its release clone.
-    If it can't be reached, this box's release stands and the same command here finishes the second's."""
-    from engram import daily
-    if not (host := daily.box()):
-        return tag
-    r = _ssh(host, f"export PATH=$HOME/.local/bin:$PATH; cd {daily.REMOTE}release && engram release {tag}")
-    if r.returncode:
-        raise SystemExit(f"engram release: {tag} runs here, but {host} stays on its last release; `engram release {tag}` "
-                         f"finishes it\n{(r.stderr or r.stdout).strip()}")
+def _moved(tag: str) -> str:
+    """The tag, once each plugin's step after a release here has run: the daily copy moves the second box to it."""
+    for step in plugin.each("released"):
+        step(tag)
     return tag
 
 
@@ -187,4 +177,4 @@ def to_tag(source: Path, tag: str) -> str:
     if subprocess.run(["git", "-C", str(source), "rev-parse", "-q", "--verify", f"refs/tags/{tag}"], capture_output=True).returncode:
         _git(source, "fetch", "-q", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
     advance(tag, source)
-    return follow(tag) if dom else tag
+    return _moved(tag) if dom else tag

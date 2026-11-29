@@ -11,7 +11,7 @@ from conftest import health
 
 from engram import capture, cli, config, hourly, llm, pack, parking, recsum, relink, setup, store, summarize
 from inner_work import D, LATER as INNER_LATER, chat1_note, inner, zone  # noqa: F401  (fixtures)
-from test_capture import LATER, graph, said, second_box, world  # noqa: F401  (fixtures)
+from test_capture import LATER, graph, said, world  # noqa: F401  (fixtures)
 
 RECSUM_ASK = recsum._ask  # the real one: conftest swaps it out so no other test calls a model
 PROSE = "I read it closely, and there's nothing I can add here."

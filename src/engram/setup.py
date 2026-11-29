@@ -31,7 +31,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from engram import commitmsg, config, jobs, llm, parking, paths
+from engram import commitmsg, config, jobs, llm, parking, paths, plugin
 from engram.paths import HOOKS as HOOKS_DIR, RECORD_TOML, data_path, record_toml
 
 TAG = "# engram-setup"
@@ -265,9 +265,9 @@ def install_git(root: Path, man: dict):
 
 def timed_jobs() -> dict[str, tuple[str, list[str], Path, dict]]:
     """Every timed job engram installs, by label: how a line names it, the engram command it runs, its log, and when."""
-    from engram import daily, refine
+    from engram import refine
     return {LABEL: ("hourly", ["capture", "run"], data_path("capture.log"), {"hourly": True}),
-            daily.LABEL: ("daily", ["daily", "run"], data_path("logs") / "daily.log", {"at": daily.AT}),
+            **{label: job for jobs_of in plugin.each("jobs") for label, job in jobs_of().items()},
             refine.LABEL: ("weekly", ["refine", "run"], refine.job_log(), {"at": refine.SCHEDULE})}
 
 

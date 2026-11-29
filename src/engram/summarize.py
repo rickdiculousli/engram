@@ -10,7 +10,6 @@ import hashlib
 import json
 import re
 import sqlite3
-import subprocess
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -18,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import config, daily, dates, llm, notes, pack, parking, verbatim
+from engram import config, dates, llm, notes, pack, parking, plugin, verbatim
 from engram.index import Doc, cut, now, open_index
 from engram.paths import data_path, index_path
 from engram.sources import sessions, vault
@@ -739,22 +738,11 @@ def once():
         _FETCHED.reset(token)
 
 
-NONE = 3  # the remote check's exit when the mirror holds no such file
-
-
-def _fetch(host: str, rel: Path) -> bytes | None:
-    """The second box's mirror copy of a session; None when it answered that it has none."""
-    f = f"'{daily.SESSIONS}{rel}'"
-    try:
-        r = subprocess.run([*daily.SSH, host, f"[ -e {f} ] || exit {NONE}; cat {f}"], capture_output=True, timeout=300)
-    except subprocess.TimeoutExpired:
-        raise Unreachable(f"the second box ({host}) didn't answer in 300 seconds") from None
-    said = r.stderr.decode(errors="replace").strip()[:200]
-    if r.returncode == 255:  # ssh's own failure
-        raise Unreachable(f"the second box ({host}) didn't answer: {said}")
-    if r.returncode not in (0, NONE):  # there, but `cat` failed: never remembered as missing
-        raise Unread(f"the second box ({host}) couldn't read its copy of {rel.name}: {said or f'exit {r.returncode}'}")
-    return None if r.returncode else r.stdout
+def copies():
+    """A reader of a session gone from this box, from the copy a plugin's other box keeps (the daily copy's mirror):
+    given its path under the sessions folder, its bytes, or None when the box answered it has none. None when no
+    copies are kept."""
+    return next(filter(None, (f() for f in plugin.each("copies"))), None)
 
 
 def load_session(path: Path, last: bool = False) -> sessions.Session | None:
@@ -765,7 +753,7 @@ def load_session(path: Path, last: bool = False) -> sessions.Session | None:
     root = sessions.ROOT if sessions.ROOT in path.parents else path.parent.parent
     if path.exists():
         return sessions.parse(path, root)
-    if not (host := daily.box()):
+    if not (fetch := copies()):
         return None
     rel, run = path.relative_to(root), _FETCHED.get()
     if run is not None and path in run:  # fetched already this run, the box answering or not since
@@ -774,7 +762,7 @@ def load_session(path: Path, last: bool = False) -> sessions.Session | None:
         raise Unreachable(run["down"])
     else:
         try:
-            got = _fetch(host, rel)
+            got = fetch(rel)
         except Unreachable as e:
             if run is not None and not isinstance(e, Unread):
                 run["down"] = str(e)

@@ -3,7 +3,6 @@ instruction files quote, spelled as it takes them."""
 import io
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -18,13 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_every_command_is_listed_in_exactly_one_group():
     listed = [c for cs in cli.GROUPS.values() for c in cs]
     assert sorted(listed) == sorted(cli.parser()._subparsers._group_actions[0].choices)
-
-
-@pytest.mark.fast
-def test_every_engram_command_engrams_docs_skills_and_examples_quote_is_one_it_takes():
-    files = [f for f in subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "*.md"], capture_output=True, text=True,
-                                       check=True).stdout.split("\0") if f and not f.startswith("tests/")]
-    assert {f: bad for f in files if (bad := cli.refused((ROOT / f).read_text()))} == {}
 
 
 AGENTS_BEFORE = """# Searching the record

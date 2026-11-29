@@ -140,3 +140,21 @@ def env(tmp_path, monkeypatch):
         cfg.write_text(lines.replace("'", '"'))
 
     return {"tmp": tmp_path, "data": data, "set_repo": set_repo}
+
+
+@pytest.fixture
+def second_box(env, monkeypatch):
+    """The daily copy's second box, `spare`, reached by a fake ssh that runs each command in that box's home and logs it
+    in `ssh.log`; with SSH_DOWN set, it fails to connect, as ssh does."""
+    home, bin_ = env["tmp"] / "spare-home", env["tmp"] / "bin"
+    bin_.mkdir()
+    (bin_ / "ssh").write_text('#!/bin/sh\nshift $(($# - 1))\necho "$1" >> "$SSH_LOG"\n'  # ssh <options> <host> <cmd>
+                              '[ -n "$SSH_DOWN" ] && { echo "ssh: connect to host spare: No route to host" >&2; exit 255; }\n'
+                              'cd "$SPARE_HOME" && exec sh -c "$1"\n')
+    (bin_ / "ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("SPARE_HOME", str(home))
+    monkeypatch.setenv("SSH_LOG", str(env["tmp"] / "ssh.log"))
+    cfg = env["tmp"] / "config.toml"
+    cfg.write_text('[daily]\nbox = "spare"\n' + cfg.read_text())
+    return home / ".local/share/engram/mirror/claude-projects"

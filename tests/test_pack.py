@@ -273,3 +273,16 @@ def test_the_converter_writes_each_live_packs_shape_in_the_new_form_and_proves_i
     with pytest.raises(SystemExit, match="config can't say it"):
         convert.convert(tmp_path / "two")
 
+
+def test_the_page_script_says_every_page_is_identical_or_names_each_that_differs(env, tmp_path):
+    """Two packs over one made-up record: the same pack in two folders renders every page the same; a pack that shows a
+    practice's detail from another field changes the picture of where things stand alone."""
+    pages = _bench("pages")
+    repo = tmp_path / "inner-work"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "examples/inner-work", repo, ignore=shutil.ignore_patterns("__pycache__"))
+    make_repo(repo, {})
+    same, other = (shutil.copytree(repo / ".engram", tmp_path / name) for name in ("same", "other"))
+    (other / "pack.toml").write_text((other / "pack.toml").read_text().replace('detail = "routine"', 'detail = "plan"'))
+    differ, n = pages.compare(repo, (repo / ".engram", same), (None, None), None)
+    assert differ == [] and n > 3
+    assert pages.compare(repo, (repo / ".engram", other), (None, None), None)[0] == ["now"]

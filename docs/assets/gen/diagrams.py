@@ -318,12 +318,12 @@ def rewire():
         y = 58 + 80 * i
         b += [R(276, y, 230, 44, "pn", 10), T(292, y + 27, job, "s b"), P(f"M506 {y + 22} H552"),
               R(560, y - 4, 384, 66, "pn", 10), *parts]
-    b.append(T(560, 306, "kept in .engram/engram.toml · drift refused at commit", "s mu"))
+    b.append(T(560, 306, "kept in .engram/engram.toml · drift shown in health", "s mu"))
     return svg("engram: rewiring a repo", 960, 320,
                "Rewiring: a repo starts as a tangle of records. What you want it to do decides its shape: follow each "
                "thing becomes a page per name with spokes to its records; keep what happened becomes entries on a "
                "thread; sort by category becomes a group per category. The shape is kept in .engram/engram.toml, and "
-               "a commit that drifts from it is refused.", b)
+               "engram health shows a repo that drifts from it.", b)
 
 
 # --- evolve ------------------------------------------------------------------------------------------------------------

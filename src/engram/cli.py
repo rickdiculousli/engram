@@ -1087,7 +1087,7 @@ def main(argv=None):
     s.add_argument("--canon", help="check against this shape.md instead of engram's own")
     s.add_argument("--save", help="map: check this draft of the reading map against --session and save it")
     s.add_argument("--drift", action="store_true", help="check only for drift that what's being committed (the index) "
-                   "brings and HEAD doesn't have, with no run folder: the pre-commit's check")
+                   "brings and HEAD doesn't have, with no run folder")
     s.set_defaults(fn=cmd_rewire)
 
     s = sub.add_parser("refine", help="the weekly refinement: run (one pass per repo engram serves, under the week's "

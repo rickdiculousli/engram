@@ -299,50 +299,23 @@ def test_setup_refuses_a_repo_with_no_current_rewiring(world):
     assert not (repo / ".engram/hooks/pre-commit").exists()
 
 
-def test_the_pre_commit_refuses_drift_and_repair_rewrites_a_hook_without_the_check(world):
+def test_a_commit_that_drifts_goes_through_and_repair_rewrites_a_hook_that_still_checks_drift(world):
     repo = world["repo"]
     hook = repo / ".engram/hooks/pre-commit"
-    assert re.search(r"(?m)^exec .+ rewire check --drift \"\$\(git rev-parse --show-toplevel\)\"$", hook.read_text())
     page = repo / ".engram/README.md"
     page.write_text(PAGE_MD + '2. **Remind me.** "remind me"\n')
     git(repo, "add", ".engram/README.md")
     r = subprocess.run(["git", "-C", str(repo), "commit", "-qm", "jobs changed"], capture_output=True, text=True)
-    assert r.returncode and "engram rewire: .engram/README.md's Jobs section changed since the last rewire" in r.stderr
-    git(repo, "checkout", "-q", "HEAD", "--", ".engram/README.md")
-    page.write_text(PAGE_MD + "\n## Decisions\n- **Keep it short.**\n")  # the rest of the page isn't the jobs
-    git(repo, "add", ".engram/README.md")
-    git(repo, "commit", "-qm", "a decision")
+    assert r.returncode == 0 and "--drift" not in hook.read_text()
+    assert rewire.drift(repo)[0].startswith(".engram/README.md's Jobs section changed since the last rewire")  # health's to show
     man = json.loads(capture.db().execute("SELECT setup FROM repo").fetchone()[0])
-    hook.write_text("\n".join(l for l in hook.read_text().splitlines() if "--drift" not in l) + "\n")  # an older engram's
-    assert setup.missing(repo, man) == {"git": "the pre-commit hook is missing, lacks one of its checks or runs an old engram"}
-    assert [d["what"] for d in setup.repair("medical") if d["ok"]] == [
-        "git: the pre-commit hook is missing, lacks one of its checks or runs an old engram"]
-    assert "rewire check --drift" in hook.read_text() and setup.missing(repo, man) == {}
-
-
-def test_the_pre_commit_refuses_only_drift_the_commit_brings(world):
-    repo = world["repo"]
-    commit = lambda *a: subprocess.run(["git", "-C", str(repo), "commit", "-qm", "x", *a], capture_output=True, text=True)
-    (repo / ".engram/README.md").write_text(PAGE_MD + '2. **Remind me.** "remind me"\n')
-    git(repo, "add", ".engram/README.md")
-    assert commit("--no-verify").returncode == 0  # drift that reached HEAD past the hook, as a pull brings it
-    (repo / "notes.md").write_text("# Notes\nunrelated\n")
-    git(repo, "add", "notes.md")
-    assert commit().returncode == 0
-    with store.Store(repo).transaction() as tx:  # the filer's `git commit --only`
-        tx.add({"title": "new", "date": "2026-10-20", "kind": "observation", "about": ["story/ankle"]}, "- new\n")
-    assert [f for f in git(repo, "show", "--name-only", "--format=", "HEAD").split() if f.startswith("events/")]
-    for rel in ("log", "frost", "beds"):  # one update written in three files, outside every home
-        (repo / f"notes/{rel}.md").parent.mkdir(exist_ok=True)
-        (repo / f"notes/{rel}.md").write_text("# x\n- 2026-10-12: the Brandywine split\n")
-    for rel in ("peppers", "herbs", "compost"):
-        (repo / f"notes/{rel}.md").write_text(f"# {rel}\nnothing named here\n")
-    git(repo, "add", "notes")
-    r = commit()
-    assert r.returncode and r.stderr.strip() == ("engram rewire: 1 copies have no home in [rewire.homes]: Brandywine 10-12 in "
-                                                 "notes/beds.md, notes/frost.md, notes/log.md")
-    assert [d.split(":")[0] for d in rewire.drift(repo)] == [".engram/README.md's Jobs section changed since the last rewire",
-                                                            "1 copies have no home in [rewire.homes]"]  # health shows both
+    assert setup.missing(repo, man) == {}
+    *head, last = hook.read_text().splitlines()  # an older engram's hook: lint, then the drift check
+    hook.write_text("\n".join([*head, last.removeprefix("exec ") + " || exit 1",
+                               last.replace("lint --staged --repo", "rewire check --drift")]) + "\n")
+    assert setup.missing(repo, man) == {"git": "the pre-commit hook is missing, runs other checks than engram's own, or runs an old engram"}
+    assert [d["what"] for d in setup.repair("medical") if d["ok"]] == ["git: the pre-commit hook is missing, runs other checks than engram's own, or runs an old engram"]
+    assert "--drift" not in hook.read_text() and setup.missing(repo, man) == {}
 
 
 def test_teardown_waits_for_a_filing_run_in_progress(world):

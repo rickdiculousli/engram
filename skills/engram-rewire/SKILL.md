@@ -42,7 +42,7 @@ An Obsidian vault read as it stands has its own steps, at the end; everything be
 
    Every job is served by at least one kind. `homes` gives each copy one home: a folder or file, keyed as `analyse` names its paths. A copy counts as homed when any of its files is under a home, so name the place each kind of update belongs.
 6. `proposal.md` in the run folder: the kinds-of-ask table, the spine and what counts as one item, who writes each kind of knowledge, by shape.md's patterns (a repo's own store and filer are read by a pack and never filed for; `summaries = true` in its config entry keeps its talk findable), each copy group's home, the departures with their reasons, and the plan as `docs/migration.md`'s phases with its gate filled in.
-7. `engram rewire check <scratch> --out <run>` until it prints `"ok": true` and an empty `drift` (`--canon <shape.md>` checks against another canon). Commit in the scratch clone. Landing is `docs/migration.md`'s, after the owner has seen their pages before and after. Once set up, every commit runs `engram rewire check --drift`, which refuses a commit that changes the jobs' names or quotes without `at` or brings a copy with no home; a wording correction just moves `at`.
+7. `engram rewire check <scratch> --out <run>` until it prints `"ok": true` and an empty `drift` (`--canon <shape.md>` checks against another canon). Commit in the scratch clone. Landing is `docs/migration.md`'s, after the owner has seen their pages before and after. Once set up, `engram health` shows drift: the jobs' names or quotes changed without `at`, or a copy with no home; a wording correction just moves `at`.
 
 ## A vault read as it stands
 

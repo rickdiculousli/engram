@@ -109,12 +109,12 @@ your own words → your jobs → the kinds of question each job brings → the p
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/rewire-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/rewire-light.svg">
-    <img alt="Rewiring: a repo starts as a tangle of records. What you want it to do decides its shape: follow each thing becomes a page per name with spokes to its records; keep what happened becomes entries on a thread; sort by category becomes a group per category. The shape is kept in .engram/engram.toml, and a commit that drifts from it is refused." src="docs/assets/rewire-light.svg" width="100%">
+    <img alt="Rewiring: a repo starts as a tangle of records. What you want it to do decides its shape: follow each thing becomes a page per name with spokes to its records; keep what happened becomes entries on a thread; sort by category becomes a group per category. The shape is kept in .engram/engram.toml, and engram health shows a repo that drifts from it." src="docs/assets/rewire-light.svg" width="100%">
   </picture>
 </p>
 
 - Saved as `[rewire]` in the repo's `.engram/engram.toml`
-- Drift from it → the repo's pre-commit refuses; `engram health` shows it
+- Drift from it → `engram health` shows it
 - Claude runs it with the `engram-rewire` skill; link it in once:
 
 ```bash

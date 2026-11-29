@@ -100,7 +100,7 @@ Everything engram and its weekly pass keep in a repo, and nothing else, except t
 | `README.md` | the one page: Jobs, Decisions, Design (if any), and how the weekly pass may change the repo | rewiring, from [`page.md`](../skills/engram-rewire/page.md); the agent when the owner decides | rewiring and its drift check (Jobs), the weekly pass (Jobs and rules), agents |
 | `engram.toml` | the record's data, its rewiring (`[rewire]`, `[departures]`), `[refine] paused` | rewiring, `engram exclude`, the agent | every command |
 | `__init__.py`, `tests/` | the pack (below) | the agent, in a release | engram at the pinned commit |
-| `hooks/` | git's pre-commit: `engram lint` and the drift check ([data model](data-model.md#the-pre-commit)) | `engram setup` | git |
+| `hooks/` | git's pre-commit: `engram lint` ([data model](data-model.md#the-pre-commit)) | `engram setup` | git |
 | `specs/` | the weekly pass's proposals, one file each | the weekly pass | its page, the owner's sessions |
 
 ## A pack
@@ -134,7 +134,7 @@ Onboarding is the first rewiring. The `engram-rewire` skill (`skills/engram-rewi
 5. **The proposal, in a scratch clone:** the spine and what counts as one item, who files, one home for each copy, the departures, and the plan as [migration](migration.md)'s phases. It lands through migration once `engram rewire check` passes, as `[rewire]` in the repo's `engram.toml`; setup refuses a repo without one.
 
 - **A departure names its anchor and a reason** quoting a job, a failure or the owner, in the repo's `engram.toml`. One two repos make the same way becomes a lesson here if every repo still passes its check; else it's a spec.
-- **It runs again** when a job is added, dropped or renamed, or a copy has no home. A correction that keeps the jobs' names only moves `[rewire] at` (the id of their names and quotes). A set-up repo's pre-commit refuses drift the commit brings (`engram rewire check --drift`), and `engram health` shows all of it for each repo.
+- **It runs again** when a job is added, dropped or renamed, or a copy has no home. A correction that keeps the jobs' names only moves `[rewire] at` (the id of their names and quotes). `engram health` shows drift for each repo, and `engram rewire check --drift` the drift a commit would bring.
 
 ## A vault read as it stands
 

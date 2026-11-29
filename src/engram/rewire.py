@@ -485,9 +485,8 @@ def _signs_in(files: dict[str, bytes | None]) -> dict:
 
 def drift(repo: Path, introduced: bool = False) -> list[str]:
     """Drift in what's being committed (the index), with no run folder: health's check. `introduced` keeps only the
-    signs HEAD doesn't already have, nor the tree a conflicted merge brings in (MERGE_HEAD): the pre-commit's check, so
-    drift that reached HEAD another way (a pull, a `--no-verify` commit, a release that finds more copies) is health's to
-    report and never blocks a commit, the filer's included."""
+    signs HEAD doesn't already have, nor the tree a conflicted merge brings in (MERGE_HEAD): the drift the commit being
+    made would bring (`engram rewire check --drift`)."""
     signs = _signs_in(_tracked(repo, "index"))
     for of in ("HEAD", "MERGE_HEAD") if introduced else ():
         if tree := _tracked(repo, of):

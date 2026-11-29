@@ -5,8 +5,8 @@ Setup installs three pieces, each idempotent and each repairable on its own:
 - settings: the repo's .claude/settings.json gets a SessionStart hook (`engram capture check`: the health check and
   self-repair), tagged so teardown finds it, `Bash(engram:*)` in its allow list, and a Bash window that fits engram's
   output (`bashOutputMaxChars`), unless the repo sets its own.
-- git: core.hooksPath points at a tracked .engram/hooks/ whose pre-commit runs `engram lint --staged` and the rewiring's
-  drift check, after any pre-commit the repo already had.
+- git: core.hooksPath points at a tracked .engram/hooks/ whose pre-commit runs `engram lint --staged`, after any
+  pre-commit the repo already had.
 - job: one timed job for every repo set up (`engram.jobs`: launchd on macOS, systemd on Linux), running
   `engram capture run` every hour.
 
@@ -37,7 +37,7 @@ ALLOW = "Bash(engram:*)"
 WINDOW_KEY, BASH_BUDGET = "bashOutputMaxChars", 100_000  # Claude Code's Bash window: 30,000 unless set, 4,000 to 128,000
 HOOKS = {"SessionStart": "capture check"}
 VAULT_CHECK = "capture check --vault"  # the one hook `engram capture install` puts in the owner's own settings
-PRE_COMMIT = ("lint --staged", "rewire check --drift")  # what every commit in a record repo passes
+PRE_COMMIT = ("lint --staged",)  # what every commit in a record repo passes; drift is `engram health`'s to show
 REPAIR = "CREATE TABLE IF NOT EXISTS repair (at TEXT, domain TEXT, what TEXT, ok INTEGER, error TEXT)"
 
 
@@ -177,14 +177,14 @@ def install_git(root: Path, man: dict):
     d = root / HOOKS_DIR
     hook = d / "pre-commit"
     before = man.get("hooks_path_before")
-    lines = ["#!/bin/sh", f"{TAG}: every commit passes engram lint (append-only events) and has no rewiring drift"]
+    lines = ["#!/bin/sh", f"{TAG}: every commit passes engram lint (append-only events)"]
     bdir = (Path(before) if Path(before).is_absolute() else root / before) if before else None
     if bdir and bdir.resolve() != d.resolve() and (bdir / "pre-commit").exists():  # the hooks it used before keep running
         lines.append(f'"{bdir}/pre-commit" "$@" || exit 1')
     if man.get("kept_hook"):
         lines.append(f'"$(dirname "$0")/{man["kept_hook"]}" "$@" || exit 1')
     cmd, top = " ".join(map(shlex.quote, engram_cmd())), '"$(git rev-parse --show-toplevel)"'
-    lines += [f"{cmd} lint --staged --repo {top} || exit 1", f"exec {cmd} rewire check --drift {top}"]
+    lines += [f"exec {cmd} lint --staged --repo {top}"]
     d.mkdir(parents=True, exist_ok=True)
     hook.write_text("\n".join(lines) + "\n")
     hook.chmod(0o755)
@@ -296,10 +296,10 @@ def missing(root: Path, man: dict) -> dict[str, str]:
     hook = root / HOOKS_DIR / "pre-commit"
     if _git(root, "config", "core.hooksPath").stdout.strip() != HOOKS_DIR:
         out["git"] = f"core.hooksPath doesn't point at {HOOKS_DIR}"
-    elif not hook.exists() or TAG not in hook.read_text() or not all(
-            any(rest.startswith(check) and runs_this_engram(prog) for prog, rest in
-                (_launcher(l.removeprefix("exec ")) for l in hook.read_text().splitlines()[2:])) for check in PRE_COMMIT):
-        out["git"] = "the pre-commit hook is missing, lacks one of its checks or runs an old engram"
+    elif not hook.exists() or TAG not in (text := hook.read_text()) or len(ours := [  # exactly its checks: a dropped one is stale
+            rest for prog, rest in (_launcher(l.removeprefix("exec ")) for l in text.splitlines()[2:]) if runs_this_engram(prog)]
+            ) != len(PRE_COMMIT) or not all(rest.startswith(check) for rest, check in zip(ours, PRE_COMMIT)):
+        out["git"] = "the pre-commit hook is missing, runs other checks than engram's own, or runs an old engram"
     if why := job_problem(Path(man["launch_agents_dir"]), bool(man.get("load"))):
         out["job"] = why
     return out

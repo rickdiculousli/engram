@@ -29,6 +29,7 @@ CREATE TABLE link (from_ref TEXT, to_ref TEXT, family TEXT, rel TEXT, story TEXT
   -- indexes on (from_ref, rel) and (to_ref, rel)
 CREATE TABLE way (kind TEXT, key TEXT, phrase TEXT);
 CREATE TABLE way_ref (kind TEXT, key TEXT, ref TEXT);
+CREATE TABLE standing (entry TEXT PRIMARY KEY, line TEXT);  -- each entry on a thing's chain: where it stands now
 CREATE TABLE ingest_state (source TEXT, key TEXT, watermark TEXT, prefix_sha256 TEXT,
   last_ok TEXT, last_error TEXT, rows INTEGER, PRIMARY KEY (source, key));
 ```
@@ -109,7 +110,7 @@ Each session goes to exactly one index file: the repo it was started in (an owne
 A record and every version of it come back as one unit that counts as one result (`units.py`).
 - **The unit** is the record's revision chain, a line through time: up what it revises or supersedes and down what revises or supersedes it, each recursively, every branch from the record itself, never down from an ancestor into its other branches; plus the record's and its current version's direct `disagrees` links. Why a line, not a component of the graph: a document several entries each correct in part joined dozens of records into one group.
 - **How it shows:** the current version (reached by following corrections forward) in full; every other version on one line (date, who, what changed, cut to 50 characters, its id), six at most, then "N more versions". Versions that disagree sit side by side, headed as such, none marked the answer. A later-ranked version is skipped and the next record fills its place.
-- **An ordinary change isn't a version:** a thing's next entry on its `now` chain (a new dose, say) is a change, and the unit carries one `now:` line saying where the thing stands.
+- **An ordinary change isn't a version:** a thing's next entry on its `now` chain (a new dose, say) is a change, and the unit carries one `now:` line saying where the thing stands, read from the index (`standing`, which the record's read writes with where things stand: `now.sync`), so a search reads none of the entries.
 - **As of a date:** a past period the question names or `--as-of` centres the unit on the version current then (on today's when every version was said later), and marks later ones "changed later"; `--as-it-stood` leaves them out, keeping the hit when none was said yet.
 - **Evals** count every version a result or row shows as in hand (`evalset.result_refs`, `evalset.timeline_refs`).
 

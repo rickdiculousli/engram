@@ -8,7 +8,7 @@ from fnmatch import fnmatchcase
 
 from engram import config, dates, labels
 from engram.index import glob, open_index
-from engram.paths import index_path, record_toml
+from engram.paths import index_path
 from engram.sources import vault
 from engram.sources.events import ID
 
@@ -190,17 +190,12 @@ def reading_date(db, q: str, today: date, as_of: str | None = None, as_it_stood:
     return when, hide
 
 
-def now_lines(domain: str):
-    """ref -> where its thing stands now, for an entry on a `now` chain that isn't its latest (units carry it)."""
-    from engram import now
-    d = config.load().get(domain)
-    if not (d and d.repo and record_toml(d.repo).exists()):
+def now_lines(db):
+    """ref -> where its thing stands now, for an entry on a `now` chain that isn't its latest (units carry it), as the
+    record's last read left it in the index (`now.sync`); None from an index that keeps none."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'standing'").fetchone():
         return None
-    try:
-        lines = now.standing(d.repo)
-    except Exception:  # the line is a help; it mustn't break a search
-        return None
-    return lambda ref: lines.get(ref, "")  # None: the thing's latest entry
+    return lambda ref: (r[0] if (r := db.execute("SELECT line FROM standing WHERE entry = ?", (ref,)).fetchone()) else "")
 
 
 def gathered(db, domain: str, q: str, expr: str, kept: list[dict], limit: int, today: date, as_of: str | None = None,
@@ -212,7 +207,7 @@ def gathered(db, domain: str, q: str, expr: str, kept: list[dict], limit: int, t
     g = units.graph(db)
     when, hide = reading_date(db, q, today, as_of, as_it_stood)
     known = labels_people(domain)
-    now_of = now_lines(domain)
+    now_of = now_lines(db)
     out, claimed, said_now = [], set(), set()
     for r in kept:
         if len(out) >= limit:

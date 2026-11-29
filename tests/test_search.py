@@ -161,10 +161,10 @@ def entries(env):
     repo = make_repo(env["tmp"] / "med", {".engram/engram.toml": toml, "notes/plan.md": "# Plan\n\nWalk daily.\n"})
     st = Store(repo)
     with st.transaction():
-        a = st.add({"kind": "med-change", "entity": "Med X", "status": "taking", "date": "2026-03-01",
-                    "about": ["series/meds"], "title": "Med X"}, "- dose: 10mg")
+        a = st.add({"kind": "med-change", "entity": "Med X", "status": "taking", "date": "2026-03-01", "about": ["series/meds"],
+                    "title": "Med X", "recorded": "2026-03-01T09:00:00-08:00"}, "- dose: 10mg")
         b = st.add({"kind": "observation", "title": "Knee better on Med X", "date": "2026-03-09",
-                    "about": ["story/knee", "series/walks"]}, "- the knee is better")
+                    "about": ["story/knee", "series/walks"], "recorded": "2026-03-09T09:00:00-08:00"}, "- the knee is better")
         st.add({"kind": "link", "from": a.id, "to": b.id, "family": "timeline", "rel": "led-to", "about": ["story/knee"]}, "")
     env["set_repo"]("medical", repo, pack=env["tmp"] / "pack")
     return repo
@@ -184,6 +184,28 @@ def test_a_refresh_reads_each_entry_and_the_links_once(entries, monkeypatch):
     out = ingest.record("medical")
     assert "failed" not in out and "where things stand 1" in out and "story links 1" in out
     assert sorted(reads) == sorted(set(reads)) and "events/links.jsonl" in reads and len(reads) == 3  # two entries, the links
+
+
+def test_a_search_reads_where_a_thing_stands_from_the_index(entries, monkeypatch, capsys):
+    """An older entry on a thing's chain comes with where the thing stands now, read from the index the last read of the
+    record left, so a search reads none of the record's entries; a dose filed since shows once the record is read."""
+    import pathlib
+    st = Store(entries)
+    with st.transaction():
+        st.add({"kind": "med-change", "entity": "Med X", "status": "taking", "date": "2026-04-01", "about": ["series/meds"],
+                "title": "Med X up", "recorded": "2026-04-01T09:00:00-07:00"}, "- dose: 20mg")
+    main(["ingest", "--repo", "medical"])
+    reads, read_text = [], pathlib.Path.read_text
+    monkeypatch.setattr(pathlib.Path, "read_text", lambda self, *a, **k: (
+        reads.append(self) if self.is_relative_to(entries / "events") else None, read_text(self, *a, **k))[1])
+    capsys.readouterr()
+    main(["search", "Med X 10mg", "--repo", "medical"])
+    assert "now: Med X: taking since 2026-03-01 (dose changed 2026-04-01). 20mg" in capsys.readouterr().out and not reads
+    with st.transaction():
+        st.add({"kind": "med-change", "entity": "Med X", "status": "taking", "date": "2026-05-01", "about": ["series/meds"],
+                "title": "Med X up again", "recorded": "2026-05-01T09:00:00-07:00"}, "- dose: 30mg")
+    main(["search", "Med X 10mg", "--repo", "medical"])
+    assert "now: Med X: taking since 2026-03-01 (dose changed 2026-05-01). 30mg" in capsys.readouterr().out
 
 
 @pytest.mark.fast

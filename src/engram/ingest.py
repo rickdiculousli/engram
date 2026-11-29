@@ -123,7 +123,7 @@ def _record(domain: str, derived: bool) -> str:
             if why := pack.problem(domain):  # the picture as last indexed stays until the pack loads again
                 out += f"; where things stand kept as last indexed (its pack didn't load: {why})"
             else:
-                out += f"; where things stand {idx.sync_source(now.SOURCE, now.docs_for(d.repo, st=st))['rows']}"
+                out += f"; where things stand {now.sync(idx, d.repo, st)}"
         elif idx.db.execute("SELECT 1 FROM doc WHERE source = ? LIMIT 1", (events.SOURCE,)).fetchone():
             idx.sync_source(events.SOURCE, [])
         p = pack.load(domain)

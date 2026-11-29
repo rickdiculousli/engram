@@ -460,34 +460,37 @@ def line(c: Current, begun: set[str], cur: pack.Current) -> str:
     return " ".join(f"{c.name}: {' '.join(b for b in (c.status, when) if b)}. {c.detail}{why}".split())
 
 
-_STANDING: dict = {}
+STANDING = "CREATE TABLE IF NOT EXISTS standing (entry TEXT PRIMARY KEY, line TEXT)"  # `standing` in the index, for search
 
 
-def standing(repo: Path) -> dict[str, str | None]:
+def standing(repo: Path, secs: dict[str, list[Current]] | None = None) -> dict[str, str | None]:
     """entry id -> where its thing stands now (`line`), for every entry on a thing's chain, None for the latest (it is
     where the thing stands): a unit holding an older dose step carries this instead of the step being a correction
-    (docs/search.md, "A fact and its corrections"). Cached per process while the events folder is unchanged."""
-    ev = repo / "events"
-    stamp = (str(repo), ev.stat().st_mtime_ns if ev.exists() else 0)
-    if _STANDING.get("stamp") != stamp:
-        out = {}
-        cur = pack.for_repo(repo).current
-        begun = _begun(cur)
-        for items in build(repo).values():
-            for c in items:
-                for e in c.chain:
-                    out[e] = None if e == c.entry else line(c, begun, cur)
-        _STANDING.clear()
-        _STANDING.update(stamp=stamp, lines=out)
-    return _STANDING["lines"]
+    (docs/search.md, "A fact and its corrections"). From `secs`, the picture `build` made, when given."""
+    cur = pack.for_repo(repo).current
+    begun = _begun(cur)
+    return {e: None if e == c.entry else line(c, begun, cur)
+            for items in (build(repo) if secs is None else secs).values() for c in items for e in c.chain}
 
 
-def docs_for(repo: Path, today: date | None = None, st: Store | None = None) -> list[Doc]:
-    """One row per thing, so a search about the present finds where it stands."""
+def sync(idx, repo: Path, st: Store) -> int:
+    """Where things stand, into the index from one picture: a row per thing for search (`docs_for`), and each chain's
+    entries with the line a unit carries for an older one, which a search reads there rather than from every entry.
+    How many things."""
+    secs = build(repo, st=st)
+    idx.db.execute(STANDING)
+    with idx.db:
+        idx.db.execute("DELETE FROM standing")
+        idx.db.executemany("INSERT INTO standing (entry, line) VALUES (?, ?)", standing(repo, secs).items())
+    return idx.sync_source(SOURCE, docs_for(repo, secs=secs))["rows"]
+
+
+def docs_for(repo: Path, today: date | None = None, secs: dict[str, list[Current]] | None = None) -> list[Doc]:
+    """One row per thing, so a search about the present finds where it stands; from `secs` when it's built."""
     out = []
     cur = pack.for_repo(repo).current
     begun = _begun(cur)
-    for section, items in build(repo, today, st).items():
+    for section, items in (build(repo, today) if secs is None else secs).items():
         for c in items:
             why = f" Why: {c.reason}" if c.reason else ""
             when = since_text(c) if c.status in cur.ongoing and c.group not in begun else f"{c.when or ''}" + (

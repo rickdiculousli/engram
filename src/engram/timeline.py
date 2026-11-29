@@ -140,7 +140,7 @@ def chain(domain: str, names: str | list[str], about: str | None = None) -> tupl
     when, hide = then, False
     if day := units.session_day(db):
         when, hide = day, True  # as things stood for a question taken from a session: nothing said after it
-    g, now_of = units.graph(db), now_lines(domain)
+    g, now_of = units.graph(db), now_lines(db)
     cache: dict[str, object] = {}
 
     def unit_of(ref: str):

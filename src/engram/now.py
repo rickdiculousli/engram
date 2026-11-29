@@ -480,8 +480,7 @@ def sync(idx, repo: Path, st: Store) -> int:
     secs = build(repo, st=st)
     idx.db.execute(STANDING)
     with idx.db:
-        idx.db.execute("DELETE FROM standing")
-        idx.db.executemany("INSERT INTO standing (entry, line) VALUES (?, ?)", standing(repo, secs).items())
+        idx.put("standing", ("entry", "line"), "1", (), list(standing(repo, secs).items()))
     return idx.sync_source(SOURCE, docs_for(repo, secs=secs))["rows"]
 
 

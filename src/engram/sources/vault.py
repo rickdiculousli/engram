@@ -368,8 +368,6 @@ def read(repo: Path, docs: list[Doc], reading: Reading | None = None) -> tuple[l
     return docs, links, ways, {"notes": len(by_file), "typed links": typed, "backlinks": sum(map(len, backlinks.values())), "unresolved": unresolved}
 
 
-def sync_links(idx, links: list[Link]) -> None:
-    """The vault's typed links, after the story graph, which rebuilds the two families they sit in."""
-    with idx.db:
-        idx.db.executemany("INSERT INTO link (from_ref, to_ref, family, rel, story, event, note) VALUES (?, ?, ?, ?, '', '', ?)",
-                           [(l.from_ref, l.to_ref, RELS[l.rel], l.rel, l.note) for l in links])
+def link_rows(links: list[Link]) -> list[tuple]:
+    """The vault's typed links as the index's link rows, in the story graph's families (`storygraph.sync`)."""
+    return [(l.from_ref, l.to_ref, RELS[l.rel], l.rel, "", "", l.note) for l in links]

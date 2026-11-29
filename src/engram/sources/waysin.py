@@ -161,13 +161,9 @@ def sync(idx, d: Domain, conf: config.Record, st, more: list = ()) -> int:
             for m in set(x.lower() for x in pattern.findall(f"{title}\n{body}")):
                 for k in names.get(m, []):
                     keys[k]["refs"].add(ref)
-    with db:
-        db.execute("DELETE FROM way")
-        db.execute("DELETE FROM way_ref")
-        db.executemany("INSERT INTO way (kind, key, phrase) VALUES (?, ?, ?)",
-                       [(k, key, p) for (k, key), w in keys.items() for p in w["phrases"] + w["roles"]])
-        db.executemany("INSERT OR IGNORE INTO way_ref (kind, key, ref) VALUES (?, ?, ?)",
-                       [(k, key, r) for (k, key), w in keys.items() for r in w["refs"]])
+    with db:  # a way's records in no order a reader sees: sorted, so a read that changed none writes none
+        idx.put("way", ("kind", "key", "phrase"), "1", (), [(k, key, p) for (k, key), w in keys.items() for p in w["phrases"] + w["roles"]])
+        idx.put("way_ref", ("kind", "key", "ref"), "1", (), sorted({(k, key, r) for (k, key), w in keys.items() for r in w["refs"]}))
     return len(keys)
 
 

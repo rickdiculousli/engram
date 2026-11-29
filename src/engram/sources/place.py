@@ -17,9 +17,7 @@ def _file(ref: str) -> str:
 def sync(idx, domain: str) -> int:
     from engram import search
     db = idx.db
-    with db:
-        db.execute("DELETE FROM on_story WHERE source = ?", (SOURCE,))
-    placed = {_file(r) for (r,) in db.execute("SELECT ref FROM on_story")}
+    placed = {_file(r) for (r,) in db.execute("SELECT ref FROM on_story WHERE source != ?", (SOURCE,))}
     files: dict[str, list[tuple[str, str, str]]] = {}
     for ref, title, body in db.execute("SELECT coalesce(parent, ref), title, body FROM doc WHERE source = 'repo-sections' ORDER BY id"):
         f = _file(ref)
@@ -34,7 +32,7 @@ def sync(idx, domain: str) -> int:
             if _file(h["ref"]) == f:
                 continue
             rank += 1
-            for (s,) in db.execute("SELECT story FROM on_story WHERE ref = ?", (h["ref"].split("@")[0],)):
+            for (s,) in db.execute("SELECT story FROM on_story WHERE ref = ? AND source != ?", (h["ref"].split("@")[0], SOURCE)):
                 votes[s] = votes.get(s, 0) + 1 / rank
             if rank >= SEEDS:
                 break
@@ -42,5 +40,5 @@ def sync(idx, domain: str) -> int:
         stories = [s for s, v in votes.items() if v >= SHARE * top]
         rows += [(ref, s, SOURCE) for ref in dict.fromkeys(r for r, _, _ in secs) for s in stories]
     with db:
-        db.executemany("INSERT OR IGNORE INTO on_story (ref, story, source) VALUES (?, ?, ?)", rows)
+        idx.put("on_story", ("ref", "story", "source"), "source = ?", (SOURCE,), list(dict.fromkeys(rows)))
     return len(files)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from engram import notes
 from engram.config import Domain
+from engram.index import LINK
 from engram.paths import record_toml
 from engram.store import Store
 
@@ -96,13 +97,14 @@ def links(d: Domain, st: Store, refs: list[str] = (), first: dict[str, str] | No
     return out
 
 
-def sync(idx, d: Domain, st: Store) -> int:
+def sync(idx, d: Domain, st: Store, typed: list[tuple] = ()) -> int:
+    """The story graph's links, and a vault's typed links (`typed`, in the same families) after them; how many of the
+    graph's."""
     refs = [r[0] for r in idx.db.execute("SELECT DISTINCT coalesce(parent, ref) FROM doc WHERE class = 'section'")]
     first = {}
     for (r,) in idx.db.execute("SELECT coalesce(parent, ref) FROM doc WHERE class = 'section' ORDER BY rowid"):
         first.setdefault(r.split("#", 1)[0], r)
     rows = links(d, st, refs, first)
     with idx.db:
-        idx.db.execute(f"DELETE FROM link WHERE family IN {FAMILIES}")
-        idx.db.executemany("INSERT INTO link (from_ref, to_ref, family, rel, story, event, note) VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+        idx.put("link", LINK, f"family IN {FAMILIES}", (), rows + list(typed))
     return len(rows)

@@ -167,6 +167,5 @@ def sync(idx, domain: str) -> int:
     have = summaries(domain)
     with idx.db:
         idx.db.execute("CREATE TABLE IF NOT EXISTS rec_summary (ref TEXT PRIMARY KEY, summary TEXT NOT NULL)")
-        idx.db.execute("DELETE FROM rec_summary")
-        idx.db.executemany("INSERT INTO rec_summary (ref, summary) VALUES (?, ?)", have.items())
+        idx.put("rec_summary", ("ref", "summary"), "1", (), sorted(have.items()))
     return len(have)

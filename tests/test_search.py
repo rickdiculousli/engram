@@ -241,6 +241,31 @@ def test_a_search_a_timeline_and_an_open_look_rows_up_by_an_index(entries, monke
     assert ran and not scans
 
 
+def test_a_read_writes_only_the_file_that_changed_and_keeps_its_order(entries, monkeypatch, capsys):
+    """A read of the record writes only what changed since the last: nothing when nothing did, and for one file edited,
+    its own rows, no story link, thread or way in. A section put above the file's others reads first, as the file has it."""
+    import re
+    import sqlite3
+    main(["ingest", "--repo", "medical"])
+    ran, connect = [], sqlite3.connect
+
+    def traced(*a, **k):
+        db = connect(*a, **k)
+        db.set_trace_callback(lambda sql: ran.append(sql) if str(a[0]).endswith(str(index_path("medical"))) else None)
+        return db
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    writes = lambda: [s for s in ran if re.match(r"(INSERT|UPDATE|DELETE|REPLACE)\b", s) and "ingest_state" not in s]
+    main(["ingest", "--repo", "medical"])
+    assert ran and writes() == []
+    (entries / "notes/plan.md").write_text("# Goal\n\nThe knee strong again.\n\n# Plan\n\nWalk daily, and swim.\n")
+    main(["ingest", "--repo", "medical"])
+    assert writes() and all(re.match(r"(INSERT INTO doc|DELETE FROM doc)\b.*'notes/plan\.md#", s, re.S) for s in writes())
+    capsys.readouterr()
+    main(["show", "notes/plan.md", "--repo", "medical"])
+    out = capsys.readouterr().out
+    assert out.index("[ref: notes/plan.md#Goal]") < out.index("[ref: notes/plan.md#Plan]") and "and swim" in out
+
+
 @pytest.mark.fast
 def test_ingest_tracks_edits_and_removals(medical):
     (medical / "log.md").write_text(RECORD.replace("HbA1c 5.4%", "HbA1c 5.6%"))

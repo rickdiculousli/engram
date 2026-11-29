@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from engram import config, dates, search, summarize
-from engram.index import cut, open_index
+from engram.index import LINK, cut, open_index
 from engram.paths import data_dir, data_path, index_path
 from engram.sources import events, said, sections, sessions, storygraph, vault, waysin
 from engram.store import Store
@@ -80,9 +80,7 @@ def read_pack(idx, domain: str, names: list[str]) -> tuple[list[str], list]:
             out.append(f"{name} {idx.sync_source(name, cut(docs))['rows']}")
             if name not in p.on_request:
                 with idx.db:
-                    idx.db.execute("DELETE FROM link WHERE family = ?", (name,))
-                    idx.db.executemany("INSERT INTO link (from_ref, to_ref, family, rel, story, event, note) VALUES (?, ?, ?, ?, '', '', ?)",
-                                       [(l.from_ref, l.to_ref, name, l.rel, l.note) for l in src.links])
+                    idx.put("link", LINK, "family = ?", (name,), [(l.from_ref, l.to_ref, name, l.rel, "", "", l.note) for l in src.links])
                 ways += src.ways
         except Exception as e:  # recorded so health and every search header show it; the source stays as last read
             idx.record_error(name, f"{type(e).__name__}: {e}")
@@ -129,9 +127,8 @@ def _record(domain: str, derived: bool) -> str:
         p = pack.load(domain)
         lines, ways = read_pack(idx, domain, [n for n in p.read if n not in p.on_request])
         out += "".join(f"; {l}" for l in lines)
-        out += f"; story links {storygraph.sync(idx, d, st)}"
+        out += f"; story links {storygraph.sync(idx, d, st, vault.link_rows(vlinks))}"
         if is_vault:
-            vault.sync_links(idx, vlinks)
             out += f"; vault {vstats}"
         out += f"; ways in {waysin.sync(idx, d, conf, st, ways + vways)}"
         if derived:

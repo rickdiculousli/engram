@@ -42,7 +42,8 @@ def status() -> str:
     return "\n".join(setup.status())
 
 
-def test_a_session_whose_checks_crash_after_the_paid_call_is_read_twice_then_set_aside_until_it_grows(world, model, monkeypatch):
+def test_a_session_whose_checks_crash_after_the_paid_call_is_read_twice_then_set_aside_until_it_grows(world, model, monkeypatch,
+                                                                                                    capsys):
     fact = {"line": 7, "text": "Sam's ache is better.", "quote": "the ache is better", "date": "not-sure"}
     model(lambda prompt, system: json.dumps({"facts": [fact]}))
 
@@ -51,7 +52,8 @@ def test_a_session_whose_checks_crash_after_the_paid_call_is_read_twice_then_set
     monkeypatch.setattr(capture, "check", crash)
     out = runs(summaries=False)
     assert len(llm.calls(stage="file")) == 2 and "set aside" in out[1]["error"] and out[2]["error"] is None
-    assert "set aside after failing twice: 1 (filing s1: ValueError: a check that breaks on this fact)" in status()
+    cli.main(["health"])
+    assert "set aside after failing twice: 1 (filing s1: ValueError: a check that breaks on this fact)" in capsys.readouterr().out
     with world["path"].open("a") as f:  # it grows: read again
         f.write(said("and the knee is fine today", ts="2026-10-18T20:30:00Z") + "\n")
     runs(1, summaries=False)

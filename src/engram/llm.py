@@ -348,6 +348,9 @@ def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd:
         with contextlib.suppress(json.JSONDecodeError):
             result = json.loads(out)
     result = result if isinstance(result, dict) else None
+    if result is None and code in (126, 127):  # the shell's "can't run" and "not found": a launcher that never ran it
+        record(None, model=model, ok=False, began=began)
+        raise NotStarted(f"didn't start: {(err or out).strip()[:300] or f'exit {code}'}")
     failure = None
     if result is None:
         said = (err or out).strip()[:300] or f"exit {code}"

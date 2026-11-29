@@ -215,3 +215,48 @@ def test_a_session_start_from_another_environment_neither_rewrites_nor_reloads_a
     monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep + "/elsewhere")
     assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
     assert installs == [setup.LABEL] and plistlib.loads(plist.read_bytes()) == job  # put right, carrying what it did
+
+
+def test_two_session_starts_at_once_put_a_stale_job_right_once(world, monkeypatch):
+    import plistlib
+    import threading
+    import time
+    plist = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist"
+    job = plistlib.loads(plist.read_bytes())
+    plist.write_bytes(plistlib.dumps(job | {"ProgramArguments": job["ProgramArguments"][2:]}))  # stale
+    installs, install = [], setup.jobs.install
+
+    def slow(*a, **k):  # a reload takes a moment
+        installs.append(a[1])
+        time.sleep(0.5)
+        return install(*a, **k)
+    monkeypatch.setattr(setup.jobs, "install", slow)
+    starts = [threading.Thread(target=setup.repair_jobs) for _ in range(2)]
+    for t in starts:
+        t.start()
+    for t in starts:
+        t.join()
+    assert installs == [setup.LABEL] and setup.job_problem(plist.parent, load=False) is None
+
+
+@pytest.mark.fast
+def test_a_job_file_cut_off_partway_reads_as_stale_and_one_being_written_is_never_half(tmp_path, monkeypatch):
+    from pathlib import Path
+    from engram import jobs
+    tmp_path = tmp_path / "agents"
+    setup.install_job({"launch_agents_dir": str(tmp_path), "load": False})
+    plist = tmp_path / f"{setup.LABEL}.plist"
+    whole = plist.read_bytes()
+    plist.write_bytes(whole[:len(whole) // 2])  # as a crash mid-write left it
+    assert setup.job_problem(tmp_path, load=False)
+    plist.write_bytes(whole)
+    write = Path.write_bytes
+
+    def cut(self, data):  # the box stops partway through the write
+        write(self, data[:len(data) // 2])
+        raise OSError("no space left")
+    monkeypatch.setattr(Path, "write_bytes", cut)
+    with pytest.raises(OSError):
+        jobs.install(tmp_path, setup.LABEL, ["engram", "capture", "run"], tmp_path / "c.log", load=False, hourly=True)
+    monkeypatch.setattr(Path, "write_bytes", write)
+    assert plist.read_bytes() == whole and [p.name for p in tmp_path.iterdir()] == [plist.name]

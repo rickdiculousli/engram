@@ -117,8 +117,9 @@ def _hook_cmd(sub: str) -> str:
 
 @contextlib.contextmanager
 def _editing(p: Path):
-    """One writer of a settings file at a time on the box, from its read to its write: session starts that open at
-    once each repair the same file, and one's write mustn't drop another's. The lock is its real folder's."""
+    """One writer of a settings file, or of the box's jobs, at a time on the box, from its read to its write: session
+    starts that open at once each repair the same file, and one's write mustn't drop another's, nor two reload the
+    same job. The lock is its real folder's."""
     p.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(p.resolve().parent, os.O_RDONLY)
     try:
@@ -342,20 +343,21 @@ def repair_jobs() -> list[dict]:
         return []
     d, load = at
     done, stamp = [], _now()
-    for label in timed_jobs():
-        if label != LABEL and not jobs.path(d, label).exists() or not (why := job_problem(d, load, label)):
-            continue
-        if load and jobs.running(label):  # its run ends first; the next session start repairs it
-            continue
-        try:
-            _install(d, label, load, keep=True)
-            err = f"still: {still}" if (still := job_problem(d, load, label)) else None
-        except Exception as e:
-            err = f"{type(e).__name__}: {e}"[:300]
-        done.append({"what": why, "ok": err is None, "error": err})
-        with contextlib.closing(capture.db()) as c, c:
-            c.execute(REPAIR)
-            c.execute("INSERT INTO repair VALUES (?, ?, ?, ?, ?)", (stamp, label, why, int(err is None), err))
+    with _editing(jobs.path(d, LABEL)):  # one session start at a time, from the check to the reload
+        for label in timed_jobs():
+            if label != LABEL and not jobs.path(d, label).exists() or not (why := job_problem(d, load, label)):
+                continue
+            if load and jobs.running(label):  # its run ends first; the next session start repairs it
+                continue
+            try:
+                _install(d, label, load, keep=True)
+                err = f"still: {still}" if (still := job_problem(d, load, label)) else None
+            except Exception as e:
+                err = f"{type(e).__name__}: {e}"[:300]
+            done.append({"what": why, "ok": err is None, "error": err})
+            with contextlib.closing(capture.db()) as c, c:
+                c.execute(REPAIR)
+                c.execute("INSERT INTO repair VALUES (?, ?, ?, ?, ?)", (stamp, label, why, int(err is None), err))
     return done
 
 

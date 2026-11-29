@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from xml.parsers.expat import ExpatError
 from pathlib import Path
 
 KIND = "launchd" if sys.platform == "darwin" else "systemd"
@@ -89,6 +90,17 @@ def _files(d: Path, label: str, args: list[str], log: Path, hourly: bool, at: li
                                       "[Install]\nWantedBy=timers.target\n").encode()}
 
 
+def _put(f: Path, data: bytes):
+    """The file written whole or not at all: launchd, systemd and a repair meanwhile read the old one or the new."""
+    tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(f)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def install(d: Path, label: str, args: list[str], log: Path, load: bool, hourly: bool = False,
             at: list[dict] | None = None, env: dict | None = None) -> Path:
     """Write the job, kept awake, with `env` (by default this PATH, HOME and what it carries of CARRIED), and (re)load
@@ -96,7 +108,7 @@ def install(d: Path, label: str, args: list[str], log: Path, load: bool, hourly:
     rewritten from its own run."""
     d.mkdir(parents=True, exist_ok=True)
     for f, text in _files(d, label, args, log, hourly, at, env or _env()).items():
-        f.write_bytes(text)
+        _put(f, text)
     p = path(d, label)
     if load and KIND == "launchd":
         uid = os.getuid()
@@ -126,7 +138,7 @@ def written(d: Path, label: str) -> tuple[list[str], dict[str, str]] | None:
         lines = p.read_text().splitlines()
         key = lambda k: next((l.removeprefix(k) for l in lines if l.startswith(k)), "")
         return shlex.split(key("ExecStart=")), dict(kv.split("=", 1) for kv in shlex.split(key("Environment=")))
-    except (ValueError, plistlib.InvalidFileException):
+    except (ValueError, plistlib.InvalidFileException, ExpatError):  # a file cut off partway is a job to put right
         return [], {}
 
 

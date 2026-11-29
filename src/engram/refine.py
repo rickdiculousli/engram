@@ -440,18 +440,28 @@ def off_limits(name: str) -> bool:
     return any(fnmatch(name, p) for p in OFF_LIMITS) or (name.startswith(f"{DIR}/") and not name.startswith(f"{SPECS}/"))
 
 
+def default(repo: Path) -> tuple[str, str]:
+    """(the repo's default branch, the ref that holds it), where `engram refine land` lands: its remote's HEAD as last
+    fetched, or where it has no remote, its own main or master; ("", "") when it has neither."""
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True)
+    if git("config", "--get", "remote.origin.url").returncode == 0:
+        name = git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout.strip().removeprefix("origin/")
+        return name, f"refs/remotes/origin/{name}" if name else ""
+    name = next((b for b in ("main", "master") if git("rev-parse", "-q", "--verify", f"refs/heads/{b}").returncode == 0), "")
+    return name, f"refs/heads/{name}" if name else ""
+
+
 def _tips(repo: Path) -> list[str]:
-    """Where landed work shows in a repo: the branch its checkout has open, where the filer commits, and its remote's
-    default branch as last fetched (`origin/HEAD`), where `engram refine land` lands."""
-    remote = subprocess.run(["git", "-C", str(repo), "rev-parse", "-q", "--verify", "refs/remotes/origin/HEAD"],
-                            capture_output=True).returncode == 0
-    return ["HEAD", *(["refs/remotes/origin/HEAD"] if remote else [])]
+    """Where landed work shows in a repo: the branch its checkout has open, where the filer commits, and its default
+    branch, where `engram refine land` lands."""
+    return ["HEAD", *filter(None, [default(repo)[1]])]
 
 
 def _head(repo: Path) -> list[str]:
-    """Each of the repo's tips as a pass starts, its remote's fetched first (offline, the last fetch stands), so what
-    others landed before it isn't held against it."""
-    subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin"], capture_output=True)
+    """Each of the repo's tips as a pass starts, its remote's fetched and its HEAD asked first (offline, the last fetch
+    stands), so what others landed before it isn't held against it."""
+    for args in (["fetch", "-q", "origin"], ["remote", "set-head", "origin", "--auto"]):
+        subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
     return subprocess.run(["git", "-C", str(repo), "rev-parse", *_tips(repo)], capture_output=True, text=True).stdout.split()
 
 

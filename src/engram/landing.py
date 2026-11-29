@@ -1,6 +1,8 @@
 """How a change the weekly pass makes lands (docs/technical.md, "The weekly refinement"): `review` has a fresh reviewer
-read it, up to twice a branch, and `land` takes only a diff a review passed, as one commit on the repo's default branch:
-through a pull request where the remote is GitHub, otherwise pushed to the remote straight."""
+read it, up to twice a branch, and `land` takes only a diff a review passed, as one commit fast-forwarded onto the
+repo's default branch: through a pull request where the remote is GitHub, otherwise pushed to the remote straight, or with
+no remote, onto the repo's own branch."""
+import contextlib
 import hashlib
 import json
 import os
@@ -75,27 +77,40 @@ def _new_spec(worktree: Path, name: str) -> bool:
         return False
 
 
-def _target(repo: Path) -> str:
-    """The repo's default branch: the remote's HEAD, asked of it now and kept as origin/HEAD, with its branches fetched.
-    Never the branch the checkout has open."""
-    _git(repo, "fetch", "-q", "origin")
-    _git(repo, "remote", "set-head", "origin", "--auto")
-    return _git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
+def _remote(repo: Path) -> str:
+    """The url of the repo's remote, "" where it has none."""
+    return subprocess.run(["git", "-C", str(repo), "config", "--get", "remote.origin.url"], capture_output=True,
+                          text=True).stdout.strip()
 
 
-def _change(worktree: Path) -> dict:
+def _target(repo: Path, remote: str) -> tuple[str, str]:
+    """(the repo's default branch, the ref that holds it): the remote's HEAD, asked of it now and kept as origin/HEAD,
+    with its branches fetched; with no remote, the repo's own main or master. Never the branch the checkout has open."""
+    if remote:
+        _git(repo, "fetch", "-q", "origin")
+        _git(repo, "remote", "set-head", "origin", "--auto")
+    if not (at := refine.default(repo))[0]:
+        sys.exit(f"engram refine: {repo} has no remote and no main or master branch to land on")
+    return at
+
+
+def _change(worktree: Path, landing: bool = False) -> dict:
     """What a pass's worktree would land: its repo, branch and target, its one commit and its diff, what the owner would
     be told, and a mark of the two that a review vouches for. Every byte of the diff counts, and its place in the file
     doesn't, so a rebase that leaves it alone keeps the mark. More than one commit, or under a pass a path it may not
-    change, is refused here, before a review is paid for."""
+    change, is refused here, before a review is paid for. For `land`, a commit the default branch has already comes back
+    `taken`: a landing cut short after the remote took it leaves it so."""
     repo = Path(_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
     branch = _git(worktree, "symbolic-ref", "--short", "HEAD")
     if not branch.startswith("refinement/"):
         sys.exit(f"engram refine: {worktree} is on {branch}, not a refinement branch")
     if _git(worktree, "status", "--porcelain"):
         sys.exit(f"engram refine: {worktree} has uncommitted changes; what lands is what's committed")
-    target = _target(repo)
-    base = _git(worktree, "merge-base", f"origin/{target}", "HEAD")
+    target, ref = _target(repo, remote := _remote(repo))
+    base = _git(worktree, "merge-base", ref, "HEAD")
+    if landing and base == (commit := _git(worktree, "rev-parse", "HEAD")):
+        return {"repo": repo, "worktree": worktree, "remote": remote, "branch": branch, "target": target, "ref": ref,
+                "commit": commit, "taken": True}
     diff = _git(worktree, "diff", "--no-renames", base, "HEAD", strip=False)
     if not diff:
         sys.exit(f"engram refine: {branch} changes nothing")
@@ -111,8 +126,8 @@ def _change(worktree: Path) -> dict:
             if l.startswith(f"{refine.TRAILER}: ")]
     patch = _git(worktree, "patch-id", "--verbatim", stdin=diff).split(" ")[0]
     mark = hashlib.sha256("\n".join([patch, *told]).encode(errors="surrogateescape")).hexdigest()
-    return {"repo": repo, "branch": branch, "target": target, "base": base, "commit": commits[0], "changes": changes,
-            "diff": diff, "told": told, "patch": mark}
+    return {"repo": repo, "worktree": worktree, "remote": remote, "branch": branch, "target": target, "ref": ref,
+            "base": base, "commit": commits[0], "changes": changes, "diff": diff, "told": told, "patch": mark}
 
 
 def _only_new_specs(worktree: Path, ch: dict) -> bool:
@@ -187,31 +202,82 @@ def tests(checkout: Path) -> subprocess.CompletedProcess | None:
 
 
 def _gh(*args: str) -> str:
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    except FileNotFoundError:
+        sys.exit("engram refine: gh isn't installed on this box, and a change to a repo on GitHub lands through it; "
+                 "nothing landed")
     if r.returncode:
         sys.exit(f"engram refine: gh {' '.join(args[:2])}: {(r.stderr or r.stdout).strip()}")
     return r.stdout.strip()
 
 
-def _pull_request(ch: dict, slug: str) -> tuple[str, str]:
-    """(the landed commit, the pull request): the branch pushed, its pull request opened (or the one still open from a
-    landing cut short taken up again) and merged at once, since the review passed it, by rebase, which keeps it one
-    commit with its own message. GitHub gives the commit a new id, so it's read back from the merge."""
+def _rebase(ch: dict) -> str:
+    on = ch["ref"].split("/", 2)[-1]
+    return (f"engram refine: {ch['branch']} won't fast-forward onto {on}; rebase it once on {on}, run the checks and land "
+            f"again, or write it as a spec")
+
+
+def _push(ch: dict) -> None:
+    """The reviewed commit put on the default branch as a fast-forward, never forced, so it fails whole when the branch
+    moved, and what lands is the commit the tests passed: pushed to the remote, or with none, onto the repo's own branch
+    (merged in the checkout when it has that branch open, never over the owner's edits). A push whose answer was lost
+    after the remote took it is read back from the remote."""
+    repo, commit, target = ch["repo"], ch["commit"], ch["target"]
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True)
+    if ch["remote"]:
+        r = git("push", "-q", "origin", f"{commit}:refs/heads/{target}")
+    elif git("symbolic-ref", "-q", "--short", "HEAD").stdout.strip() == target:
+        r = git("merge", "-q", "--ff-only", commit)
+    else:  # refuses a branch another worktree has open
+        r = git("fetch", "-q", ".", f"{commit}:refs/heads/{target}")
+    if not r.returncode:
+        return
+    if ch["remote"]:
+        git("fetch", "-q", "origin", target)
+    if git("merge-base", "--is-ancestor", commit, ch["ref"]).returncode == 0:
+        return
+    if git("rev-parse", ch["ref"]).stdout.strip() != ch["base"]:
+        sys.exit(_rebase(ch))
+    sys.exit(f"engram refine: {ch['branch']} didn't reach {target}, so nothing landed; land it again once "
+             f"{'the remote takes it' if ch['remote'] else 'what is in the way is gone'}: {(r.stderr or r.stdout).strip()}")
+
+
+def _pull_request(ch: dict, slug: str) -> str:
+    """A landing on GitHub, by its pull request's url: the branch pushed and its pull request opened (or one a landing
+    cut short left open, taken up), then the reviewed commit pushed onto the default branch, which GitHub marks the pull
+    request merged by. One that doesn't land is closed and its branch deleted, so a landing given up leaves neither."""
+    repo, branch, url = ch["repo"], ch["branch"], ""
     gh = lambda *a: _gh(*a, "-R", slug)
-    found = json.loads(gh("pr", "list", "--head", ch["branch"], "--state", "open", "--json", "url") or "[]")
-    _git(ch["repo"], "push", "-q", "--force", "origin", f"{ch['commit']}:refs/heads/{ch['branch']}")
-    body = "\n".join([*ch["told"], "", "A fresh review passed this diff before this pull request opened: it merges at once."])
-    url = found[0]["url"] if found else gh("pr", "create", "--base", ch["target"], "--head", ch["branch"], "--title",
-                                            _git(ch["repo"], "log", "-1", "--format=%s", ch["commit"]),
-                                            "--body", body).splitlines()[-1]
-    gh("pr", "merge", url, "--rebase", "--match-head-commit", ch["commit"])
-    pr = json.loads(gh("pr", "view", url, "--json", "state,mergeCommit"))
-    if pr.get("state") != "MERGED" or not (pr.get("mergeCommit") or {}).get("oid"):
-        sys.exit(f"engram refine: {url} didn't merge ({pr.get('state')}); it isn't landed")
-    subprocess.run(["git", "-C", str(ch["repo"]), "push", "-q", "origin", "--delete", ch["branch"]],
-                   capture_output=True)  # the host may have deleted it on merge; one left there is clutter, never work
-    _git(ch["repo"], "fetch", "-q", "origin", ch["target"])
-    return pr["mergeCommit"]["oid"], url
+    body = "\n".join([*ch["told"], "", "A fresh review passed this diff, and the repo's tests, before this pull request "
+                                      "opened: it merges at once."])
+    try:
+        _git(repo, "push", "-q", "--force", "origin", f"{ch['commit']}:refs/heads/{branch}")
+        url = (_open(slug, branch) or [{}])[0].get("url") or gh(
+            "pr", "create", "--base", ch["target"], "--head", branch, "--title",
+            _git(repo, "log", "-1", "--format=%s", ch["commit"]), "--body", body).splitlines()[-1]
+        _push(ch)
+    except SystemExit:
+        with contextlib.suppress(SystemExit):
+            if url:
+                gh("pr", "close", url)
+        subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "--delete", branch], capture_output=True)
+        raise
+    return url
+
+
+def _open(slug: str, branch: str) -> list[dict]:
+    """This branch's open pull requests on GitHub."""
+    return json.loads(_gh("pr", "list", "-R", slug, "--head", branch, "--state", "open", "--json", "url") or "[]")
+
+
+def _merged(ch: dict, slug: str) -> tuple[str, str] | None:
+    """(the commit, the url) of a pull request of this branch merged on GitHub with the reviewed commit as its head,
+    which a landing cut short after it opened leaves, should its owner merge it there."""
+    found = json.loads(_gh("pr", "list", "-R", slug, "--head", ch["branch"], "--state", "merged", "--json",
+                           "url,headRefOid,mergeCommit") or "[]")
+    return next(((p["mergeCommit"]["oid"], p["url"]) for p in found
+                 if p.get("headRefOid") == ch["commit"] and (p.get("mergeCommit") or {}).get("oid")), None)
 
 
 def _catch_up(repo: Path, target: str) -> str:
@@ -221,39 +287,57 @@ def _catch_up(repo: Path, target: str) -> str:
                       text=True).stdout.strip() != target:
         return ""
     if subprocess.run(["git", "-C", str(repo), "merge", "-q", "--ff-only", f"origin/{target}"], capture_output=True).returncode:
-        return f"; this checkout's {target} doesn't have it yet, with edits or commits in the way: pull it once they're in"
+        return (f"; this checkout's {target} stays behind it, with edits or commits in the way, until the hourly push's "
+                f"rebase brings it in: leave it")
     return ""
 
 
 def land(worktree: Path) -> str:
     """Land a worktree's one commit on the repo's default branch, only as a review passed that very diff (a rebase that
-    leaves the diff alone needs no second look; a branch that only adds open specs needs none), as a fast-forward, and
-    after the repo's full test set passes in the worktree: through a pull request that merges at once where the remote is
-    GitHub, otherwise pushed to the remote's default branch. Nothing lands until the remote has it, so a test, push or
-    merge that fails leaves the worktree to land again. The landed commit is logged as reviewed for the check at the
-    pass's end, and the worktree and branch are cleared."""
-    ch = _change(worktree)
+    leaves the diff alone needs no second look; a branch that only adds open specs needs none), and after the repo's full
+    test set passes in the worktree, as a fast-forward of that very commit: through a pull request where the remote is
+    GitHub, otherwise pushed to the remote's default branch, or with no remote, onto the repo's own. Nothing lands until
+    the default branch has it, so a test or push that fails leaves the worktree to land again. A landing cut short after
+    the remote took it is found by the next. The landed commit is logged as reviewed for the check at the pass's end, and
+    the worktree and branch are cleared."""
+    ch = _change(worktree, landing=True)
     repo, branch, target = ch["repo"], ch["branch"], ch["target"]
+    started = any(r.get("landing") == ch["commit"] and r["repo"] == str(repo) and r["branch"] == branch
+                  for r in refine.reviews())
+    hosted = (m := HOSTED.search(ch["remote"])) and m[1]
+    if ch.get("taken"):
+        if not started:
+            sys.exit(f"engram refine: {branch} changes nothing {target} doesn't have")
+        return _finish(ch, ch["commit"], "", hosted)
     if not _only_new_specs(worktree, ch):
         last = [r for r in refine.reviews() if r["repo"] == str(repo) and r["branch"] == branch and "verdict" in r][-1:]
         if not last or last[0]["verdict"] != "pass" or last[0]["patch"] != ch["patch"]:
             sys.exit(f"engram refine: no review passed this diff on {branch}; run: engram refine review {worktree}")
-    if ch["base"] != _git(repo, "rev-parse", f"origin/{target}"):
-        sys.exit(f"engram refine: {branch} won't fast-forward; rebase it once on origin/{target}, run the checks and land "
-                 f"again, or write it as a spec")
+    if hosted and (merged := _merged(ch, hosted)) and started:  # asked first, so a gh that can't answer stops it here
+        return _finish(ch, *merged, hosted)
+    if ch["base"] != _git(repo, "rev-parse", ch["ref"]):
+        sys.exit(_rebase(ch))
     if (r := tests(worktree)) and r.returncode:
         said = "\n".join((r.stdout + r.stderr).strip().splitlines()[-20:])
         sys.exit(f"engram refine: the tests fail on {branch}; nothing landed\n{said}".rstrip())
-    if hosted := HOSTED.search(_git(repo, "config", "--get", "remote.origin.url")):
-        landed, url = _pull_request(ch, hosted[1])
-    else:
-        r = subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", f"{ch['commit']}:refs/heads/{target}"],
-                           capture_output=True, text=True)
-        if r.returncode:
-            sys.exit(f"engram refine: the push of {branch} to {target} failed, so nothing landed; land it again once the "
-                     f"remote takes it: {r.stderr.strip()}")
-        landed, url = ch["commit"], ""
+    _record({"repo": str(repo), "branch": branch, "landing": ch["commit"]})  # so the next finds it, if this is cut short
+    if hosted:
+        return _finish(ch, ch["commit"], _pull_request(ch, hosted), hosted)
+    _push(ch)
+    return _finish(ch, ch["commit"], "", None)
+
+
+def _finish(ch: dict, landed: str, url: str, slug: str | None) -> str:
+    """A landing the default branch has, logged as reviewed, then cleared: the worktree and branch, and on GitHub the
+    branch there once its pull request reads merged (deleting it while still open would close it unmerged; one left
+    there is clutter, never work). The checkout then catches up where it can."""
+    repo, branch, target = ch["repo"], ch["branch"], ch["target"]
     _record({"repo": str(repo), "branch": branch, "landed": [landed]})
-    _git(repo, "worktree", "remove", "--force", str(worktree))
+    with contextlib.suppress(SystemExit):
+        if slug and not _open(slug, branch):
+            subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "--delete", branch], capture_output=True)
+    _git(repo, "worktree", "remove", "--force", str(ch["worktree"]))
     _git(repo, "branch", "-D", branch)
+    if not ch["remote"]:
+        return f"landed {branch} on {target}, this repo's own branch: it has no remote"
     return f"landed {branch} on {target}" + (f" through {url}" if url else "") + _catch_up(repo, target)

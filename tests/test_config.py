@@ -10,7 +10,7 @@ from typing import Union, get_args, get_origin, get_type_hints
 import pytest
 
 from conftest import NOTES_PACK, PAGE_MD, REWIRE, make_repo
-from engram import cli, config, hourly, pack, setup
+from engram import cli, config, hourly, pack, refine, setup
 from engram.sources import storygraph
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,13 +110,40 @@ def test_a_broken_config_is_the_line_a_session_starts_with(env, garden):
 def test_health_names_a_broken_record_once_and_goes_on_with_the_rest(env, garden, capsys):
     other = make_repo(env["tmp"] / "shed", {".engram/engram.toml": '[domain]\nname = "shed"\n' + REWIRE, ".engram/README.md": PAGE_MD})
     env["set_repo"]("shed", other)
+    for repo in (garden, other):
+        setup.setup(repo, env["tmp"] / "LaunchAgents", load=False)
     toml = garden / ".engram/engram.toml"
     toml.write_text(TOML + '[index]\nevent = true\n')
+    hourly.run(ask=lambda p: pytest.fail("nothing is due"), summaries=False)
     cli.main(["health"])
     out = capsys.readouterr().out
     assert out.count("[index] event isn't a key engram reads") == 1
     assert f"garden: {toml}: [index] event isn't a key engram reads" in out
+    assert f"{toml} can't be used, so nothing is filed for it" in out  # the run's error and capture status point there
     assert "shed: rewiring current, no drift" in out
+
+
+def test_the_weekly_pass_skips_a_repo_whose_config_is_broken_and_serves_the_rest(env):
+    own = make_repo(env["tmp"] / "engram", {".engram/README.md": "## Jobs\n"})
+    med = make_repo(env["tmp"] / "med", {".engram/README.md": "## Jobs\n", ".engram/engram.toml": "[index]\nevent = true\n"})
+    books = make_repo(env["tmp"] / "books", {".engram/README.md": "## Jobs\n"})
+    env["set_repo"]("med", med, pack="")
+    env["set_repo"]("books", books, pack="")
+    (env["tmp"] / "config.toml").write_text(f'[refine]\nrepo = "{own}"\n' + (env["tmp"] / "config.toml").read_text())
+    lines = refine.run(show=True)
+    assert [l.split(":")[0] for l in lines] == ["engram", "med", "books"]
+    assert lines[1] == f"med: skipped, {med / '.engram/engram.toml'}: [index] event isn't a key engram reads (it reads exclude, events, spines)"
+    assert lines[2].startswith("books: claude -p")
+
+
+def test_a_search_of_every_area_skips_a_broken_record_in_one_line(env, garden, capsys):
+    other = make_repo(env["tmp"] / "shed", {".engram/engram.toml": '[domain]\nname = "shed"\n' + REWIRE, "roof.md": "# Roof\n\nThe shed roof leaks.\n"})
+    env["set_repo"]("shed", other, pack=None)
+    (garden / ".engram/engram.toml").write_text(TOML + '[index]\nevent = true\n')
+    cli.main(["search", "roof leaks", "--domain", "all"])
+    out, err = capsys.readouterr()
+    assert "roof.md" in out
+    assert err.count("\n") == 1 and "[index] event isn't a key engram reads" in err and err.endswith("; searching the rest\n")
 
 
 def test_the_hourly_run_skips_a_repo_whose_config_is_broken_names_it_and_runs_the_rest(env, garden, monkeypatch):
@@ -134,9 +161,9 @@ def test_the_hourly_run_skips_a_repo_whose_config_is_broken_names_it_and_runs_th
     toml.write_text(TOML + '[index]\nevent = true\n')
     asked = []
     out = hourly.run(ask=lambda p: asked.append(p) or (json.dumps({"facts": []}), 0.0), summaries=False)
-    assert f"{toml}: [index] event isn't a key engram reads" in out["error"]
+    assert f"{toml} can't be used, so nothing is filed for it" in out["error"]
     assert out["sessions"] == 1 and asked  # the other repo's session was read
-    assert any("last hourly run:" in l and "failed" in l and "[index] event" in l for l in setup.status())
+    assert any("last hourly run:" in l and "failed" in l and f"{toml} can't be used" in l for l in setup.status())
 
     box(env).write_text(box(env).read_text() + 'colour = "green"\n')
     out = hourly.run(ask=lambda p: pytest.fail("a broken box config spends nothing"), summaries=False)

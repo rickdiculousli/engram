@@ -9,7 +9,7 @@ no more and no fewer.
 - **A record repo's `.engram/engram.toml`,** read from its working tree, since `engram exclude` writes it.
   `examples/notes/.engram/engram.toml` is the smallest working one.
 
-Each file is read once per version of it, by its modification time and size. A key that isn't listed here, a value of
+Each file is read once per version of it, told apart by its modification time, size and inode. A key that isn't listed here, a value of
 the wrong type, or a switch without what it needs is an error naming the file and the key, raised when the file is
 read: never a feature left off without a word.
 
@@ -55,7 +55,12 @@ read: never a feature left off without a word.
 
 | key | what it is |
 |---|---|
-| `schema_version` | the record repo's own version marker; engram reads none of it and acts on none of it |
+| `schema_version` | the record repo's own version marker, which engram doesn't act on |
+| `[asks.<name>] about` | a kind of question described for people and agents, which engram doesn't act on |
+| `[ways.treatment] from` | where these ways in come from, described for people and agents; engram doesn't act on it |
+| `[ways.theory] from` | the same, for theory files and discovery files |
+| `[ways.test] from` | the same, for test files |
+| `[ways.symptom] from` | the same, for recurring symptoms |
 | `[domain] name` | the domain's name, written on each entry |
 | `[domain] events_dir` | the folder of entry files and `links.jsonl` (`events`) |
 | `[domain] commit` | `per-write`, every write committed, or `none` (`per-write`) |
@@ -83,7 +88,7 @@ read: never a feature left off without a word.
 | `[lenses.<name>] for` | the questions it's for |
 | `[lenses.<name>] kinds` | the question kinds it answers, in a question set |
 | `[lenses.<name>.weights] <name>` | a lens key's weight under the lens |
-| `[asks.<name>] words` | the words that name a kind of question; needs `weights` |
+| `[asks.<name>] words` | the words that name a kind of question; it and `weights` need each other |
 | `[asks.<name>.weights] <name>` | a lens key's weight when a question uses those words |
 | `[synonyms] weight` | a near-synonym's weight (0.5) |
 | `[synonyms.same] <name>` | a short form or a word, and what it stands for, at full weight |

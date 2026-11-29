@@ -128,8 +128,8 @@ def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
     for d, root in list(repos.items()):  # a repo whose engram.toml can't be used is skipped, the rest run
         try:
             config.record(root)
-        except config.ConfigError as e:
-            _error(out, str(e))
+        except config.ConfigError:
+            _error(out, config.unusable(root))
             del repos[d]
     summed = set()  # the domains whose summaries went through this run
     try:

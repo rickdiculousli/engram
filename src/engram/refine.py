@@ -255,7 +255,12 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
             left = s.weekly_cap - spent(wk)
             if only and name != only:
                 continue
-            if paused(repo):
+            try:
+                stopped = paused(repo)
+            except config.ConfigError as e:  # that repo's alone: the rest still get their pass
+                out.append(f"{name}: skipped, {e}")
+                continue
+            if stopped:
                 out.append(f"{name}: paused in its rules; skipped")
                 continue
             done = [r for r in rows if r["week"] == wk and r["repo"] == name and not r["dry_run"] and not r.get("job")]

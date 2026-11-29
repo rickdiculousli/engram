@@ -33,6 +33,12 @@ class ConfigError(ValueError):
     """A config file engram can't use: one line naming the file, the key and what's wrong."""
 
 
+def unusable(repo: Path) -> str:
+    """What the hourly run and capture status say of a record whose engram.toml can't be used: the file, and where its
+    keys are named, so health says the error itself once."""
+    return f"{record_toml(repo)} can't be used, so nothing is filed for it: `engram health` names the key"
+
+
 # ---- the box's config
 
 @dataclass(frozen=True)
@@ -201,6 +207,7 @@ class Lens:
 class Ask:
     words: tuple[str, ...]
     weights: dict[str, float]
+    about: str = ""  # a description for people and agents; engram doesn't act on it
 
 
 @table
@@ -223,6 +230,7 @@ class Timeline:
 
 @table
 class Treatment:  # [ways.treatment]
+    from_: str = ""  # a description for people and agents, as on every [ways.*]; engram doesn't act on it
     lists: tuple[str, ...] = ()
     entities: str = ""
     series_about: bool = False
@@ -232,16 +240,19 @@ class Treatment:  # [ways.treatment]
 
 @table
 class WaysTheory:  # [ways.theory]: present, discovery files are ways in too
+    from_: str = ""
     threads: tuple[str, ...] = ()
 
 
 @table
 class WaysTest:  # [ways.test]
+    from_: str = ""
     files: tuple[str, ...] = ()
 
 
 @table
 class WaysSymptom:  # [ways.symptom]
+    from_: str = ""
     pages: tuple[str, ...] = ()
 
 

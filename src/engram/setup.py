@@ -486,8 +486,8 @@ def status(root: Path | None = None) -> list[str]:
         out += [f"    {w} — {'fixed' if ok else 'failed: ' + str(err)}" for w, ok, err in reps]
         try:
             config.record(Path(r))
-        except config.ConfigError as e:
-            out.append(f"  record: {e}")
+        except config.ConfigError:
+            out.append(f"  record: {config.unusable(Path(r))}")
             continue
         state = hourly.record_state(Path(r))
         out.append("  record: " + ("all committed and pushed" if not state else state[0]))

@@ -44,7 +44,7 @@ def repo_conf(domain: str) -> config.Record:
     if not vault.is_vault(d.repo):
         return config.record(d.repo)
     return config.Record(lenses={n: config.Lens(about=str(l.get("about") or ""), for_=str(l.get("for") or ""),
-                                                weights=dict(l.get("weights") or {}))
+                                                kinds=tuple(l.get("kinds") or ()), weights=dict(l.get("weights") or {}))
                                  for n, l in vault.load_map(domain)[0].get("lenses", {}).items()})
 
 

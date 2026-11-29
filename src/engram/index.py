@@ -2,7 +2,7 @@
 import contextlib
 import re
 import sqlite3
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -78,6 +78,7 @@ class Doc:
 
 
 COLS = [f.name for f in fields(Doc)]
+CHUNK, OVERLAP = 4000, 500  # a record past CHUNK characters is searched as chunks, each overlapping the next by OVERLAP
 SQL_COLS = ["class" if c == "cls" else c for c in COLS]
 COMPARED = ("source", "cls", "kind", "title", "body", "pointer", "author", "date", "date_key", "tags", "superseded", "parent",
             "node", "milestone", "stories", "nid")
@@ -85,6 +86,14 @@ COMPARED = ("source", "cls", "kind", "title", "body", "pointer", "author", "date
 
 def now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def cut(docs: list[Doc]) -> list[Doc]:
+    """Records as search ranks them: one past CHUNK characters as its chunks (`<ref>@<n>`, whose `parent` is the
+    record), overlapping so a phrase across a cut is found, which `Index.section` joins back into the record."""
+    return [x for d in docs for x in ([d] if len(d.body) <= CHUNK else [
+        replace(d, ref=f"{d.ref}@{n}", body=d.body[at:at + CHUNK], parent=d.ref)
+        for n, at in enumerate(range(0, len(d.body) - OVERLAP, CHUNK - OVERLAP), 1)])]
 
 
 def connect(path: Path, timeout: float) -> sqlite3.Connection:
@@ -163,7 +172,6 @@ class Index:
         parts = [dict(r) for r in self.db.execute(f"SELECT {self.cols} FROM doc WHERE parent = ? ORDER BY rowid", (ref,))]
         if not parts:
             return None
-        from engram.sources.sections import OVERLAP
         body = parts[0]["body"] + "".join(p["body"][OVERLAP:] for p in parts[1:])
         return {**parts[0], "ref": ref, "body": body}
 
@@ -194,16 +202,17 @@ class Index:
         file, _, anchor = ref.partition("#")
         rows = [dict(r) for r in self.db.execute(f"SELECT {self.cols} FROM doc WHERE ref GLOB ? ORDER BY rowid",
                                                  (glob(file + "#") + "*",))]
-        if anchor:
+        if anchor:  # among the file's sections, a long one whole, never one of its chunks
+            heads = {s: s[len(file) + 1:] for s in dict.fromkeys(r["parent"] or r["ref"] for r in rows)}
             want = slug(anchor)
-            hit = [r for r in rows if slug(r["ref"].partition("#")[2]) == want]
+            hit = [s for s, h in heads.items() if slug(h) == want][:1]
             if not hit:  # a heading cut short ("2026-09-17 exam" for the full heading): the one section it begins
-                hit = [r for r in rows if slug(r["ref"].partition("#")[2]).startswith(want)]
-                hit = hit if len({r.get("parent") or r["ref"] for r in hit}) == 1 else []
+                hit = [s for s, h in heads.items() if slug(h).startswith(want)]
+                hit = hit if len(hit) == 1 else []
             if not hit and (day := re.match(r"\d{4}-\d{2}-\d{2}", anchor.strip())):  # "2026-09-17 exam": the one entry that day
-                hit = [r for r in rows if r["ref"].partition("#")[2].startswith(day.group(0))]
-                hit = hit if len({r.get("parent") or r["ref"] for r in hit}) == 1 else []
-            return (hit[0], []) if hit else (None, rows)
+                hit = [s for s, h in heads.items() if h.startswith(day.group(0))]
+                hit = hit if len(hit) == 1 else []
+            return (self.get(hit[0]) or self.section(hit[0]), []) if hit else (None, rows)
         return None, rows
 
 

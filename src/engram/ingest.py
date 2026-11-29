@@ -7,12 +7,11 @@ import os
 import subprocess
 import sys
 import time
-from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from engram import config, dates, search, summarize
-from engram.index import open_index
+from engram.index import cut, open_index
 from engram.paths import data_dir, data_path, index_path
 from engram.sources import events, said, sections, sessions, storygraph, vault, waysin
 from engram.store import Store
@@ -73,15 +72,12 @@ def read_pack(idx, domain: str, names: list[str]) -> tuple[list[str], list]:
     out, ways, saved = [], [], pack.app_kind(d.repo)
     for name in names:
         try:
-            src, docs = p.read[name](d.repo), []
-            for doc in [x for x in src.docs if not (saved and pack.typed(p, name, x))]:  # his own rows: indexed as his entries
-                # a long record is cut into chunks, as a file's section is
+            src = p.read[name](d.repo)
+            docs = [x for x in src.docs if not (saved and pack.typed(p, name, x))]  # his own rows: indexed as his entries
+            for doc in docs:
                 doc.author = config.voice(doc.author)
                 doc.date_key = doc.date_key or dates.key(doc.date)
-                parts = sections.chunks(doc.body)
-                docs += [doc] if len(parts) == 1 else [replace(doc, ref=f"{doc.ref}@{i}", body=part, parent=doc.ref)
-                                                       for i, part in enumerate(parts, 1)]
-            out.append(f"{name} {idx.sync_source(name, docs)['rows']}")
+            out.append(f"{name} {idx.sync_source(name, cut(docs))['rows']}")
             if name not in p.on_request:
                 with idx.db:
                     idx.db.execute("DELETE FROM link WHERE family = ?", (name,))
@@ -114,7 +110,7 @@ def _record(domain: str, derived: bool) -> str:
         docs, skipped = sections.docs_for(d, st)
         is_vault = vault.is_vault(d.repo)
         docs, vlinks, vways, vstats = vault.read(d.repo, docs, vault.Reading(vault.load_map(domain)[0])) if is_vault else (docs, [], [], None)
-        out = f"{domain}: {sections.SOURCE} {idx.sync_source(sections.SOURCE, docs)}"
+        out = f"{domain}: {sections.SOURCE} {idx.sync_source(sections.SOURCE, cut(docs))}"
         with idx.db:  # the pages left out, as one row health names them by; gone once none is
             idx.db.execute("DELETE FROM ingest_state WHERE source = ?", (UNREAD,))
         if skipped:
@@ -122,7 +118,7 @@ def _record(domain: str, derived: bool) -> str:
             out += f"; {len(skipped)} pages skipped, their front matter unreadable"
         conf = search.repo_conf(domain)
         if conf.index.events:  # a record without rendered log pages: its entries straight from their events
-            out += f"; entries {idx.sync_source(events.SOURCE, events.docs_for(d, st))['rows']}"
+            out += f"; entries {idx.sync_source(events.SOURCE, cut(events.docs_for(d, st)))['rows']}"
             from engram import now
             if why := pack.problem(domain):  # the picture as last indexed stays until the pack loads again
                 out += f"; where things stand kept as last indexed (its pack didn't load: {why})"

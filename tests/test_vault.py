@@ -10,7 +10,7 @@ import pytest
 
 from conftest import git, make_repo, health
 from engram import cli, config, hourly, ingest, refine, rewire, search, setup, timeline
-from engram.index import open_index
+from engram.index import CHUNK, cut, open_index
 from engram.paths import index_path, vault_map
 from engram.sources import sections, vault
 from engram.store import Store
@@ -174,7 +174,7 @@ def test_a_record_repo_with_obsidian_added_reads_exactly_as_before(env):
     (repo / ".obsidian/templates.json").write_text('{"folder": "notes"}')
     assert not vault.is_vault(repo) and everything() == before
     again = open_index(index_path("rec"))
-    assert again.sync_source(sections.SOURCE, sections.docs_for(config.load()["rec"], Store(repo))[0])["changed"] == 0  # an index already built stays
+    assert again.sync_source(sections.SOURCE, cut(sections.docs_for(config.load()["rec"], Store(repo))[0]))["changed"] == 0  # an index already built stays
 
 
 # 4. Pointed at, never a record
@@ -582,9 +582,20 @@ def test_a_left_out_tag_in_a_heading_leaves_its_title_and_address(env, capsys):
     assert "milk" in capsys.readouterr().out
 
 
+def test_a_long_note_read_whole_loses_no_words_where_a_left_out_tag_sat(env, capsys):
+    """A tag the owner leaves out is cut from the text, even where search's chunks of a long section overlap: the
+    section read whole is the note's text with the tag gone and every other word there once."""
+    words = "".join(f"word{n} " for n in range(480))  # the tag lands where the first two chunks overlap
+    small(env, {"A.md": f"# A\n{words}#todo {words}end\n"}, map_text='jobs = []\n[read.tags]\ntodo = "out"\n')
+    capsys.readouterr()
+    cli.main(["show", "A.md#A", "--repo", "small"])
+    body = capsys.readouterr().out.split("\n\n", 1)[1]
+    assert body.split() == ["#", "A", *words.split(), *words.split(), "end"]
+
+
 @pytest.mark.fast
 def test_a_tag_in_a_long_section_is_on_every_chunk(env):
-    v = small(env, {"A.md": "# A\n" + "plain words here. " * (2 * sections.CHUNK // 18) + "#book\n"},
+    v = small(env, {"A.md": "# A\n" + "plain words here. " * (2 * CHUNK // 18) + "#book\n"},
               map_text='jobs = []\n[lenses.books]\nweights = { "tag:book" = 3 }\n')
     chunks = [t for (t,) in db("small").execute("SELECT tags FROM doc WHERE ref LIKE 'A.md#A@%'")]
     assert len(chunks) >= 2 and all("#book" in t for t in chunks) and v.exists()

@@ -245,7 +245,7 @@ def _stories(by_file: dict[str, list[Doc]], reading: Reading, links_of: dict[int
     for d in every:
         for t in _on(d):
             notes.setdefault(t, set()).add(of[id(d)])
-            rows.setdefault(t, set()).add(d.parent or d.ref)
+            rows.setdefault(t, set()).add(d.ref)
     room = max(FLOOR, MOST_SHARE * len(by_file))
     told = lambda t: reading.of(t) == "story"
     drop = {t for t in notes if not told(t) and (len(notes[t]) > room or len(rows[t]) > MOST_ROWS)}
@@ -258,7 +258,7 @@ def _stories(by_file: dict[str, list[Doc]], reading: Reading, links_of: dict[int
     for d in every:
         for t in borrow.get(id(d), ()):
             notes.setdefault(t, set()).add(of[id(d)])
-            rows.setdefault(t, set()).add(d.parent or d.ref)
+            rows.setdefault(t, set()).add(d.ref)
     full = {t for t in rows if not told(t) and len(rows[t]) > MOST_ROWS}
     alone = {t for t in rows if not told(t) and len(notes[t]) < 2}  # a thread joins notes; one note is reached by its name
     for d in every:
@@ -267,8 +267,9 @@ def _stories(by_file: dict[str, list[Doc]], reading: Reading, links_of: dict[int
 
 
 def read(repo: Path, docs: list[Doc], reading: Reading | None = None) -> tuple[list[Doc], list[Link], list[Way], dict]:
-    """The vault's sections as `sections.docs_for` cut them, filled with what the vault says (threads and tags, dates, who
-    said it, aliases as search terms, the frontmatter left out of the text), with the typed links and ways in among them."""
+    """The vault's sections as `sections.docs_for` reads them, whole, filled with what the vault says (threads and tags,
+    dates, who said it, aliases as search terms, the frontmatter left out of the text), with the typed links and ways in
+    among them."""
     reading = reading or Reading()
     by_file: dict[str, list[Doc]] = {}
     for d in docs:
@@ -292,15 +293,12 @@ def read(repo: Path, docs: list[Doc], reading: Reading | None = None) -> tuple[l
         own = _list(fm.get("tags") or fm.get("tag") or [])
         aliases = _list(fm.get("aliases") or fm.get("alias") or [], r"\s*,\s*")
         meta[f] = {"fm": fm, "aliases": aliases, "daily": bool(named or dates.DATE.match(stem)), "text": text}
-        inline_of: dict[str, list[str]] = {}  # a section cut into chunks carries each tag on all of them
-        for d in secs:
-            inline_of.setdefault(d.parent or d.ref, []).extend(inline_tags(d.body))
         for d in secs:
             if when and not d.date:
                 d.date, d.date_key = when, dates.key(when)
             if who:
                 d.author = who
-            inline = inline_of[d.parent or d.ref]
+            inline = inline_tags(d.body)
             tags = reading.expand([*own, *inline])
             d.stories = ",".join(t for t in tags if reading.of(t) in (None, "story"))
             d.tags = " ".join([stem, *aliases, *(f"#{t}" for t in tags)])
@@ -313,16 +311,16 @@ def read(repo: Path, docs: list[Doc], reading: Reading | None = None) -> tuple[l
                     file, _, head = d.ref.partition("#")
                     clean = f"{file}#{re.sub(gone, '', head)}"
                     if clean not in {x.ref for x in secs}:  # a heading of that name beside it keeps its address
-                        d.ref, d.parent = clean, d.parent and f"{file}#{re.sub(gone, '', d.parent.partition('#')[2])}"
+                        d.ref = clean
             for t in tags:
                 if reading.of(t) == "name":
-                    named_tags.setdefault(t, []).append(d.parent or d.ref)
+                    named_tags.setdefault(t, []).append(d.ref)
     by_file = {f: [d for d in secs if d.body.strip()] or secs[:1] for f, secs in by_file.items()}
-    first = {f: (secs[0].parent or secs[0].ref) for f, secs in by_file.items()}
+    first = {f: secs[0].ref for f, secs in by_file.items()}
 
     def ends(f: str, head: str) -> list[str]:
         if head:
-            hit = [r for r in dict.fromkeys(d.parent or d.ref for d in by_file[f]) if r.split("#", 1)[1].split("~")[0].lower() == head.lower()]
+            hit = [d.ref for d in by_file[f] if d.ref.split("#", 1)[1].split("~")[0].lower() == head.lower()]
             if hit:
                 return hit[:1]
         return [first[f]]
@@ -343,7 +341,7 @@ def read(repo: Path, docs: list[Doc], reading: Reading | None = None) -> tuple[l
                         backlinks[to].add(first[f])
                     continue
                 typed += 1
-                olds = [d.parent or d.ref for d in by_file[to]] if not head else ends(to, head)
+                olds = [d.ref for d in by_file[to]] if not head else ends(to, head)
                 links += [Link(first[f], o, rel) for o in dict.fromkeys(olds)]
                 if rel == "supersedes":
                     superseded |= set(olds)
@@ -354,15 +352,15 @@ def read(repo: Path, docs: list[Doc], reading: Reading | None = None) -> tuple[l
                 if to is None:
                     unresolved += 1
                 elif to != f:
-                    backlinks[to].add(d.parent or d.ref)
+                    backlinks[to].add(d.ref)
                     linked.append(to)
             links_of[id(d)] = linked
     _stories(by_file, reading, links_of, {f for f in by_file if meta[f]["daily"]})
     for secs in by_file.values():
         for d in secs:
-            d.superseded = int((d.parent or d.ref) in superseded) or d.superseded
+            d.superseded = int(d.ref in superseded) or d.superseded
     ways = [Way("note", f.removesuffix(".md").lower(), [Path(f).stem, *meta[f]["aliases"]],  # by path: two notes may share a name
-                [d.parent or d.ref for d in by_file[f]] + (sorted(backlinks[f]) if len(backlinks[f]) <= MOST_ROWS else []))
+                [d.ref for d in by_file[f]] + (sorted(backlinks[f]) if len(backlinks[f]) <= MOST_ROWS else []))
             for f in by_file if not meta[f]["daily"]]
     ways += [Way("tag", t, [re.sub(r"[-_]", " ", t.rsplit("/", 1)[-1])], list(dict.fromkeys(refs))) for t, refs in named_tags.items()]  # by its last word
     kept = {id(d) for secs in by_file.values() for d in secs}

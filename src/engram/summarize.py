@@ -19,10 +19,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from engram import config, daily, dates, llm, notes, pack, parking, verbatim
-from engram.index import Doc, now, open_index
+from engram.index import Doc, cut, now, open_index
 from engram.paths import data_path, index_path
 from engram.sources import sessions, vault
-from engram.sources.sections import chunks
 
 SEGMENT_VERSION, STITCH_VERSION = "16", "17"  # a new version re-summarizes only after QA shows it does better
 
@@ -1079,13 +1078,10 @@ def docs_for(data: dict) -> list[Doc]:
     first, last = dates.key((data.get("first") or "")[:10]), dates.key((data.get("last") or "")[:10])
     span = first if not last or last == first else f"{first} to {last}"
     head = data.get("title") or data["project"].replace(str(Path.home()).replace("/", "-") + "-", "~/").replace("-", "/")
-    base = f"summary:{data['stem']}"
-    parts = chunks(render(data))
-    return [Doc(ref=base if len(parts) == 1 else f"{base}@{i}", source=f"sessions:{data['stem']}:summary", cls="summary",
-                kind="session-summary", title=f"{head} · {span or ''} · session summary", body=part,
-                pointer=str(store_dir(data["domain"]) / f"{data['stem']}.json"), author="summary", date=first, date_key=first,
-                tags=data["project"], parent=base if len(parts) > 1 else None)
-            for i, part in enumerate(parts, 1)]
+    return cut([Doc(ref=f"summary:{data['stem']}", source=f"sessions:{data['stem']}:summary", cls="summary",
+                    kind="session-summary", title=f"{head} · {span or ''} · session summary", body=render(data),
+                    pointer=str(store_dir(data["domain"]) / f"{data['stem']}.json"), author="summary", date=first,
+                    date_key=first, tags=data["project"])])
 
 
 def index_all() -> dict:

@@ -1,7 +1,7 @@
 """A record's dated entries, read straight from its events: once a record
 has no rendered log pages, each event is indexed under its own id. Its text is the entry as the log view rendered it,
-heading and body, cut at headings and into chunks exactly as a page section was, so ranking and the record summaries
-carry over; a heading inside an entry is its own section, `<id>#<heading>`.
+heading and body, cut at headings exactly as a page section was, so ranking and the record summaries carry over; a
+heading inside an entry is its own section, `<id>#<heading>`.
 
 A record opts in with `[index] events = true` in its engram.toml."""
 import re
@@ -10,7 +10,7 @@ from engram import dates
 from engram.config import Domain
 from engram.index import Doc
 from engram.labels import nid
-from engram.sources.sections import chunks, md_sections
+from engram.sources.sections import md_sections
 
 SOURCE = "events"
 SKIP = ("link",)
@@ -100,13 +100,10 @@ def docs_for(d: Domain, st) -> list[Doc]:
                 base = key if used[key] == 1 else f"{key}~{used[key]}"
             title = " › ".join(dict.fromkeys([lead, *[x for x in [e.fm.get("section", "")] if x], *path]))
             dt = (when if n == 0 else None) or dates.first_in(head) or None
-            parts = chunks(body)
-            for i, part in enumerate(parts, 1):
-                out.append(Doc(ref=base if len(parts) == 1 else f"{base}@{i}", source=SOURCE, cls="section", kind="entry",
-                               title=title, body=part, pointer=f"{d.repo}/{e.path}", date=dt, date_key=dates.key(dt),
-                               author=by if n == 0 else "repo", parent=base if len(parts) > 1 else None,
-                               node=e.kind if n == 0 else "", milestone=milestone if n == 0 else 0,
-                               stories=stories if n == 0 else "", nid=nid(base)))  # a heading inside an entry: as a page section was
+            out.append(Doc(ref=base, source=SOURCE, cls="section", kind="entry", title=title, body=body,
+                           pointer=f"{d.repo}/{e.path}", date=dt, date_key=dates.key(dt), author=by if n == 0 else "repo",
+                           node=e.kind if n == 0 else "", milestone=milestone if n == 0 else 0,
+                           stories=stories if n == 0 else "", nid=nid(base)))  # a heading inside an entry: as a page section was
     return out
 
 

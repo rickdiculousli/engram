@@ -14,7 +14,6 @@ from engram.sources import vault
 SOURCE = "repo-sections"
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 FENCE = re.compile(r"^(```|~~~)")
-CHUNK, OVERLAP = 4000, 500
 TEXT_EXT = {".md", ".txt", ".csv"}
 
 
@@ -53,18 +52,6 @@ def files(d: Domain) -> list[Path]:
         if p.suffix in TEXT_EXT | {".jsonl"} and p.is_file():
             keep.append(Path(rel))
     return sorted(keep)
-
-
-def chunks(text: str) -> list[str]:
-    if len(text) <= CHUNK:
-        return [text]
-    out, start = [], 0
-    while start < len(text):
-        out.append(text[start:start + CHUNK])
-        if start + CHUNK >= len(text):
-            break
-        start += CHUNK - OVERLAP
-    return out
 
 
 def md_sections(text: str) -> list[tuple[list[str], str]]:
@@ -158,8 +145,8 @@ def _noted(d: Domain, st) -> dict[str, dict]:
 
 
 def docs_for(d: Domain, st) -> tuple[list[Doc], list[str]]:
-    """The record's files as rows, and a line for each page left out because its front matter doesn't parse (the
-    rest is read all the same). `st` is the refresh's read of the record's entries (`engram.store.Store`)."""
+    """The record's files as sections, whole, and a line for each page left out because its front matter doesn't parse
+    (the rest is read all the same). `st` is the refresh's read of the record's entries (`engram.store.Store`)."""
     out: list[Doc] = []
     skipped: list[str] = []
     attrs = nodes(st)
@@ -208,14 +195,10 @@ def docs_for(d: Domain, st) -> tuple[list[Doc], list[str]]:
                 base = f"{base}~{used[base]}"
             title = " › ".join([rel.as_posix()] + path) + (f" ({theory.SUGGESTED})" if guide and not path else "")  # its front matter
             dt = dates.first_in(heading) or None
-            parts = chunks(body)
             a = attrs.get(base) or ({"node": page, "milestone": 1} if page else {"stories": spine(r, folders)})
             if r in held:  # a note: on the threads it names, dated its session's first day
                 dt, a = held[r]["date"], {**a, "stories": held[r]["stories"]}
-            for i, part in enumerate(parts, 1):
-                ref = base if len(parts) == 1 else f"{base}@{i}"
-                out.append(Doc(ref=ref, source=SOURCE, cls="section", kind=kind, title=title, body=part,
-                               pointer=f"{d.repo}/{r}", date=dt, date_key=dates.key(dt), author=a.get("by") or "repo",
-                               parent=base if len(parts) > 1 else None, node=a.get("node", ""), milestone=a.get("milestone", 0),
-                               stories=a.get("stories", ""), nid=nid(a["id"]) if a.get("id") else ""))
+            out.append(Doc(ref=base, source=SOURCE, cls="section", kind=kind, title=title, body=body, pointer=f"{d.repo}/{r}",
+                           date=dt, date_key=dates.key(dt), author=a.get("by") or "repo", node=a.get("node", ""),
+                           milestone=a.get("milestone", 0), stories=a.get("stories", ""), nid=nid(a["id"]) if a.get("id") else ""))
     return out, skipped

@@ -8,7 +8,7 @@ import pytest
 from conftest import NOTES_PACK, git, make_repo, health
 from engram import config, evalset, ingest, search, usage
 from engram.cli import main
-from engram.index import open_index
+from engram.index import cut, open_index
 from engram.paths import index_path
 from engram.scope import resolve
 from engram.sources import sections
@@ -139,7 +139,7 @@ def test_jsonl_rows_are_records(medical):
 @pytest.mark.fast
 def test_ingest_twice_changes_nothing(medical, env):
     idx = open_index(index_path("medical"))
-    again = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"], Store(medical))[0])
+    again = idx.sync_source(sections.SOURCE, cut(sections.docs_for(config.load()["medical"], Store(medical))[0]))
     idx.close()
     assert again["added"] == again["changed"] == again["removed"] == 0
 
@@ -191,7 +191,7 @@ def test_ingest_tracks_edits_and_removals(medical):
     (medical / "log.md").write_text(RECORD.replace("HbA1c 5.4%", "HbA1c 5.6%"))
     (medical / "notes/plan.md").unlink()
     idx = open_index(index_path("medical"))
-    s = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"], Store(medical))[0])
+    s = idx.sync_source(sections.SOURCE, cut(sections.docs_for(config.load()["medical"], Store(medical))[0]))
     idx.close()
     assert (s["changed"], s["removed"]) == (1, 1)
     assert "5.6%" in search.search("HbA1c", ["medical"])[0]["snip"]
@@ -391,3 +391,20 @@ def test_a_fresh_file_opened_by_several_at_once_opens_for_each(tmp_path, opens):
     ps = [subprocess.Popen([sys.executable, "-c", script, str(tmp_path), *ats], stderr=subprocess.PIPE, text=True)
           for _ in range(8)]
     assert [(p.wait(), p.stderr.read()[-300:]) for p in ps] == [(0, "")] * 8
+
+
+LONG = "".join(f"Line {n} of the long exam's findings, written out in full.\n" for n in range(200))  # past one chunk
+
+
+@pytest.mark.parametrize("ref", ["log.md#2026-09-17 eye exam", "../log.md#2026-09-17-eye-exam", "log.md#2026-09-17 eye",
+                                 "log.md#2026-09-17"])
+def test_a_long_section_opened_by_its_heading_or_its_date_comes_back_whole(env, capsys, ref):
+    """A section past the size search cuts records at, opened by its heading, as a page links it, by the heading cut
+    short or by its date alone, comes back whole: every line once, in order."""
+    repo = make_repo(env["tmp"] / "med", {"log.md": f"# Log\n\n## 2026-09-17 eye exam\n{LONG}\n## 2026-09-20 follow-up\nfine\n"})
+    env["set_repo"]("medical", repo)
+    main(["ingest", "--repo", "medical"])
+    capsys.readouterr()
+    main(["show", ref, "--repo", "medical"])
+    assert "ref: log.md#2026-09-17 eye exam\n" in (out := capsys.readouterr().out)
+    assert out.split("\n\n", 1)[1].strip() == f"## 2026-09-17 eye exam\n{LONG}".strip()

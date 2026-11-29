@@ -224,7 +224,11 @@ class Store:
     def _commit(self, paths: list[str], msg: str):
         """Commit exactly `paths` as they are on disk (`git commit --only`), whatever else is staged left as it is. A path
         git doesn't know yet is first marked to be added (`git add -N`), and unmarked again if the commit fails, so the
-        index gets no content of engram's until the commit holds it."""
+        index gets no content of engram's until the commit holds it. With HEAD on no branch (a rebase under way, say),
+        nothing is committed: the commit would sit on no branch, and the rebase's abort would drop it."""
+        if self._detached():
+            why = "a rebase is under way here" if self._underway() == "rebase" else "HEAD is on no branch here"
+            raise RuntimeError(f"commit refused: {why}, so nothing is filed until HEAD is back on a branch")
         known = set(self._index("ls-files", "-z", "--with-tree=HEAD", "--", *paths).stdout.split("\0"))
         new = [x for x in paths if x not in known and (self.root / x).exists()]
         if not (paths := [x for x in paths if x in known or x in new]):  # only removed what git never knew

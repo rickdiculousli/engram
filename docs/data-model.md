@@ -110,7 +110,7 @@ st.events(kind="observation", about="story/frost")
 
 1. Take an exclusive `flock` on `<repo>/.git/engram.lock`, and read the entries afresh, so a duplicate check sees what another writer filed meanwhile.
 2. Write each entry to a temporary file, then rename it into place; any other file it writes or deletes (a page, a note, engram.toml) goes through it too (`write`, `remove`), which keeps what that path held first.
-3. `git commit --only` those paths as they are on disk, so anything else that's staged stays out; a path git doesn't know yet is first marked to be added (`git add -N`), so the index holds nothing of engram's before the commit does. While another git holds the index (an editor's `git status`), each step waits for it a few seconds (`INDEX_WAIT`), then fails with git's words.
+3. `git commit --only` those paths as they are on disk, so anything else that's staged stays out; a path git doesn't know yet is first marked to be added (`git add -N`), so the index holds nothing of engram's before the commit does. While another git holds the index (an editor's `git status`), each step waits for it a few seconds (`INDEX_WAIT`), then fails with git's words. With HEAD on no branch (a rebase under way, say) the commit is refused: it would sit on no branch, and the rebase's abort would drop it after the session's mark had moved.
 4. Release the lock; the next search's refresh takes the entries into the index.
 5. Push, outside the lock.
 

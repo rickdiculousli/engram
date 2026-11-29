@@ -1493,6 +1493,28 @@ def test_a_rebase_of_the_owners_under_way_is_named_by_every_push_in_one_line(two
     assert line.count("under way") == 1 and "(push mine: a rebase is under way here, so the branch can't be pushed; finish or abort it)" in line
 
 
+@pytest.mark.parametrize("off", ["rebase", "checkout"])
+def test_a_filing_while_head_is_on_no_branch_stops_before_its_commit(two_clones, off):
+    """Mid-rebase (the owner's, or one a SIGKILL cut off) or on a commit checked out, a commit would sit on no branch,
+    and the rebase's abort would drop it after the session's mark had moved: the filing is refused and taken back, so
+    the mark stays and the next run files it once the branch is back."""
+    w, mine = two_clones, two_clones["mine"]
+    (mine / "notes.md").write_text("# Notes\nmine\n")
+    git(mine, "commit", "-qam", "mine")
+    if off == "rebase":
+        w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
+        git(mine, "fetch", "-q")
+        assert subprocess.run(["git", "-C", str(mine), "rebase", "-q", "origin/main"], capture_output=True).returncode
+    else:
+        git(mine, "checkout", "-q", "--detach")
+    head, was = git(mine, "rev-parse", "HEAD"), git(mine, "status", "--porcelain")
+    why = "a rebase is under way here" if off == "rebase" else "HEAD is on no branch here"
+    with pytest.raises(RuntimeError, match=f"commit refused: {why}, so nothing is filed until"):
+        w["file"]()
+    assert git(mine, "rev-parse", "HEAD") == head and git(mine, "status", "--porcelain") == was
+    assert not Store(mine).events()
+
+
 def test_a_repo_git_cant_read_keeps_gits_own_line_and_its_advice(two_clones, monkeypatch):
     w, mine = two_clones, two_clones["mine"]
     git(mine, "commit", "-q", "--allow-empty", "-m", "mine")

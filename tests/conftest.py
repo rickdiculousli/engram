@@ -60,6 +60,15 @@ def box_config(tmp_path, tmp_path_factory, monkeypatch):
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: tmp_path / "box-data")  # never this box's real install
 
 
+def health(main) -> int:
+    """`engram health` run through `main`, and its exit code: 1 while any of its lines is a problem."""
+    try:
+        main(["health"])
+    except SystemExit as e:
+        return e.code
+    return 0
+
+
 NO_MODEL = "a test reached the model"
 
 

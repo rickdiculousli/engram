@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import git, make_repo
+from conftest import git, make_repo, health
 from engram import cli, config, hourly, ingest, refine, rewire, search, setup, timeline
 from engram.index import open_index
 from engram.paths import index_path, vault_map
@@ -109,7 +109,7 @@ def run_all(capsys, name="vault"):
     search.search("the soil mix", [name])
     timeline.chain(name, [], "what happened with the greenhouse build")
     cli.main(["rewire", "map", name])
-    cli.main(["health"])
+    health(cli.main)
     return capsys.readouterr().out
 
 
@@ -373,7 +373,7 @@ def test_a_bad_map_leaves_the_default_rule_and_health_says_why_in_a_line(env, ca
     assert "Reading/Soil life.md#Soil life" in found("fungi feed the beds")
     assert "#todo" in tags_of("Inbox.md#Inbox")  # nothing of the bad map is read
     assert search.lenses("vault") == {}
-    cli.main(["health"])
+    health(cli.main)
     line = [l for l in capsys.readouterr().out.splitlines() if l.startswith("vault: a vault")]
     assert len(line) == 1 and "default rule" in line[0] and says in line[0]
 

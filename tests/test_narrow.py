@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from conftest import NOTES_PACK, PAGE_MD, REWIRE, git, make_repo
+from conftest import NOTES_PACK, PAGE_MD, REWIRE, git, make_repo, health
 from engram import capture, hourly, narrow, now, setup, store, units
 
 TOML = """[domain]
@@ -195,7 +195,7 @@ def test_a_document_skipped_for_its_front_matter_keeps_the_mark_and_narrows_once
         out = hourly.run(ask=never, summaries=False)
         assert out["error"] is None and out["narrowing"]["medical"] == {"waiting": 1} and mark() == at
     capsys.readouterr()
-    main(["health"])
+    health(main)
     told = capsys.readouterr().out
     assert told.count(SCAN) == 1 and "failed" not in told  # health names the page, once, and no failed run
     (repo / SCAN).write_text("---\ntitle: Knee clinic\n---\n" + KNEE.format(day="2026-10-05"))

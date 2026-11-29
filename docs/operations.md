@@ -91,6 +91,8 @@ How the pass behaves is each repo's rules section of `.engram/README.md` and `sk
 - what the hourly job set aside after it failed twice in a row on the same input, in one line naming `engram capture retry`, which tries each again ([technical](technical.md#set-aside))
 - each entry at the top of the data folder that `paths.DATA` doesn't list: a leftover to clear, or a writer missing from the table
 
+It exits 1 while any line is a problem rather than a count or a state: an error, a failed run, step or repair, a piece missing or stale, drift, an unpushed or uncommitted record, something set aside, a leftover in the data folder. `--problems` prints those alone, each after the lines it sits under (`capture: <area> (<folder>): session-start check: ...`), or `no problems`; `--json` prints every line as `{"line", "problem"}` with nothing else on stdout.
+
 ## A clone of engram
 
 A clone turns its own pre-commit on once: `git config core.hooksPath .githooks`. It runs the fast tests ([technical](technical.md#building-without-touching-what-runs)) and the tests of each pack the box pins, at its pin.

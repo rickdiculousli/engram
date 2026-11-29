@@ -9,7 +9,7 @@ from typing import Union, get_args, get_origin, get_type_hints
 
 import pytest
 
-from conftest import NOTES_PACK, PAGE_MD, REWIRE, make_repo
+from conftest import NOTES_PACK, PAGE_MD, REWIRE, make_repo, health
 from engram import cli, config, hourly, pack, refine, setup
 from engram.sources import storygraph
 
@@ -107,6 +107,24 @@ def test_a_broken_config_is_the_line_a_session_starts_with(env, garden):
     assert hourly.anywhere_start({"cwd": str(env["tmp"])}) == line  # the owner's own check, in any folder, says it too
 
 
+def test_health_exits_1_while_anything_is_wrong_and_shows_its_problems_alone_each_saying_where(env, garden, capsys):
+    setup.setup(garden, env["tmp"] / "LaunchAgents", load=False)
+    assert health(cli.main) == 0  # all well
+    assert "garden: rewiring current, no drift" in capsys.readouterr().out
+    cli.main(["health", "--problems"])
+    assert capsys.readouterr().out == "no problems\n"
+    (garden / ".claude/settings.json").unlink()  # the session-start check gone
+    with pytest.raises(SystemExit) as e:
+        cli.main(["health", "--problems"])
+    assert e.value.code == 1
+    assert capsys.readouterr().out == f"capture: garden ({garden}): session-start check: the SessionStart hook is missing\n"
+    with pytest.raises(SystemExit):
+        cli.main(["health", "--json"])
+    lines = json.loads(capsys.readouterr().out)  # stdout is the JSON alone
+    assert [l["line"] for l in lines if l["problem"]] == [f"capture: garden ({garden}): session-start check: the SessionStart hook is missing"]
+    assert {"line": "garden: rewiring current, no drift", "problem": False} in lines
+
+
 def test_health_names_a_broken_record_once_and_goes_on_with_the_rest(env, garden, capsys):
     other = make_repo(env["tmp"] / "shed", {".engram/engram.toml": '[domain]\nname = "shed"\n' + REWIRE, ".engram/README.md": PAGE_MD})
     env["set_repo"]("shed", other)
@@ -115,7 +133,7 @@ def test_health_names_a_broken_record_once_and_goes_on_with_the_rest(env, garden
     toml = garden / ".engram/engram.toml"
     toml.write_text(TOML + '[index]\nevent = true\n')
     hourly.run(ask=lambda p: pytest.fail("nothing is due"), summaries=False)
-    cli.main(["health"])
+    assert health(cli.main) == 1
     out = capsys.readouterr().out
     assert out.count("[index] event isn't a key engram reads") == 1
     assert f"garden: {toml}: [index] event isn't a key engram reads" in out

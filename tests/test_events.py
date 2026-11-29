@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from conftest import make_repo
+from conftest import make_repo, health
 from engram import config, labels, now, theory, timeline
 from engram.cli import main
 from engram.index import open_index
@@ -291,7 +291,7 @@ def test_one_theory_page_with_bad_front_matter_is_named_once_and_the_area_goes_o
     assert " failed" not in out and "ways in" in out and "summaries" in out
     assert not ingest._behind("medical", config.load()["medical"])  # its read is marked done
     capsys.readouterr()
-    main(["health"])
+    health(main)
     told = [l for l in capsys.readouterr().out.splitlines() if "error" in l.lower()]
     assert len(told) == 1 and "theory/node-B.md" in told[0]
     assert theory.load(repo).draw("loop/5") == "cramp → stiffness → cramp"  # the rest of the theory reads as before

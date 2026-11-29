@@ -9,6 +9,8 @@ from datetime import timedelta
 
 import pytest
 
+from conftest import health
+
 from engram import hourly, ingest, search, summarize
 from test_capture import second_box  # noqa: F401  (a fixture)
 from inner_work import (D, LATER, SAMPLE, SECTIONS, Model, answering, chat1_note, chat1_second_note, fact, guide,
@@ -242,7 +244,7 @@ def test_a_return_to_a_chat_whose_note_doesnt_read_waits_so_its_note_follows_it_
         assert c.execute("SELECT bytes FROM filed WHERE session = ?", (chat.stem,)).fetchone() == (0,)
     assert summarize.plan(chat, D) is None  # its lines aren't summarized meanwhile
     capsys.readouterr()
-    main(["health"])
+    health(main)
     assert rel in capsys.readouterr().out
     path.write_bytes(good)  # mended
     w.run(filer, now=LATER + timedelta(days=1, hours=2))
@@ -280,7 +282,7 @@ def test_a_note_whose_id_alone_is_edited_is_still_its_sessions_and_health_doesnt
     w.run(filer, now=LATER + timedelta(days=1))
     assert len(filer.of("file")) == 1 and w.notes_of(1)[1]["fm"].get("follows") == "my-own-name"
     capsys.readouterr()
-    main(["health"])
+    health(main)
     assert "no session takes" not in capsys.readouterr().out
 
 def test_a_file_with_no_front_matter_in_the_notes_folder_is_read_whole(inner):
@@ -556,7 +558,7 @@ def test_a_note_with_bad_front_matter_is_named_once_and_the_rest_of_the_area_sti
     assert " failed" not in out and "ways in" in out and "summaries" in out
     assert any(r["ref"].startswith("notes/") for r in search.search("chest tight", [D]))  # the good note still found
     capsys.readouterr()
-    main(["health"])
+    health(main)
     told = [l for l in capsys.readouterr().out.splitlines() if "error" in l.lower()]
     assert len(told) == 1 and "notes/2026/01/20260110-090000-note-beef.md" in told[0]
 

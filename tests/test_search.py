@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from conftest import git, make_repo
+from conftest import git, make_repo, health
 from engram import config, evalset, search, usage
 from engram.cli import main
 from engram.index import open_index
@@ -180,14 +180,14 @@ def test_one_page_with_bad_front_matter_is_skipped_by_name_and_the_rest_still_re
     main(["ingest", "--domain", "notes"])
     assert [r["ref"] for r in search.search("basil", ["notes"])] == ["beds.md#North bed"]
     capsys.readouterr()
-    main(["health"])
+    health(main)
     told = capsys.readouterr().out
     named = [l for l in told.splitlines() if "broken.md" in l]
     assert len(named) == 1 and "skipped" in named[0] and "broken.md (line 2: " in named[0]
     assert "odd.md (unacceptable character #x0001" in named[0] and "<unicode string>" not in told  # each in one line
     (notes / "broken.md").write_text("---\ntitle: mended\n---\n# Broken\n\nbasil here too\n")
     main(["ingest", "--domain", "notes"])
-    main(["health"])
+    health(main)
     assert "broken.md" not in capsys.readouterr().out and len(search.search("basil", ["notes"])) == 2
 
 

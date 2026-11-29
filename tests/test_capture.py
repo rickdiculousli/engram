@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import PAGE_MD, REWIRE, git, make_repo
+from conftest import PAGE_MD, REWIRE, git, make_repo, health
 from engram import capture, cli, config, hourly, llm, pack, parking, rewire, setup, store, summarize, units
 
 TOML = """[domain]
@@ -210,7 +210,7 @@ def test_a_session_cleaned_up_whose_copy_the_second_box_lacks_is_said_once_and_n
     assert out[0]["error"] == "s1: NoCopy: s1.jsonl is gone from this box, and the second box has no copy of it; not read again"
     assert [o["error"] for o in out[1:]] == [None, None] and not calls and not summaries
     assert fetched(world) == 1  # neither the filer nor its summary fetches it again
-    cli.main(["health"])
+    health(cli.main)
     assert "set aside" not in capsys.readouterr().out  # nothing to try again: the box's answer would be the same
 
 

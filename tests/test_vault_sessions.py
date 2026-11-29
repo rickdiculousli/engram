@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import git, make_repo
+from conftest import git, make_repo, health
 from engram import cli, config, hourly, ingest, search, setup, summarize, timeline, vaultpages
 from engram.index import open_index
 from engram.paths import index_path
@@ -99,7 +99,7 @@ def test_nothing_of_yours_changes_through_install_runs_search_timeline_uninstall
     hourly_run()
     search.search("greenhouse panels", ["garden"])
     timeline.chain("garden", [], "what happened with the greenhouse build")
-    cli.main(["health"])
+    health(cli.main)
     hourly_run()
     setup.uninstall()
     setup.teardown(world["repo"])
@@ -126,7 +126,7 @@ def test_a_folder_setting_engram_cannot_use_safely_is_refused_with_nothing_writt
     hourly_run()
     assert state(v) == before and not list((garden["tmp"] / "elsewhere").iterdir())
     assert why in vaultpages.last_runs()["garden"]["refused"]
-    cli.main(["health"])
+    health(cli.main)
     assert "its pages aren't written" in capsys.readouterr().out
 
 

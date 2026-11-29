@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from conftest import make_repo
+from conftest import make_repo, health
 from engram import hourly, relink, search, store, theory, theorychange, timeline
 from inner_work import D, LATER, Model, add, answering, inner, line_of, made, on_day, zone  # noqa: F401
 from test_capture import LATER as MED_LATER, graph  # noqa: F401  (graph is a fixture)
@@ -85,7 +85,7 @@ def test_his_word_on_a_suggestion_whose_page_doesnt_read_waits_with_no_call_and_
         out = w.run(filer, now=LATER + timedelta(hours=hour))
         assert filer.of("file") == [] and [d for d in out["dropped"] if rel in d["why"] and "waits" in d["why"]]
     capsys.readouterr()
-    main(["health"])
+    health(main)
     assert rel in capsys.readouterr().out
     page.write_text(good)
     w.run(filer, now=LATER + timedelta(hours=3))

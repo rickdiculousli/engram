@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import health
+
 from engram import cli, paths
 
 SRC = Path(__file__).resolve().parents[1]
@@ -28,11 +30,11 @@ def test_health_names_each_stray_and_nothing_else(env, capsys):
     for d in ["packs", "summaries", "work", "clones"]:
         (env["data"] / d).mkdir()
     assert paths.strays(["medical"]) == ["clones/", "medical.sqlite.pre-3a", "old.sqlite"]  # work/ is listed
-    cli.main(["health"])
+    health(cli.main)
     out = [l for l in capsys.readouterr().out.splitlines() if l.startswith("data folder:")]
     assert out == [f"data folder: {s} isn't one of engram's (paths.DATA)" for s in ["clones/", "medical.sqlite.pre-3a", "old.sqlite"]]
     for s in ["clones", "medical.sqlite.pre-3a", "old.sqlite"]:
         p = env["data"] / s
         p.rmdir() if p.is_dir() else p.unlink()
-    cli.main(["health"])
+    health(cli.main)
     assert "data folder:" not in capsys.readouterr().out

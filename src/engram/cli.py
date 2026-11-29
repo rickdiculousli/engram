@@ -11,9 +11,9 @@ from datetime import date, datetime
 
 from engram import archive, config, dates, evalset, ingest, labels, lint, llm, search, store, summarize, usage
 from engram.index import open_index
-from engram.paths import RECORD_TOML, data_path, index_path, record_toml, strays, vault_map
+from engram.paths import RECORD_TOML, data_path, index_path, record_toml, vault_map
 from engram.scope import repo_domain, resolve
-from engram.sources import sections, sessions, vault
+from engram.sources import sections, sessions
 
 # Old names kept for callers outside engram's own code: the pinned packs' tests call `_ingest(domain, sections)`, and
 # `bench/gate.py` calls `_ingest` and `render`.
@@ -330,81 +330,15 @@ def cmd_daily(a):
 
 
 def cmd_health(a):
-    from engram import daily
-    broken = set()
-    for d, dom in config.load().items():  # a record's settings engram can't use stop its filing and search
-        try:
-            config.record(dom.repo)
-        except config.ConfigError as e:
-            print(f"{d}: {e}")
-            broken.add(d)
-    if why := config.get().jobs.paused:
-        print(f"The hourly job and the weekly pass are paused: {why}. The daily copy and search keep running.")
-    for line in (daily.status(), daily.heard_status()):
-        if line:
-            print(line)
-    from engram import refine
-    if refine.own():
-        print(*refine.status(), sep="\n")
-    for dom, v in sessions.summary().items():
-        if dom == "skipped":
-            print(f"sessions skipped: {v['files']} T3 title-generator files (they repeat a thread's first message)")
-            continue
-        print(f"sessions filed to {dom} (not indexed; their checked summaries are): {v['files']} files, {v['exchanges']} exchanges"
-              + (f", {v['gone']} no longer on the Mac (kept in the index and the second box's mirror)" if v["gone"] else "")
-              + (f", {v['rewrites']} rewritten and re-read" if v["rewrites"] else ""))
-    for dom, v in summarize.status().items():
-        print(f"summaries in {dom}: {v['sessions']} sessions"
-              + (f", {len(v['flagged'])} flagged and kept out of the index: {', '.join(v['flagged'][:10])}" if v["flagged"] else ""))
-    for d in config.load():
-        if d in broken:  # its index's error is the same one, said above
-            continue
-        idx = open_index(index_path(d), readonly=True)
-        if idx is None:
-            print(f"{d}: no index yet")
-            continue
-        groups: dict[str, dict] = {}
-        for s in idx.sources():
-            g = groups.setdefault(s["source"].split(":")[0], {"n": 0, "rows": 0, "last_ok": "", "errors": []})
-            g["n"] += 1
-            g["rows"] += s["rows"]
-            g["last_ok"] = max(g["last_ok"], s["last_ok"] or "")
-            if s["last_error"]:
-                g["errors"].append(f"{s['source']}: {s['last_error']}")
-        for name, g in groups.items():
-            what = f"{name} ({g['n']} files)" if g["n"] > 1 else name
-            print(f"{d}: {what} rows {g['rows']}, last ok {g['last_ok'] or 'never'}" + (f", errors: {'; '.join(g['errors'][:3])}" if g["errors"] else ""))
-        idx.close()
-    from engram import notes, pack
-    for d, dom in config.load().items():
-        if d in broken:
-            continue
-        if why := pack.problem(d):
-            print(f"{d}: its pack didn't load, so nothing is filed for it: {why}")
-        elif (check := pack.load(d).health) and (why := check(dom.repo)):
-            print(f"{d}: {why}")
-        if dom.repo and (odd := notes.untaken(dom.repo)):
-            print(f"{d}: notes no session takes as its own (no id, or its chat or start edited), so their chats wait: {', '.join(odd[:5])}")
-    from engram import rewire
-    for d, dom in config.load().items():
-        if vault.is_vault(dom.repo):  # read as it stands: nothing to rewire
-            why = vault.load_map(d)[1]
-            print(f"{d}: a vault, read by " + (f"the default rule; its reading map isn't used: {' '.join(why.split())}" if why
-                                               else "its reading map" if vault_map(d).exists() else "the default rule"))
-            if dom.summaries:  # its sessions remembered, and shown where it says
-                from engram import vaultpages
-                r = vaultpages.last_runs().get(d)
-                print(f"{d}: its sessions are summarized; last hourly run " + (
-                    "never" if not r else f"{r['at']} " + ("ok" if r["ok"] else f"failed: {r['error']}")
-                    + (f"; its pages aren't written: {r['refused']}" if r["refused"] else
-                       f"; {r['pages']} pages in {dom.show_in}" if dom.show_in else "")
-                    + (f"; left alone, not at their own name: {', '.join(r['others'][:5])}" if r["others"] else "")))
-        elif dom.repo and d not in broken:  # the general pile has no record repo, so no rewiring
-            print(f"{d}: rewiring " + ("; ".join(rewire.drift(dom.repo)) or "current, no drift"))
-    from engram import setup
-    print("capture: " + "\n  ".join(setup.status()))
-    for s in strays(list(config.load())):
-        print(f"data folder: {s} isn't one of engram's (paths.DATA)")
+    from engram import health
+    lines = health.report()
+    placed = health.placed(lines)
+    if a.json:
+        print(json.dumps([{"line": t, "problem": p} for t, p in placed if p or not a.problems], ensure_ascii=False, indent=1))
+    else:
+        print("\n".join(t for t, p in (placed if a.problems else lines) if p or not a.problems) or "no problems")
+    if any(p for _, p in lines):
+        sys.exit(1)
 
 
 def cmd_stats(a):
@@ -984,7 +918,10 @@ def main(argv=None):
     s.add_argument("action", choices=["run", "install", "word"])
     s.set_defaults(fn=cmd_daily)
 
-    sub.add_parser("health", help="each source's last success and error").set_defaults(fn=cmd_health)
+    s = sub.add_parser("health", help="each area's sources, filing, jobs and repairs; exits 1 when anything is wrong")
+    s.add_argument("--problems", action="store_true", help="only what's wrong, each with the lines it sits under")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_health)
     sub.add_parser("stats", help="row counts by source, class and kind").set_defaults(fn=cmd_stats)
 
     s = sub.add_parser("lint", help="check a repo's staged changes")

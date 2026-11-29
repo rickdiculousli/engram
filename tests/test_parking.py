@@ -7,6 +7,8 @@ import subprocess
 
 import pytest
 
+from conftest import health
+
 from engram import capture, cli, config, hourly, llm, pack, parking, recsum, relink, setup, store, summarize
 from inner_work import D, LATER as INNER_LATER, chat1_note, inner, zone  # noqa: F401  (fixtures)
 from test_capture import LATER, graph, said, second_box, world  # noqa: F401  (fixtures)
@@ -52,7 +54,7 @@ def test_a_session_whose_checks_crash_after_the_paid_call_is_read_twice_then_set
     monkeypatch.setattr(capture, "check", crash)
     out = runs(summaries=False)
     assert len(llm.calls(stage="file")) == 2 and "set aside" in out[1]["error"] and out[2]["error"] is None
-    cli.main(["health"])
+    health(cli.main)
     assert "set aside after failing twice: 1 (filing s1: ValueError: a check that breaks on this fact)" in capsys.readouterr().out
     with world["path"].open("a") as f:  # it grows: read again
         f.write(said("and the knee is fine today", ts="2026-10-18T20:30:00Z") + "\n")

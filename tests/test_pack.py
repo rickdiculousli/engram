@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import PAGE_MD, NOTES_PACK, REWIRE, git, make_repo
+from conftest import PAGE_MD, NOTES_PACK, REWIRE, git, make_repo, health
 from engram import config, hourly, pack, search, setup
 from engram.cli import main
 
@@ -127,7 +127,7 @@ def test_a_pack_reads_what_core_cant_and_core_indexes_it_like_any_source(env, tm
     assert summarize.segment_version("garden") == summarize.SEGMENT_VERSION + "g1"
     assert "\nRULES Sam\n" in summarize._segment_prompt("garden", "turns", set(), "")
     (repo / "NEWER").write_text("")
-    cli.main(["health"])
+    health(cli.main)
     out = capsys.readouterr().out
     assert "garden: rows newer than this pack" in out
     assert "garden: rewiring .engram/engram.toml has no [rewire]" in out  # every domain's drift, a repo engram only reads too

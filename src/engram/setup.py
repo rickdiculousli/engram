@@ -652,6 +652,13 @@ def repair(domain: str) -> list[dict]:
 
 
 def status(root: Path | None = None) -> list[str]:
+    return [text for text, _ in checked(root)]
+
+
+def checked(root: Path | None = None) -> list[tuple[str, bool]]:
+    """`engram capture status`, each line with whether it's a problem (`engram health --problems`): a piece missing or
+    stale, a repair that failed, a record left uncommitted, unpushed or unusable, a job that isn't as this engram writes
+    it, the last hourly run failed, or anything set aside."""
     from engram import capture, hourly, store
     c = capture.db()
     c.execute(REPAIR)
@@ -659,57 +666,65 @@ def status(root: Path | None = None) -> list[str]:
                      (str(root.resolve()),) if root else ()).fetchall()
     last = c.execute("SELECT at, ok, sessions, filed, dropped, error, run FROM run ORDER BY rowid DESC LIMIT 1").fetchone()
     out = []
+    say = lambda text, problem=False: out.append((text, bool(problem)))
     if not rows:
-        out.append("no repo is set up for capture" + (f" at {root}" if root else "") + " (engram setup <repo>)")
+        say("no repo is set up for capture" + (f" at {root}" if root else "") + " (engram setup <repo>)")
     for domain, r, man in rows:
-        out.append(f"{domain} ({r})")
+        say(f"{domain} ({r})")
         if not Path(r).is_dir():  # nothing of it to check, and a repair leaves it gone
-            out.append(f"  folder: gone ({GONE})")
+            say(f"  folder: gone ({GONE})", True)
             continue
         bad = missing(Path(r), json.loads(man))
-        out.append(f"  session-start check: {bad.get('settings', 'in place')}")
-        out.append(f"  git pre-commit: {bad.get('git', 'in place')}")
+        say(f"  session-start check: {bad.get('settings', 'in place')}", "settings" in bad)
+        say(f"  git pre-commit: {bad.get('git', 'in place')}", "git" in bad)
         at = c.execute("SELECT max(at) FROM repair WHERE domain = ?", (domain,)).fetchone()[0]
         reps = c.execute("SELECT what, ok, error FROM repair WHERE domain = ? AND at = ?", (domain, at)).fetchall()
-        out.append(f"  last repair: {at}" if reps else "  last repair: none")
-        out += [f"    {w} — {'fixed' if ok else 'failed: ' + str(err)}" for w, ok, err in reps]
+        say(f"  last repair: {at}" if reps else "  last repair: none")
+        for w, ok, err in reps:
+            say(f"    {w} — {'fixed' if ok else 'failed: ' + str(err)}", not ok)
         try:
             config.record(Path(r))
         except config.ConfigError:
-            out.append(f"  record: {config.unusable(Path(r))}")
+            say(f"  record: {config.unusable(Path(r))}", True)
             continue
         state = hourly.record_state(Path(r))
-        out.append("  record: " + ("all committed and pushed" if not state else state[0]))
-        out += [f"  record: {x}" for x in state[1:]]
+        say("  record: " + ("all committed and pushed" if not state else state[0]), state)
+        for x in state[1:]:
+            say(f"  record: {x}", True)
         filed = c.execute("SELECT session, at FROM filed WHERE domain = ? ORDER BY at DESC", (domain,)).fetchall()
         st = store.Store(Path(r))
         n = {sess: len(capture.filed_from(st, sess)) for sess, _ in filed}
-        out.append(f"  sessions filed: {len(filed)}, entries filed: {sum(n.values())}")
+        say(f"  sessions filed: {len(filed)}, entries filed: {sum(n.values())}")
         for sess, at in filed[:10]:
-            out.append(f"    {sess[:8]}  last filed {at}  {n[sess]} entries")
+            say(f"    {sess[:8]}  last filed {at}  {n[sess]} entries")
         for mark, counts in c.execute("SELECT mark, counts FROM narrow WHERE domain = ?", (domain,)):
-            out.append(f"  narrowing: marked at {mark[:8]}; so far " + (", ".join(f"{v} {k}" for k, v in json.loads(counts).items()) or "nothing"))
+            say(f"  narrowing: marked at {mark[:8]}; so far " + (", ".join(f"{v} {k}" for k, v in json.loads(counts).items()) or "nothing"))
     if where := jobs_at():  # the box's timed jobs and the check in the owner's settings, which every repo shares
         labels = [l for l in timed_jobs() if l == LABEL or jobs.path(where[0], l).exists()]
-        out += [f"{timed_jobs()[l][0]} job: " + (job_problem(*where, l) or "in place" + (", loaded" if where[1] else
-                                                                                       ", not loaded (test setup)"))
-                for l in labels]
-        out.append(user_problem() or f"session-start check in {(_user() or {}).get('settings', user_settings())}: in place")
+        for l in labels:
+            why = job_problem(*where, l)
+            say(f"{timed_jobs()[l][0]} job: " + (why or "in place" + (", loaded" if where[1] else ", not loaded (test setup)")), why)
+        why = user_problem()
+        say(why or f"session-start check in {(_user() or {}).get('settings', user_settings())}: in place", why)
         at = c.execute(f"SELECT max(at) FROM repair WHERE domain IN ({','.join('?' * len(labels))})", labels).fetchone()[0]
         reps = c.execute("SELECT what, ok, error FROM repair WHERE at = ? AND domain IN "
                          f"({','.join('?' * len(labels))})", (at, *labels)).fetchall()
-        out.append(f"last job repair: {at}" if reps else "last job repair: none")
-        out += [f"  {w} — {'fixed' if ok else 'left: ' + str(err) if ok is None else 'failed: ' + str(err)}" for w, ok, err in reps]
+        say(f"last job repair: {at}" if reps else "last job repair: none")
+        for w, ok, err in reps:
+            say(f"  {w} — {'fixed' if ok else 'left: ' + str(err) if ok is None else 'failed: ' + str(err)}", ok is not None and not ok)
     if last:  # what it spent is the spend ledger's for its run
-        out.append(f"last hourly run: {last[0]} {'ok' if last[1] else 'failed'}; {last[2]} sessions read, {last[3]} filed, "
-                   f"{last[4]} dropped, ${llm.spent(job='hourly', run=last[6] or ''):.2f}" + (f"; error: {last[5]}" if last[5] else ""))
+        say(f"last hourly run: {last[0]} {'ok' if last[1] else 'failed'}; {last[2]} sessions read, {last[3]} filed, "
+            f"{last[4]} dropped, ${llm.spent(job='hourly', run=last[6] or ''):.2f}" + (f"; error: {last[5]}" if last[5] else ""),
+            not last[1])
     else:
-        out.append("last hourly run: never")
+        say("last hourly run: never")
     err = c.execute("SELECT at, error FROM run WHERE ok = 0 ORDER BY rowid DESC LIMIT 1").fetchone()
-    if err:
-        out.append(f"last error: {err[0]} {err[1]}")
+    if err:  # the last that failed, which may be long past
+        say(f"last error: {err[0]} {err[1]}")
     c.close()
-    return out + [x for x in [parking.line()] if x]
+    if parked := parking.line():
+        say(parked, True)
+    return out
 
 
 def exclude(st, path: str, dry_run: bool = False) -> bool:

@@ -1382,7 +1382,7 @@ def test_an_abort_that_fails_says_the_repo_is_mid_rebase(two_clones, monkeypatch
     spy_git(monkeypatch, blocked)
     monkeypatch.setattr(store, "ABORT_WAIT", 1)
     said = conflicting(w)
-    assert "notes.md conflicts" in said and "mid-rebase" in said and "left as it was" not in said
+    assert "notes.md conflicts" in said and "mid-rebase" in said[:120] and "left as it was" not in said  # inside health's cut
     assert (mine / ".git/rebase-merge").exists()
     assert not Store(mine).push()  # the hourly retry, HEAD detached: engram's line, not git's advice on branches
     assert w["failure"]()[1] == "a rebase is under way here, so the branch can't be pushed; finish or abort it"

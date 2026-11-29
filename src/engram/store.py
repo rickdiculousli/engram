@@ -282,7 +282,7 @@ class Store:
                 return None
             why, conflict = self._failed(f"{r.stdout}\n{r.stderr}")
             if not self._abort():
-                return f"push rejected: {why}, and the rebase couldn't be aborted: the repo is mid-rebase; finish or abort it"
+                return f"push rejected: {why}; the repo is mid-rebase, the rebase couldn't be aborted; finish or abort it"
             err = f"push rejected: {why}; the rebase was aborted, the repo left as it was"
             if conflict:
                 record_rebase_tried(self.root, " ".join(sides), err)

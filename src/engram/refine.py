@@ -18,12 +18,13 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from fnmatch import fnmatch
 from pathlib import Path
 
 import yaml
 
 from engram import claude_env, config, frontmatter, llm, pack, review, rewire
-from engram.paths import PAGE, SPECS, data_dir, data_path
+from engram.paths import DIR, PAGE, SPECS, data_dir, data_path
 from engram.sources import sessions
 
 SKILL = "skills/engram-refine/SKILL.md"  # in engram's own repo, so an edit there steers the next pass
@@ -431,6 +432,12 @@ def _approved(repo: Path) -> list[Path]:
             if fields.get("status") == "approved" and "blocked" not in fields:
                 out.append(spec)
     return out
+
+
+def off_limits(name: str) -> bool:
+    """Whether the pass may not land a change to this path of a repo: one of OFF_LIMITS, or the repo's `.engram/` beyond
+    the specs it writes there (its rules page and its settings, `paused` included)."""
+    return any(fnmatch(name, p) for p in OFF_LIMITS) or (name.startswith(f"{DIR}/") and not name.startswith(f"{SPECS}/"))
 
 
 def _tips(repo: Path) -> list[str]:

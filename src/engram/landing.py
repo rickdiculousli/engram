@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 from datetime import datetime
-from fnmatch import fnmatch
 from pathlib import Path
 
 import yaml
@@ -105,8 +104,9 @@ def _change(worktree: Path) -> dict:
                  f"squash them")
     changes = _git(worktree, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-status", base, "HEAD").splitlines()
     names = [c.split("\t", 1)[1] for c in changes]
-    if os.environ.get("ENGRAM_REFINE") and (off := [n for n in names if any(fnmatch(n, p) for p in refine.OFF_LIMITS)]):
-        sys.exit(f"engram refine: the weekly pass may not change {', '.join(off)}; write it as a spec")
+    if os.environ.get("ENGRAM_REFINE") and (off := [n for n in names if refine.off_limits(n)]):
+        sys.exit(f"engram refine: the weekly pass may not change {', '.join(off)}; write it as a spec, or leave an "
+                 f"approved one `blocked:` for a session to build")
     told = [l.split(":", 1)[1].strip() for l in _git(worktree, "log", "--format=%B", f"{base}..HEAD").splitlines()
             if l.startswith(f"{refine.TRAILER}: ")]
     patch = _git(worktree, "patch-id", "--verbatim", stdin=diff).split(" ")[0]

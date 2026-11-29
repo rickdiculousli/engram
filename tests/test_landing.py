@@ -450,12 +450,13 @@ def test_a_branch_of_two_commits_is_refused_before_a_review_is_paid_for(repo):
     assert not calls and git(repo, "rev-parse", "origin/main") == git(repo, "rev-parse", "main")
 
 
-def test_the_pass_cant_land_a_path_off_its_limits_and_a_session_building_a_spec_can(repo, monkeypatch):
-    files = {"src/engram/landing.py": "x = 1\n"}
+@pytest.mark.parametrize("path", ["src/engram/landing.py", ".engram/README.md", ".engram/engram.toml"])
+def test_the_pass_cant_land_a_path_off_its_limits_and_a_session_building_a_spec_can(repo, monkeypatch, path):
     monkeypatch.setenv("ENGRAM_REFINE", str(refine._dir()))
-    w = change(repo, "fence", files)
-    with pytest.raises(SystemExit, match="the weekly pass may not change src/engram/landing.py"):
+    w = change(repo, "fence", {path: "x = 1\n"})
+    with pytest.raises(SystemExit, match=f"the weekly pass may not change {path}; write it as a spec"):
         landing.review(w, runner=reviewer(PASS)[0])
+    assert landing.review(change(repo, "spec", {".engram/specs/x.md": "# x\n"}), runner=reviewer(PASS)[0])[0]  # its specs
     monkeypatch.delenv("ENGRAM_REFINE")
     assert landing.review(w, runner=reviewer(PASS)[0])[0] and "landed" in landing.land(w)
 

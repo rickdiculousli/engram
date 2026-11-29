@@ -193,6 +193,14 @@ def test_a_vault_is_searched_by_its_links_and_tags_and_never_filed_or_asked_to_r
     assert not [l for l in health.splitlines() if l.startswith("vault:") and "rewir" in l] and state(v) == BEFORE[v]
 
 
+@pytest.mark.fast
+def test_a_note_whose_last_line_is_its_only_other_rule_is_searched_by_its_text(env):
+    v = own_vault(env)
+    (v / "Garden/Ruled.md").write_text("---\nWinter: the stairs, then the frozen birdbath\n---")  # rules above and below, no front matter
+    assert "failed" not in ingest.record("vault")
+    assert "Garden/Ruled.md" in [r.split("#")[0] for r in found("stairs frozen birdbath")]
+
+
 # 5. Naming a note brings its backlinks
 @pytest.mark.fast
 def test_every_link_form_lights_the_note_that_links_for_the_target_obsidian_opens(env):

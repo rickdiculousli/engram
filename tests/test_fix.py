@@ -63,6 +63,14 @@ def test_a_fix_refuses_what_it_was_not_given(rec):
     assert "Engram-Fix" not in git(repo, "log", "-1", "--format=%B")
 
 
+def test_a_fixed_entry_may_end_on_its_closing_dashes_with_no_newline_after(rec):
+    repo, wrong, _, _ = rec
+    (repo / wrong).write_text((repo / wrong).read_text().replace("date: 2026-10-07", "date: not-sure").split("\n---\n")[0] + "\n---")
+    assert fix.apply(Store(repo), [wrong], "a date never said") == [wrong]
+    assert git(repo, "status", "--porcelain").strip() == ""
+    assert [e.fm["date"] for e in Store(repo).events() if e.kind != "link"] == ["not-sure", "not-sure"]
+
+
 def test_a_link_drops_without_paths_and_a_sweep_run_drops_whole_and_leaves_the_weekly_page(rec):
     from engram import refine
     repo, _, _, link = rec

@@ -144,8 +144,6 @@ def test_an_entry_whose_closing_dashes_end_the_file_without_a_newline_is_in_the_
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("---\nid: knee-cleared\ntitle: Knee cleared\ndate: 2026-03-02\nkind: symptom\n---")  # an editor dropped it
     assert [(e.id, e.fm["title"], e.body) for e in Store(repo).events()] == [("knee-cleared", "Knee cleared", "")]
-    note = "---\nA note: the stairs, then the ice\n---"  # a document, not an entry: rules above and below, no front matter
-    assert frontmatter.split(note) == (None, note)
 
 
 @pytest.mark.fast

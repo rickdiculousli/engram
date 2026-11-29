@@ -1190,6 +1190,25 @@ def test_a_failed_transaction_takes_back_its_own_writes_and_leaves_the_owners_ed
     assert git(repo, "diff", "--cached", "--name-only").split() == ["notes.md"]  # still the owner's to commit
 
 
+def test_a_filing_waits_for_another_gits_hold_on_the_index_and_one_held_on_past_it_files_nothing(tmp_path, monkeypatch):
+    import threading
+    from engram import store
+    repo = make_repo(tmp_path / "r", {".engram/engram.toml": TOML})
+    lock = repo / ".git/index.lock"  # another git's, as an editor's `git status` holds it
+    lock.write_text("")
+    threading.Timer(1, lock.unlink).start()
+    with Store(repo).transaction() as tx:
+        tx.add(OBSERVED, "- x\n")
+    assert git(repo, "status", "--porcelain") == "" and git(repo, "rev-list", "--count", "HEAD") == "2\n"
+    monkeypatch.setattr(store, "INDEX_WAIT", 1)
+    lock.write_text("")  # held past the wait
+    with pytest.raises(RuntimeError, match="commit failed: .*index.lock"):
+        with Store(repo).transaction() as tx:
+            tx.add({**OBSERVED, "title": "y"}, "- y\n")
+    lock.unlink()
+    assert git(repo, "status", "--porcelain") == "" and git(repo, "rev-list", "--count", "HEAD") == "2\n"
+
+
 @pytest.fixture
 def two_clones(tmp_path, env):
     """A record that pushes, cloned twice from one hub: `mine` files through engram, `theirs` is another box."""
@@ -1513,7 +1532,7 @@ def test_an_abort_that_fails_says_the_repo_is_mid_rebase(two_clones, monkeypatch
                 raise subprocess.TimeoutExpired("git", 1)
             (mine / ".git/index.lock").write_text("")  # another git holds the index, and keeps it
     spy_git(monkeypatch, blocked)
-    monkeypatch.setattr(store, "ABORT_WAIT", 1)
+    monkeypatch.setattr(store, "INDEX_WAIT", 1)
     said = conflicting(w)
     assert "notes.md conflicts" in said and "mid-rebase" in said and "left as it was" not in said
     assert (mine / ".git/rebase-merge").exists()

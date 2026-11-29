@@ -223,8 +223,10 @@ class Store:
             raise
 
     def _index(self, *a: str) -> subprocess.CompletedProcess:
-        """A git call on the index, its paths read literally."""
-        return subprocess.run(["git", "-C", str(self.root), "--literal-pathspecs", *a], capture_output=True, text=True)
+        """A git call on the index, its paths read literally, with no time limit (a commit runs the pre-commit), waiting
+        for another git's hold on the index (`_waiting`)."""
+        return _waiting(lambda: subprocess.run(["git", "-C", str(self.root), "--literal-pathspecs", *a], capture_output=True,
+                                              text=True))
 
     def _take_back(self, before: set[str], sizes: dict[Path, int | None]):
         """Undo an uncommitted transaction's writes and nothing else: its new entry files deleted, links.jsonl and
@@ -324,15 +326,10 @@ class Store:
         return None
 
     def _abort(self) -> bool:
-        """The rebase this push started undone; False when git leaves it under way. While another git holds the index
-        (git's refusal names index.lock, the likely cause), the abort is tried again for up to ABORT_WAIT seconds."""
-        until = time.monotonic() + ABORT_WAIT
+        """The rebase this push started undone, waiting for another git's hold on the index (`_waiting`, its likely
+        cause); False when git leaves it under way."""
         try:
-            while (r := self._git("rebase", "--abort")).returncode:
-                if "index.lock" not in r.stderr or time.monotonic() > until:
-                    return self._underway() != "rebase"
-                time.sleep(0.2)
-            return True
+            return not _waiting(lambda: self._git("rebase", "--abort")).returncode or self._underway() != "rebase"
         except subprocess.TimeoutExpired:
             return False
 
@@ -363,11 +360,20 @@ class Store:
 
 
 PUSH_TIMEOUT = 120  # seconds; a push to a reachable hub takes a few
-ABORT_WAIT = 5  # seconds an abort waits for another git's index lock
+INDEX_WAIT = 5  # seconds a git call on the index waits for another git's hold on it
 UNDERWAY = (("rebase-merge", "rebase"), ("rebase-apply", "rebase or am"), ("MERGE_HEAD", "merge"),
             ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"))  # what git leaves in its dir, and whose
 PUSH = "CREATE TABLE IF NOT EXISTS push (root TEXT PRIMARY KEY, at TEXT, ok INTEGER, error TEXT, failed_since TEXT)"
 REBASE_TRIED = "CREATE TABLE IF NOT EXISTS rebase_tried (root TEXT PRIMARY KEY, sides TEXT, error TEXT)"
+
+
+def _waiting(call) -> subprocess.CompletedProcess:
+    """`call()`, a git call on the index, made again while another git holds the index (an editor's `git status`, say:
+    git's refusal names index.lock), for up to INDEX_WAIT seconds."""
+    until = time.monotonic() + INDEX_WAIT
+    while (r := call()).returncode and "index.lock" in r.stderr and time.monotonic() < until:
+        time.sleep(0.2)
+    return r
 
 
 def _push_db():

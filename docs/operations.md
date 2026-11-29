@@ -28,6 +28,8 @@
 
 A timed job is a launchd job on macOS and a systemd user timer on Linux, WSL2 included once systemd is on there (`engram.jobs`); a time missed asleep runs on wake. Linux runs user timers only while the user's manager runs, so `loginctl enable-linger` keeps them going logged out.
 
+Each job's log (`capture.log`, `relink.log`, `logs/daily.log`, `refine/launchd.log`) starts afresh as the job starts once it's past 1 MB (`jobs.rotate`), keeping the last three full ones as `<log>.1` to `<log>.3`, newest first.
+
 `[daily]` in the config sets `box` (an ssh host) and `copy`, pairs of a local folder an area can't fetch again and where it lands under the box's data folder; the session files, usage logs, summaries, the data folder's `moved/` (where moved records lived) and engram's `local/` notes are copied without being listed. Summaries of sessions Claude Code has since cleaned up read the box's session mirror.
 
 ## The archive

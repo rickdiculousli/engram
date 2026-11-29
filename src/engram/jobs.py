@@ -3,6 +3,7 @@ on Linux, WSL2 included once systemd is on there. A job is a label, the command 
 seconds from when it's loaded, or `at` times in launchd's calendar keys (`Hour`, `Minute`, and `Weekday`, 0 for
 Sunday, for a weekly one). A time missed asleep runs on wake on both. Linux runs user timers only while the user's manager runs, so
 `loginctl enable-linger` keeps them going logged out."""
+import contextlib
 import os
 import plistlib
 import shlex
@@ -29,6 +30,23 @@ def path(d: Path, label: str) -> Path:
 def awake(args: list[str]) -> list[str]:
     """A command kept from sleep while it runs: macOS's caffeinate; a Linux box is left to its own power settings."""
     return ["/usr/bin/caffeinate", "-i", *args] if KIND == "launchd" else args
+
+
+LOG_CAP, LOGS_KEPT = 1_000_000, 3  # bytes a job's log grows to before it starts afresh, and how many full ones stay
+
+
+def rotate(log: Path):
+    """A job's log started afresh once it's past LOG_CAP, the full ones kept as `<log>.1` (the newest) to
+    `<log>.<LOGS_KEPT>`. Each job calls it as it starts; a run writing to the log already carries on into `<log>.1`,
+    and a log another start rotated away meanwhile is skipped."""
+    try:
+        if log.stat().st_size < LOG_CAP:
+            return
+    except FileNotFoundError:
+        return
+    for n in range(LOGS_KEPT - 1, -1, -1):  # `.2` to `.3`, `.1` to `.2`, then the log to `.1`
+        with contextlib.suppress(FileNotFoundError):
+            log.with_name(f"{log.name}.{n}" if n else log.name).replace(log.with_name(f"{log.name}.{n + 1}"))
 
 
 def _run(*a: str) -> subprocess.CompletedProcess:

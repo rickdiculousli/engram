@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from engram import jobs, refine
@@ -24,3 +26,42 @@ def test_a_linux_job_is_a_systemd_service_and_timer_that_reads_back(tmp_path, mo
 
     jobs.remove(tmp_path, "engram.capture", load=False)
     assert jobs.command(tmp_path, "engram.capture") is None and not (tmp_path / "engram.capture.timer").exists()
+
+
+def test_each_jobs_log_starts_afresh_past_its_cap_and_keeps_a_few(env, monkeypatch):
+    from engram import daily, hourly, paths
+    monkeypatch.setattr(jobs, "LOG_CAP", 100)
+    log = env["data"] / "capture.log"
+    env["data"].mkdir(parents=True, exist_ok=True)
+    for n in range(5):
+        log.write_text(f"run {n}\n" * 50)  # past the cap
+        hourly.run(summaries=False)
+    assert not log.exists() or log.stat().st_size < 100
+    assert [(env["data"] / f"capture.log.{n}").read_text().split("\n")[0] for n in (1, 2, 3)] == ["run 4", "run 3", "run 2"]
+    assert not (env["data"] / "capture.log.4").exists()
+    assert not paths.strays(["general"])  # what's kept is the log's own
+
+    (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
+    monkeypatch.setattr(daily.subprocess, "run", lambda cmd, **kw: daily.subprocess.CompletedProcess(cmd, 0, "", ""))
+    (env["data"] / "logs").mkdir()
+    (env["data"] / "logs/daily.log").write_text("x" * 200)
+    daily.run()
+    assert (env["data"] / "logs/daily.log.1").read_text() == "x" * 200
+
+
+@pytest.mark.fast
+def test_a_log_another_start_rotates_meanwhile_is_skipped_not_an_error(tmp_path, monkeypatch):
+    log = tmp_path / "capture.log"
+    log.write_text("x" * 200)
+    (tmp_path / "capture.log.1").write_text("older")
+    (tmp_path / "capture.log.2").write_text("oldest")
+    monkeypatch.setattr(jobs, "LOG_CAP", 100)
+    replace = Path.replace
+
+    def raced(self, target):  # the other start moved this one on first
+        if self.name == "capture.log.2":
+            self.unlink()
+        return replace(self, target)
+    monkeypatch.setattr(Path, "replace", raced)
+    jobs.rotate(log)
+    assert not log.exists() and (tmp_path / "capture.log.1").read_text() == "x" * 200

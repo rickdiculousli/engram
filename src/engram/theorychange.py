@@ -280,7 +280,8 @@ def apply(repo: Path, ops: list[dict], by: str = "with-claude", why: str = "", s
             c.execute("INSERT OR REPLACE INTO change (id, domain, repo, at, summary, state) VALUES (?, ?, ?, ?, ?, 'queued')",
                       (res.change, dom, str(repo), datetime.now().astimezone().isoformat(timespec="seconds"), json.dumps(res.summary)))
         if relink and not os.environ.get("ENGRAM_NO_RELINK"):
-            log = data_path("relink.log")
+            from engram import jobs
+            jobs.rotate(log := data_path("relink.log"))
             subprocess.Popen([sys.executable, "-m", "engram.cli", "theory", "relink", "--change", res.change],
                              stdout=log.open("a"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
                              cwd=str(repo))

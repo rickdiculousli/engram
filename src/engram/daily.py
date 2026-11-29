@@ -7,7 +7,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import config, refine
+from engram import config, jobs, refine
 from engram.paths import data_dir, data_path
 
 LABEL = "engram.daily"
@@ -51,6 +51,7 @@ def run() -> dict:
     started = _stamp()
     if not box():
         raise SystemExit("engram daily: no second box; set `[daily] box` in engram's config")
+    jobs.rotate(data_path("logs") / "daily.log")
     state = {"started": started, "ok": True}
     for name, cmd in steps():
         print(f"== {name}", flush=True)

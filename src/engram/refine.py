@@ -251,6 +251,8 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
         sys.exit("engram refine: set [refine] repo, engram's own repo, in the config: the pass's instructions live there")
     if why := config.get().jobs.paused:
         return [f"paused ({why}); no pass ran"]
+    from engram import jobs
+    jobs.rotate(_dir() / "launchd.log")
     s, wk, targets = config.get().refine, week(), repos()
     if only and only not in targets:
         sys.exit(f"engram refine: {only} is none of {', '.join(targets)}")

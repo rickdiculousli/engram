@@ -1,5 +1,6 @@
 """Where engram keeps its data and config on this box, and where a record repo keeps its own settings."""
 import os
+import re
 from pathlib import Path
 
 DIR = ".engram"  # everything engram keeps in a repo: its pack, settings, page, specs and git hooks
@@ -70,10 +71,11 @@ def data_path(entry: str, domain: str = "") -> Path:
 
 def strays(domains: list[str]) -> list[str]:
     """What's at the top of the data folder that DATA doesn't list for these domains: a leftover, or a writer the table
-    misses. A listed SQLite file's sidecars count as it."""
+    misses. A listed SQLite file's sidecars count as it, and a log's kept full ones (`<log>.1`) as the log."""
     known = {e.format(domain=d) for e in DATA for d in (domains if "{domain}" in e else [""])}
     return [p.name + "/" * p.is_dir() for p in sorted(data_dir().iterdir())
-            if next((p.name[:-len(s)] for s in SQLITE_SIDES if p.name.endswith(s)), p.name) not in known]
+            if re.sub(r"(\.log)\.\d+$", r"\1", next((p.name[:-len(s)] for s in SQLITE_SIDES if p.name.endswith(s)), p.name))
+            not in known]
 
 
 def config_files() -> list[Path]:

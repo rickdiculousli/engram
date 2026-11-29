@@ -24,7 +24,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import capture, config, daily, ingest, llm, narrow, notes, pack, recsum, refine, relink, review, setup, store, summarize, vaultpages
+from engram import capture, config, daily, ingest, jobs, llm, narrow, notes, pack, recsum, refine, relink, review, setup, store, summarize, vaultpages
 from engram import now as now_mod
 from engram.paths import data_path
 from engram.sources import sessions, vault
@@ -78,6 +78,7 @@ def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime |
         if not got:
             out["skipped"] = True
             return out
+        jobs.rotate(data_path("capture.log"))
         try:  # a config engram can't use stops the run before anything is read or spent, and is its error
             config.get()
         except config.ConfigError as e:

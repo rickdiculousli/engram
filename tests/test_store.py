@@ -628,6 +628,10 @@ def test_as_of_reads_one_date_the_commits_own_and_follows_a_rename(tmp_path):
     assert asof.section(repo, "care-plan.md", "Plan", "2026-01-15") == ("2026-01-10", "## Plan\nRest.")
     assert asof.section(repo, "care-plan.md", "Plan", "2026-01-21") == ("2026-01-20", "## Plan\nRest, then walk.")
     assert asof.section(repo, "care-plan.md", "Plan", "2026-01-01") is None
+    (repo / "care-plan.md").rename(repo / "plan de soins – été.md")  # a name git would quote
+    commit("2026-01-25")
+    assert asof.section(repo, "plan de soins – été.md", "Plan", "2026-01-07") == ("2026-01-05", "## Plan\nRest.")
+    assert asof.section(repo, "plan de soins – été.md", "Plan", "2026-01-26") == ("2026-01-25", "## Plan\nRest, then walk.")
 
 def test_as_of_follows_a_deleted_or_moved_file_to_its_old_home(tmp_path, monkeypatch):
     import os

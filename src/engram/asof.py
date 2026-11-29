@@ -16,6 +16,7 @@ from engram import config
 from engram.paths import data_path
 from engram.sources.sections import md_sections
 
+HEAD = re.compile(r"[0-9a-f]{40,64} \d+ \S+")  # a commit's line in `_commit`'s log
 LINE = re.compile(r"^(?P<file>[^#]+\.jsonl):(?P<n>\d+)$")
 
 
@@ -34,13 +35,17 @@ def _commit(repo: Path, rel: str, when: str) -> tuple[str, str, str] | None:
     """(commit, day, the file's name then) of its version current at the end of `when`, followed back through renames;
     None if it didn't exist then (not yet committed, or already deleted)."""
     end = datetime.fromisoformat(f"{when}T23:59:59").timestamp()  # the day's end, here, as `--before` would read it
-    log = _git(repo, "log", "--follow", "--format=%x00%H %ct %cd", "--date=short", "--name-only", "--", rel)
-    for c in filter(str.strip, log.split("\x00")):  # every version, newest first (`--before` would stop the follow at a later rename)
-        head, *names = [l for l in c.splitlines() if l]
-        sha, at, day = head.split()
-        if int(at) <= end and names:
-            gone = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}:{names[0]}"], capture_output=True).returncode
-            return None if gone else (sha, day, names[0])
+    # every version, newest first (`--before` would stop the follow at a later rename); -z: each name as it is, unquoted
+    log = _git(repo, "log", "-z", "--follow", "--format=%H %ct %cd", "--date=short", "--name-only", "--", rel)
+    head = None
+    for t in (x.lstrip("\n") for x in log.split("\x00")):  # a commit's line, then its name
+        if HEAD.fullmatch(t):
+            head = t.split()
+        elif t and head:
+            (sha, at, day), head = head, None
+            if int(at) <= end:
+                gone = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}:{t}"], capture_output=True).returncode
+                return None if gone else (sha, day, t)
     return None
 
 

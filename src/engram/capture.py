@@ -401,7 +401,14 @@ def relative_days(words: str, said_on: str | None) -> list[tuple[str, str, bool,
     out, taken = [], []
     for pat, when, est in RELATIVE:
         for m in pat.finditer(words):
-            if any(a < m.end() and m.start() < b for a, b in taken) or (got := when(m, day)) is None:
+            if any(a < m.end() and m.start() < b for a, b in taken):
+                continue
+            try:
+                got = when(m, day)
+            except (ValueError, OverflowError):  # further back than the calendar goes ("3000 years ago"): it names no
+                taken.append(m.span())  # day, and no shorter reading of it ("hours ago" as today) dates it either
+                continue
+            if got is None:
                 continue
             taken.append(m.span())
             a, b = got if isinstance(got, tuple) else (got, got)

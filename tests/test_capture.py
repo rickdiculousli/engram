@@ -656,6 +656,16 @@ def test_relative_phrases():
 
 
 @pytest.mark.fast
+def test_a_time_further_back_than_the_calendar_goes_dates_nothing_and_the_fact_is_still_filed():
+    for words in ("my family came here 3000 years ago", "that was 999999 days ago", "100000000 hours ago, give or take"):
+        assert capture.relative_days(words, "2026-10-18") == [], words  # no day it can name, and never "today"
+        fact = {"line": 1, "text": "Sam's family history goes far back.", "quote": words, "date": "not-sure"}
+        assert capture.check(fact, {1: words}, {}, "2026-10-18") is None, words
+        fm, _ = capture.entry(fact, "2026-10-18", "s1", ["observation"], [], "", words)
+        assert (fm["date"], fm["date_note"]) == ("not-sure", "reported; when it happened wasn't said"), words
+
+
+@pytest.mark.fast
 def test_a_stretch_up_to_the_day_said_is_read_and_what_only_looks_like_one_is_not():
     span = lambda w: [(a, b) for a, b, _ in capture.stretches(w, "2026-09-23")]
     assert span("the past week and a half-ish") == [("2026-09-12", "2026-09-23")] and span("the last 3 months") == [("2026-06-23", "2026-09-23")]

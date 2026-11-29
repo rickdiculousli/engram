@@ -1,4 +1,7 @@
+import os
+import shutil
 import subprocess
+import traceback
 from pathlib import Path
 
 import pytest
@@ -32,10 +35,6 @@ def make_repo(path: Path, files: dict[str, str], origin: str | None = None) -> P
     return path
 
 
-def _no_model(*a, **k):
-    raise AssertionError("a test called a model")
-
-
 @pytest.fixture(autouse=True)
 def box_config(tmp_path, monkeypatch):
     """Every test sees its own box config, naming the owner and no domain, never this box's."""
@@ -51,7 +50,38 @@ def box_config(tmp_path, monkeypatch):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr("engram.jobs.KIND", "launchd")  # the same job files on every platform; test_jobs covers systemd
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: tmp_path / "box-data")  # never this box's real install
-    monkeypatch.setattr("engram.recsum._ask", _no_model)  # the hourly run summarizes records; a test never calls a model
+
+
+NO_MODEL = "a test reached the model"
+
+
+@pytest.fixture(autouse=True)
+def no_model(tmp_path_factory, monkeypatch):
+    """No test reaches the model. A call engram makes in the test's own process fails the test at the gateway's spawn,
+    naming the code that made it; any other `claude` (an engram run as a subprocess, one started past the gateway) finds
+    a stand-in first on PATH that writes down what ran it and exits 127, and the test fails as it ends. A test fakes a
+    reply above the spawn, with its own `llm._spawn`, or with a `claude` of its own in its folder ahead on PATH. Yields
+    the stand-in's log, which a test of this guard takes back."""
+    bin_ = tmp_path_factory.mktemp("no-model")  # beside the test's folder, which a test may make a repo of
+    log = bin_ / "ran.log"
+    (bin_ / "claude").write_text(f"#!/bin/sh\nprintf 'claude %.120s\\n' \"$*\" >> '{log}'\n"
+                                 f"echo 'engram tests: {NO_MODEL}; fake the call' >&2\nexit 127\n")
+    (bin_ / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    from engram import llm
+    spawn, base = llm._spawn, tmp_path_factory.getbasetemp().resolve()
+
+    def guard(cmd, stdin, cwd, env, timeout):
+        found = shutil.which(cmd[0], path=env.get("PATH"))
+        if found and Path(found).parent != bin_ and Path(found).resolve().is_relative_to(base):
+            return spawn(cmd, stdin, cwd, env, timeout)  # the test's own stand-in
+        by = next((f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(traceback.extract_stack()[:-1])
+                   if "/src/engram/" in f.filename and not f.filename.endswith("/llm.py")), "llm")
+        pytest.fail(f"{NO_MODEL}: {by} ran {' '.join(cmd[:2])} (as {llm.where()}); fake the reply", pytrace=False)
+    monkeypatch.setattr(llm, "_spawn", guard)
+    yield log
+    if log.exists() and (ran := log.read_text().splitlines()):
+        pytest.fail(f"{NO_MODEL} through a `claude` on PATH: {'; '.join(ran)}", pytrace=False)
 
 
 @pytest.fixture

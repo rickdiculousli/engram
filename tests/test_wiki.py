@@ -1,7 +1,9 @@
 """The compiled wiki (docs/data-model.md, "Sources and sparks"; docs/technical.md, "The compiled wiki"), on a made-up
 area: a notebook of essays on habits, with its sources, sparks, drafts and a published post."""
+import io
 import json
 import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -230,6 +232,20 @@ FIRST = {"summary": [{"text": "A study found habits took a median of 66 days.", 
                        "steelmans": [{"argument": "Some people form habits with no cue."}], "related": ["Willpower"]},
                       {"name": "Willpower", "pillar": "habits", "summary": "Willpower is effort. It runs out.",
                        "quote": "A study of 96 people", "position": "Willpower alone is slow.", "related": ["Cues"]}]}
+
+
+def test_a_source_kept_where_the_pack_compiles_fails_the_test_before_any_model_call(area, no_model, monkeypatch):
+    """`engram source add` compiles what it keeps; with no reply faked, the test setup stops that call at the gateway's
+    spawn in the test's own process, and an engram run as a subprocess finds the setup's `claude` first on PATH."""
+    from engram.cli import main
+    monkeypatch.setattr(sys, "stdin", io.StringIO(HABITS))
+    with pytest.raises(pytest.fail.Exception, match=r"^a test reached the model: compile\.py:\d+ _ask ran claude -p"):
+        main(["source", "add", "--kind", "note", "--title", "A habits study", "--repo", str(area)])
+    r = subprocess.run([sys.executable, "-m", "engram.cli", "source", "add", "--kind", "note", "--title", "Cues",
+                        "--repo", str(area)], input=HABITS, capture_output=True, text=True)
+    assert "not on the wiki yet (engram tests: a test reached the model; fake the call)" in r.stdout, r.stdout + r.stderr
+    assert no_model.read_text().startswith("claude -p --model claude-opus-5-5")
+    no_model.unlink()  # what this test set out to show, so the setup doesn't fail it as it ends
 
 
 @pytest.fixture

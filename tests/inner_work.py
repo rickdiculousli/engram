@@ -213,6 +213,8 @@ def inner(env, monkeypatch, zone):
     engram.toml and `pack_tail` is code added to its pack. The box's config names the owner's zone."""
     box = env["tmp"] / "xdg/engram/config.toml"
     box.write_text(box.read_text() + f'zone = "{ZONE}"\n')
+    # the hourly run summarizes the notes it writes, and the model gives none
+    monkeypatch.setattr("engram.recsum._ask", lambda prompt, system: (json.dumps({"summaries": []}), 0.0))
 
     def make(*chats: int, record: bool = True, toml: str | None = None, pack_tail: str = "") -> Inner:
         tmp = env["tmp"]

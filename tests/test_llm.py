@@ -120,7 +120,6 @@ def test_a_reply_is_its_first_json_object_and_one_with_none_is_unreadable():
             llm.parse(reply)
 
 
-RECSUM_ASK = recsum._ask  # the real one: conftest swaps it out so no other test calls a model
 BASE = ["-p", "--model", "claude-opus-5-5", "--effort", "{effort}", "--output-format", "json", "--setting-sources", "project",
         "--strict-mcp-config", "--no-session-persistence", "--max-budget-usd", "5.00", "--tools", ""]
 SITES = [  # each call site, the system prompt and effort it sends, and what it returns for the fake's reply
@@ -130,7 +129,7 @@ SITES = [  # each call site, the system prompt and effort it sends, and what it 
      (' Filed: {"facts": []}\n', 0.5)),
     (lambda: relink._asker("")("P"), "", "low", (' Filed: {"facts": []}\n', 0.5)),  # a pack with no relink_system words
     (lambda: relink._ask("P", "pack words", "medium"), "pack words", "medium", (' Filed: {"facts": []}\n', 0.5)),
-    (lambda: RECSUM_ASK("P"), recsum.SYSTEM, "low", (' Filed: {"facts": []}\n', 0.5)),
+    (lambda: recsum._ask("P"), recsum.SYSTEM, "low", (' Filed: {"facts": []}\n', 0.5)),
     (lambda: summarize._claude("P", summarize.SEGMENT_MODEL), summarize.SYSTEM, "low", ('Filed: {"facts": []}', 0.5)),
     (lambda: llm.ask_json("P"), llm.SYSTEM, "low", ({"facts": []}, 0.5)),
 ]

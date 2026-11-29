@@ -180,14 +180,12 @@ def _pin_clock(today: date):
 
 
 def _no_models():
-    """A run makes no model call: every `claude` it would start raises."""
-    real = subprocess.run
+    """A run makes no model call: the gateway's spawn, which starts every `claude` engram runs, raises."""
+    from engram import llm
 
-    def guarded(cmd, *a, **kw):
-        if (cmd[0] if isinstance(cmd, (list, tuple)) else str(cmd).split()[0]) == "claude":
-            raise RuntimeError("the gate makes no model calls")
-        return real(cmd, *a, **kw)
-    subprocess.run = guarded
+    def refused(cmd, *a, **kw):
+        raise RuntimeError("the gate makes no model calls")
+    llm.spawn = refused
 
 
 def _world(work: Path, pack: str = "") -> dict:

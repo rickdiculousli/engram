@@ -69,6 +69,20 @@ def test_replies_answer_by_kind_and_count_what_was_not_recorded():
     assert (rep.unrecorded, rep.matched, len(rep.prompts)) == (1, 1, 3)
 
 
+def test_a_gate_run_refuses_every_model_call_before_claude_starts(env, monkeypatch):
+    from engram import llm
+    ran = env["tmp"] / "ran"
+    (env["tmp"] / "bin").mkdir()
+    (env["tmp"] / "bin/claude").write_text(f'#!/bin/sh\necho "$*" >> {ran}\nexit 127\n')  # what a real call would reach
+    (env["tmp"] / "bin/claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{env['tmp'] / 'bin'}:{os.environ['PATH']}")
+    monkeypatch.setattr(llm, "spawn", llm.spawn)  # put back after the test
+    gate._no_models()
+    with pytest.raises(RuntimeError, match="the gate makes no model calls"):
+        llm.ask("p", model="m", effort="low")
+    assert not ran.exists()
+
+
 def test_a_replayed_session_is_stable_and_a_changed_reply_shows(world):
     facts = [{"line": 7, "text": "Sam started Orvexa, 1 tablet 40 mg, on 2026-10-15.", "quote": "I started Orvexa, 1 tablet 40 mg, on 2026-10-15",
               "date": "2026-10-15", "kind": "observation", "about": ["story/ankle"]}]

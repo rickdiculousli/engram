@@ -1,6 +1,6 @@
 """Work the hourly job pays for item by item, set aside once it has failed twice on the same input (docs/technical.md,
 "Set aside"): a session the filer or its summary can't get through, a record whose summary doesn't come back, a record
-the linking job's read of can't be read. An item set aside isn't tried, nor paid for, again until its input changes (the
+the linking job's read of can't be read, an item a compiled wiki can't compile. An item set aside isn't tried, nor paid for, again until its input changes (the
 session grows, the record's text changes) or `engram capture retry` brings every one back; `engram capture status` and
 `engram health` say how many there are, with their errors. Each job says what counts as a failed try of its own, and
 a try that goes through starts the count over: only failures in a row set an item aside."""

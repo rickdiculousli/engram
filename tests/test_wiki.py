@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PAGE_MD, REWIRE, git, make_repo
-from engram import capture, frontmatter, intake, lint, search, store
+from engram import capture, frontmatter, intake, lint, parking, search, store
 
 TOML = """[domain]
 name = "essays"
@@ -195,10 +195,10 @@ def test_entries_compile_once_drafts_after_a_day_and_a_published_post_at_once(ar
     assert cmp.due("essays", its, now) == [src.id, "posts/cues.md"]  # the draft hasn't stood a day
     assert cmp.due("essays", its, now + cmp.SETTLE) == [src.id, "drafts/streaks.md", "posts/cues.md"]
     s = cmp.state("essays")
-    s["items"] = {src.id: {"hash": its[src.id].hash, "ok": True, "fails": 0},
-                  "posts/cues.md": {"hash": its["posts/cues.md"].hash, "ok": True, "fails": 0, "path": "posts/cues.md"},
-                  "drafts/streaks.md": {"hash": its["drafts/streaks.md"].hash, "ok": False, "fails": 2}}
+    s["items"] = {src.id: {"hash": its[src.id].hash, "ok": True},
+                  "posts/cues.md": {"hash": its["posts/cues.md"].hash, "ok": True, "path": "posts/cues.md"}}
     cmp.save("essays", s)
+    parking.failed(cmp.JOB, {"essays drafts/streaks.md": its["drafts/streaks.md"].hash}, "no JSON reply", tries=2)
     assert cmp.due("essays", its, now + cmp.SETTLE) == []
     assert [it.path for it in cmp.parked("essays", its)] == ["drafts/streaks.md"]
 
@@ -367,6 +367,7 @@ def test_a_source_page_that_fails_fails_the_item_and_twice_parks_it(compiled):
     assert git(repo, "rev-parse", "HEAD") == before
     its = cmp.items(repo)
     assert s3.id not in cmp.due("essays", its, 0) and [it.key for it in cmp.parked("essays", its)] == [s3.id]
+    assert f"compile essays {s3.id}: " in parking.line() and parking.retry() == 1 and s3.id in cmp.due("essays", its, 0)
 
 
 def test_only_the_compiler_changes_the_wiki_and_wiki_syntax_stays_out_of_the_writing(area, tmp_path):

@@ -3,8 +3,8 @@
 Its **items** are what was handed over or written: a `source` or a `spark` entry, and each post (a `.md` file under a
 folder `[wiki] posts` names, a draft or published), read as HEAD holds it. Which items were compiled at which text is
 the data folder's (`compile/<domain>.json`): a source or spark is compiled once; a draft once its text has stood a day
-unchanged in git, a post at once when it's published; an item that fails twice at the same text is parked until it
-changes. One run at a time per area (`lock`)."""
+unchanged in git, a post at once when it's published; an item that fails twice at the same text is set aside until it
+changes (`parking`). One run at a time per area (`lock`)."""
 import contextlib
 import copy
 import fcntl
@@ -16,11 +16,11 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from engram import commitmsg, config, llm, pack, recsum, store, verbatim, wiki
+from engram import commitmsg, config, llm, pack, parking, recsum, store, verbatim, wiki
 from engram.paths import data_path
 
 ENTRIES = ("source", "spark")
-TRIES = 2  # an item that fails this many times at the same text is parked until it changes
+JOB = "compile"  # its job in `parking`: an item, by its area and ref, on its text
 SETTLE = 24 * 3600  # a draft compiles once its text has stood this long unchanged in git
 MAX_CONCEPTS = 5  # a source or post bears on at most this many concepts
 EFFORT = "low"
@@ -108,22 +108,27 @@ def save(domain: str, s: dict):
     tmp.replace(p)
 
 
+def _held(domain: str, its: dict[str, Item]) -> set[str]:
+    """The items set aside at their current text; one no longer there is dropped from `parking`."""
+    aside = parking.held(JOB, {f"{domain} {k}": it.hash for k, it in its.items()}, every=f"{domain} ")
+    return {k for k in its if f"{domain} {k}" in aside}
+
+
 def parked(domain: str, its: dict[str, Item]) -> list[Item]:
     """Items that failed twice at their current text."""
-    got = state(domain)["items"]
-    return [it for k, it in sorted(its.items()) if (s := got.get(k)) and s["hash"] == it.hash and not s["ok"]
-            and s["fails"] >= TRIES]
+    held = _held(domain, its)
+    return [it for k, it in sorted(its.items()) if k in held]
 
 
 def due(domain: str, its: dict[str, Item], now: float | None = None) -> list[str]:
     """The items to compile: a source or spark never compiled; a post whose text changed since, once it has stood a day
     or at once when it was published at a new path; never one parked. Entries first."""
     now = time.time() if now is None else now
-    got = state(domain)["items"]
+    got, held = state(domain)["items"], _held(domain, its)
     out = []
     for k, it in sorted(its.items(), key=lambda x: (x[1].kind not in ENTRIES, x[0])):
         s = got.get(k)
-        if s and s["hash"] == it.hash and (s["ok"] or s["fails"] >= TRIES):
+        if s and s["hash"] == it.hash and s["ok"] or k in held:
             continue
         if s and s["ok"] and it.kind in ENTRIES:  # an entry never changes; compiled once
             continue
@@ -400,8 +405,6 @@ def compile_item(domain: str, ref: str, ask=None) -> dict:
     words = config.voice(p.prompts[PROMPTS[it.kind]])
     prompt = words.format(title=it.title, by=str(it.fm.get("by", "")).removeprefix("other:"), kind=it.fm.get("form", it.kind),
                           path=it.path, text=it.text, concepts=listing(b), pillars=", ".join(b.pillars))
-    s = state(domain)
-    rec = s["items"].get(ref) if s["items"].get(ref, {}).get("hash") == it.hash else None
     res = {"item": ref, "pages": [], "parked": [], "usd": 0.0, "ok": False}
     ask = ask or _ask
 
@@ -444,9 +447,8 @@ def compile_item(domain: str, ref: str, ask=None) -> dict:
             e = None
             res["error"] = "; ".join(src)
     if e is None:
-        s["items"][ref] = {"hash": it.hash, "ok": False, "fails": (rec or {}).get("fails", 0) + 1, "path": it.path}
         res.setdefault("error", "no JSON reply")
-        save(domain, s)
+        parking.failed(JOB, {f"{domain} {ref}": it.hash}, res["error"])
         return res
     pages = {c.path: wiki.render_concept(c) for n, c in e.concepts.items() if n not in drop}
     if e.source:
@@ -460,7 +462,8 @@ def compile_item(domain: str, ref: str, ask=None) -> dict:
     key = it.key or (docreg_owner(root, it.path) if register else ref)
     s = state(domain)
     s["items"].pop(ref, None)
-    s["items"][key] = {"hash": it.hash, "ok": True, "fails": 0, "path": it.path}
+    s["items"][key] = {"hash": it.hash, "ok": True, "path": it.path}
+    parking.clear(JOB, [f"{domain} {ref}"])
     s["parked"] = [x for x in s["parked"] if x["item"] != key]
     s["parked"] += [{"item": key, "concept": n, "why": failed[n]} for n in sorted(drop)]
     save(domain, s)

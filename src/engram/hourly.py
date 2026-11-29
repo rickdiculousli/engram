@@ -50,7 +50,8 @@ def due(domain: str, now: datetime | None = None, root: Path | None = None) -> d
     """The domain's main sessions that grew since they were last filed and have been idle an hour, or for a repo that
     splits chats into sessions, its pause (`[sessions] pause`), each with its size: a session is saved once it has
     ended. With a second box, so too one Claude Code cleaned up from this box after the repo was set up, at its size
-    when last seen: the filer reads the daily copy's mirror of it. One gone before then was never this filer's to read."""
+    when last seen: the filer reads the daily copy's mirror of it, unless the second box said it has none. One gone
+    before then was never this filer's to read."""
     now, wait = now or capture._now(), notes.pause(root) or IDLE
     with contextlib.closing(sqlite3.connect(data_path("sessions-state.sqlite"), timeout=30)) as st:
         has = st.execute("SELECT 1 FROM sqlite_master WHERE name = 'file'").fetchone()
@@ -60,12 +61,13 @@ def due(domain: str, now: datetime | None = None, root: Path | None = None) -> d
         done = dict(c.execute("SELECT session, bytes FROM filed WHERE domain = ?", (domain,)).fetchall())
         setup_at = (c.execute("SELECT at FROM repo WHERE domain = ?", (domain,)).fetchone() or (None,))[0]
     copied = bool(daily.box()) and setup_at
-    out = {}
+    out, none = {}, parking.aside(parking.MIRROR)
     for path, size, gone in rows:
         p = Path(path)
         if gone is None and p.exists() and (n := p.stat().st_size) > done.get(p.stem, 0) and now - capture.last_message(p) >= wait:
             out[p] = n
-        elif gone and copied and datetime.fromisoformat(gone) >= datetime.fromisoformat(setup_at) and size > done.get(p.stem, 0):
+        elif gone and copied and datetime.fromisoformat(gone) >= datetime.fromisoformat(setup_at) and size > done.get(p.stem, 0) \
+                and p.stem not in none:
             out[p] = size
     return out
 
@@ -131,7 +133,7 @@ def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime |
                     c.execute("INSERT INTO run (at, ok, sessions, filed, dropped, error) VALUES (?, ?, ?, ?, ?, ?)",
                               (capture._now().isoformat(timespec="seconds"), 1, 0, 0, 0, None))
             return out
-        with llm.on(job="hourly") as at:  # its run id in the spend ledger, kept in its row
+        with llm.on(job="hourly") as at, summarize.once():  # its run id in the spend ledger, kept in its row
             _run(out, ask, dry_run, summaries, now)
         out["usd"] = llm.spent(job="hourly", run=at["run"])
         if not dry_run:  # its row's time is when it ended, which the stalled-job check reads
@@ -240,6 +242,11 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
                 r = capture.file_session(d, root, p, ask, dry_run)
         except llm.Outage:
             raise
+        except summarize.NoCopy as e:  # the second box answered: said once, and not fetched again, since it can't come back
+            if not dry_run:
+                parking.no_copy(p.stem, f"NoCopy: {e}")
+            _error(out, f"{p.stem[:8]}: NoCopy: {e}" + ("" if dry_run else "; not read again"))
+            continue
         except FAILED as e:
             failed("", e, spent)
             continue

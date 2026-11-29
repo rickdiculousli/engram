@@ -4,6 +4,8 @@ code, stored as JSON per session and indexed as class summary.
 A turn is one exchange: the owner's words, any messages he sent while Claude worked, and Claude's replies, cited by the
 line of his turn in the session file.
 """
+import contextlib
+import contextvars
 import hashlib
 import json
 import re
@@ -710,22 +712,55 @@ def _write(p: Path, data: dict):
     tmp.replace(p)
 
 
+class NoCopy(FileNotFoundError):
+    """The session is gone from this box, and the second box answered that it has no copy of it."""
+
+
+class Unreachable(OSError):
+    """The second box didn't answer, so its copy of a session can't be read until it does."""
+
+
+_FETCHED = contextvars.ContextVar("engram_fetched", default=None)  # inside `once`: what the mirror gave, by path
+
+
+@contextlib.contextmanager
+def once():
+    """Inside, a session is fetched from the mirror at most once: a run reads it to file, renew and summarize it."""
+    token = _FETCHED.set({})
+    try:
+        yield
+    finally:
+        _FETCHED.reset(token)
+
+
 def load_session(path: Path) -> sessions.Session | None:
     """The session file, or the daily copy's mirror of one Claude Code has since cleaned up from this box, fetched from
-    the second box; None when neither can be read."""
+    the second box; None when there's no second box. NoCopy when the box has none, Unreachable when it didn't answer."""
     root = sessions.ROOT if sessions.ROOT in path.parents else path.parent.parent
     if path.exists():
         return sessions.parse(path, root)
     if not (host := daily.box()):
         return None
-    rel = path.relative_to(root)
-    r = subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"cat '{daily.SESSIONS}{rel}'"], capture_output=True, timeout=300)
-    if r.returncode:
-        return None
+    rel, fetched = path.relative_to(root), _FETCHED.get()
+    if fetched is None or path not in fetched:
+        try:
+            r = subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"cat '{daily.SESSIONS}{rel}'"], capture_output=True,
+                               timeout=300)
+        except subprocess.TimeoutExpired:
+            raise Unreachable(f"the second box ({host}) didn't answer in 300 seconds") from None
+        if r.returncode == 255:  # ssh's own failure; any other is the remote `cat`'s
+            raise Unreachable(f"the second box ({host}) didn't answer: {r.stderr.decode(errors='replace').strip()[:200]}")
+        got = None if r.returncode else r.stdout
+        if fetched is not None:
+            fetched[path] = got
+    else:
+        got = fetched[path]
+    if got is None:
+        raise NoCopy(f"{path.name} is gone from this box, and the second box has no copy of it")
     with tempfile.TemporaryDirectory() as tmp:
         local = Path(tmp) / rel
         local.parent.mkdir(parents=True)
-        local.write_bytes(r.stdout)
+        local.write_bytes(got)
         s = sessions.parse(local, Path(tmp))
     s.path = path
     return s
@@ -750,10 +785,10 @@ def known_sessions(domain: str | None = None, stems: list[str] | None = None, sk
     rows = st.execute(f"SELECT path, domain, gone FROM file WHERE domain IN ({', '.join('?' * len(doms))}) "
                       "AND path NOT LIKE '%/subagents/%' ORDER BY path", list(doms)).fetchall()
     st.close()
-    out, wait = [], {}
+    out, wait, aside = [], {}, parking.aside(parking.MIRROR, SUMMARY)  # a gone one set aside isn't fetched again: it can't change
     for path, dom, gone in rows:
         p = Path(path)
-        if dom in skip or domain and dom != domain or stems and p.stem not in stems:
+        if dom in skip or domain and dom != domain or stems and p.stem not in stems or not stems and gone and p.stem in aside:
             continue
         if dom not in wait:
             wait[dom] = max(IDLE, notes.pause(doms[dom].repo) or IDLE)
@@ -767,9 +802,11 @@ def known_sessions(domain: str | None = None, stems: list[str] | None = None, sk
 
 def plan(path: Path, domain: str) -> dict | None:
     """What summarizing a session would take, and whether its stored summary is current. None when the session can't
-    be read; `empty` when it has no turn of the owner's."""
-    s = load_session(path)
-    if s is None:
+    be read, NoCopy when the second box has no copy of it; `empty` when it has no turn of the owner's."""
+    try:
+        if (s := load_session(path)) is None:
+            return None
+    except Unreachable:  # read the next run
         return None
     s = sessions.from_start(s, repo := (d := config.load().get(domain)) and d.repo)
     if repo and (gap := notes.pause(repo)) and notes.unread(repo, s.stem, notes.parts(s, gap)):
@@ -892,7 +929,11 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
         nonlocal picked
         if stop.is_set() or (cap and picked >= cap):
             return
-        pl = plan(*item)
+        try:
+            pl = plan(*item)
+        except NoCopy as e:  # remembered, so it isn't fetched again
+            parking.no_copy(item[0].stem, f"NoCopy: {e}")
+            return
         if pl is None:
             return
         if pl.get("empty"):  # a summary made before its session was known to be a program's run
@@ -942,7 +983,10 @@ def estimate(domain: str | None = None) -> dict:
     per = sum(paid) / len(paid) * sum(tries) / len(tries) if paid and tries else None
     out: dict = {}
     for path, dom in known_sessions(domain):
-        pl = plan(path, dom)
+        try:
+            pl = plan(path, dom)
+        except NoCopy:
+            continue
         if pl is None or pl.get("empty"):
             continue
         o = out.setdefault(dom, {"sessions": 0, "current": 0, "chars": 0, "usd_list": 0.0})

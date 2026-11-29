@@ -101,9 +101,10 @@ def repo_of(path: str | Path | None) -> tuple[str, Path] | None:
 
 
 def _parse(path: Path) -> sessions.Session:
-    """The session, from its file, or once Claude Code has cleaned that up, from the daily copy's mirror of it."""
+    """The session, from its file, or once Claude Code has cleaned that up, from the daily copy's mirror of it
+    (`summarize.load_session`)."""
     if (s := summarize.load_session(path)) is None:
-        raise FileNotFoundError(f"{path.name} is gone from this box, and the second box's copy of it couldn't be read")
+        raise FileNotFoundError(f"{path.name} is gone from this box, and there's no second box to read its copy from")
     return s
 
 
@@ -1967,7 +1968,8 @@ def refile(prefixes: list[str]) -> dict[str, list[str]]:
             hits = [r for (r,) in c.execute("SELECT session FROM filed WHERE session GLOB ? ORDER BY session", (glob(pre) + "*",))]
             c.executemany("UPDATE filed SET upto = 0, bytes = 0 WHERE session = ?", [(h,) for h in hits])
             out[pre] = sorted({*hits, *(i for i in aside if i.startswith(pre))})
-    parking.clear(FILING, [h for hits in out.values() for h in hits])
+    for job in (FILING, parking.MIRROR):
+        parking.clear(job, [h for hits in out.values() for h in hits])
     return out
 
 

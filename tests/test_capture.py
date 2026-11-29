@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PAGE_MD, REWIRE, git, make_repo
-from engram import capture, config, hourly, llm, pack, rewire, setup, store, units
+from engram import capture, cli, config, hourly, llm, pack, parking, rewire, setup, store, summarize, units
 
 TOML = """[domain]
 name = "medical"
@@ -112,13 +112,17 @@ def test_files_checked_facts_from_the_whole_session(world):
 
 @pytest.fixture
 def second_box(env, monkeypatch):
-    """The daily copy's second box, `spare`, reached by a fake ssh that runs each command in that box's home."""
+    """The daily copy's second box, `spare`, reached by a fake ssh that runs each command in that box's home and logs it
+    in `ssh.log`; with SSH_DOWN set, it fails to connect, as ssh does."""
     home, bin_ = env["tmp"] / "spare-home", env["tmp"] / "bin"
     bin_.mkdir()
-    (bin_ / "ssh").write_text('#!/bin/sh\nshift 3\ncd "$SPARE_HOME" && exec sh -c "$1"\n')  # ssh -o BatchMode=yes <host> <cmd>
+    (bin_ / "ssh").write_text('#!/bin/sh\nshift 3\necho "$1" >> "$SSH_LOG"\n'  # ssh -o BatchMode=yes <host> <cmd>
+                              '[ -n "$SSH_DOWN" ] && { echo "ssh: connect to host spare: No route to host" >&2; exit 255; }\n'
+                              'cd "$SPARE_HOME" && exec sh -c "$1"\n')
     (bin_ / "ssh").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
     monkeypatch.setenv("SPARE_HOME", str(home))
+    monkeypatch.setenv("SSH_LOG", str(env["tmp"] / "ssh.log"))
     cfg = env["tmp"] / "config.toml"
     cfg.write_text('[daily]\nbox = "spare"\n' + cfg.read_text())
     return home / ".local/share/engram/mirror/claude-projects"
@@ -138,6 +142,110 @@ def test_a_session_cleaned_up_from_this_box_is_filed_from_the_daily_copy_as_from
     assert calls == here and out["filed"] == 1 and out["error"] is None
     assert [e.fm["date"] for e in store.Store(world["repo"]).events() if e.fm.get("author") == "engram-capture"] == ["2026-10-15"]
     assert run(calls, facts)["sessions"] == 0 and len(calls) == 1  # filed: not fetched again
+
+
+def fetched(world) -> int:
+    log = world["tmp"] / "ssh.log"
+    return len(log.read_text().splitlines()) if log.exists() else 0
+
+
+@pytest.fixture
+def summaries(monkeypatch):
+    """The hourly run's summaries, each a session's plan as read, with no call made."""
+    made = []
+    monkeypatch.setattr(summarize, "summarize_session", lambda pl, vocab: made.append(pl["session"]) or {"flagged": []})
+    return made
+
+
+def test_a_session_cleaned_up_is_fetched_from_the_daily_copy_once_a_run_to_file_renew_and_summarize_it(world, second_box,
+                                                                                                       summaries, monkeypatch):
+    run([], dry_run=True)
+    copy = second_box / world["path"].relative_to(world["path"].parents[1])
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(world["path"].read_bytes())
+    world["path"].unlink()
+    os.utime(copy, (copy.stat().st_mtime - 3 * 3600,) * 2)
+    monkeypatch.setitem(pack.load("medical").prompts, "renew", "{domain} {things} {exchanges}")  # renewal reads it too
+    calls = []
+    out = hourly.run(ask=fake([], calls), now=LATER)
+    assert out["error"] is None and out["sessions"] == 1 and len(calls) == 1 and len(summaries) == 1
+    assert fetched(world) == 1
+
+
+def test_a_session_cleaned_up_whose_summary_is_set_aside_is_not_fetched_again(world, second_box, monkeypatch):
+    run([], dry_run=True)
+    copy = second_box / world["path"].relative_to(world["path"].parents[1])
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(world["path"].read_bytes())
+    world["path"].unlink()
+
+    def unreadable(pl, vocab):
+        llm.record(None, model="m", ok=True, began=0, unknown=0.01)  # its read, paid for
+        raise llm.Unreadable("neither the reply nor its retry held JSON")
+    monkeypatch.setattr(summarize, "summarize_session", unreadable)
+    calls = []
+    for _ in range(2):
+        hourly.run(ask=fake([], calls), now=LATER)
+    assert "summary s1: Unreadable" in "\n".join(setup.status()) and fetched(world) == 1
+
+
+def test_a_session_cleaned_up_whose_copy_the_second_box_lacks_is_said_once_and_not_fetched_again(world, second_box,
+                                                                                                  summaries, capsys):
+    run([], dry_run=True)
+    second_box.mkdir(parents=True)  # the second box answers, without this session
+    world["path"].unlink()
+    calls = []
+    out = [hourly.run(ask=fake([], calls), now=LATER) for _ in range(3)]
+    assert out[0]["error"] == "s1: NoCopy: s1.jsonl is gone from this box, and the second box has no copy of it; not read again"
+    assert [o["error"] for o in out[1:]] == [None, None] and not calls and not summaries
+    assert fetched(world) == 1  # neither the filer nor its summary fetches it again
+    cli.main(["health"])
+    assert "set aside" not in capsys.readouterr().out  # nothing to try again: the box's answer would be the same
+
+
+def test_a_dry_run_says_a_copy_is_missing_and_remembers_nothing(world, second_box):
+    run([], dry_run=True)
+    second_box.mkdir(parents=True)
+    world["path"].unlink()
+    assert run([], dry_run=True)["error"] == "s1: NoCopy: s1.jsonl is gone from this box, and the second box has no copy of it"
+    assert "NoCopy" in run([])["error"] and fetched(world) == 2  # the real run reads it
+
+
+def gone_before_setup(world, stems):
+    """Sessions Claude Code cleaned up in 2020, before the repo was set up, the filer never read."""
+    from engram.sources import sessions
+    with contextlib.closing(sessions._state()) as st, st:
+        st.executemany("INSERT INTO file (path, bytes, domain, gone) VALUES (?, 500, 'medical', '2020-01-01T00:00:00+00:00')",
+                       [(str(world["path"].with_name(f"{s}.jsonl")),) for s in stems])
+
+
+def test_old_sessions_the_second_box_lacks_are_fetched_once_and_never_shown_as_set_aside(world, second_box, summaries,
+                                                                                         capsys):
+    gone_before_setup(world, ["old0", "old1", "old2", "old3"])
+    second_box.mkdir(parents=True)  # the second box answers, without them
+    for _ in range(2):
+        assert hourly.run(ask=fake([], []), now=LATER)["error"] is None  # nothing the owner could do about them
+    cli.main(["capture", "retry"])
+    assert capsys.readouterr().out.startswith("0 set aside")
+    hourly.run(ask=fake([], []), now=LATER)
+    assert fetched(world) == 4 and not summaries  # each once, retry or not
+    parking.failed(capture.FILING, {"s1": "100"}, "ValueError: a check that breaks", tries=parking.TRIES)
+    assert "set aside after failing twice: 1 (filing s1: ValueError: a check that breaks)" in "\n".join(setup.status())
+
+
+def test_a_session_cleaned_up_while_the_second_box_doesnt_answer_fails_each_run_until_it_does(world, second_box, monkeypatch):
+    run([], dry_run=True)
+    copy = second_box / world["path"].relative_to(world["path"].parents[1])
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(world["path"].read_bytes())
+    world["path"].unlink()
+    monkeypatch.setenv("SSH_DOWN", "1")
+    calls = []
+    out = [run(calls) for _ in range(2)]
+    assert all("s1: Unreachable: the second box (spare) didn't answer: ssh: connect" in o["error"] for o in out)
+    assert not parking.parked() and not calls
+    monkeypatch.delenv("SSH_DOWN")
+    assert run(calls)["sessions"] == 1 and len(calls) == 1  # it answers: filed
 
 
 def test_a_session_cleaned_up_before_its_repo_was_set_up_is_never_fetched_to_be_filed(world, second_box):

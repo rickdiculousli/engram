@@ -12,6 +12,7 @@ The gate folder is $ENGRAM_GATE, else the data folder's gate/. Each run works on
 ENGRAM_FROZEN=1, the clock pinned to the day it was frozen and every model call refused. What it writes holds no
 record text: refs, prompts, replies and entries are hashed.
 """
+import functools
 import hashlib
 import importlib
 import json
@@ -30,13 +31,8 @@ from pathlib import Path
 from engram import config as _config
 from engram.paths import data_dir, data_path
 
-GATE = Path(os.environ.get("ENGRAM_GATE") or data_path("gate")).expanduser()
-LIVE = data_dir()
 PROJECTS = Path.home() / ".claude/projects"
 SESSIONS, WITH_ENTRIES, MAX_BYTES = 10, 5, 1 << 20  # the fixed sessions: those that filed something first, then small ones
-D = str(_config.raw().get("review", {}).get("gate") or "")  # the area gated, read before a run swaps the config
-DATA_FILES = [f"{D}.sqlite", "capture.sqlite", "sessions-state.sqlite", "theory.sqlite"]
-DATA_DIRS = ["moved", f"summaries/{D}", f"record-summaries/{D}"]
 # The index rows hashed, by table and column. Timestamps (doc.recorded) and row ids are left out, and a column added
 # later is outside the hash until it's listed here, so an additive change leaves the hash alone.
 INDEX_COLUMNS = {
@@ -50,6 +46,18 @@ INDEX_COLUMNS = {
 }
 THEN = ["2026-03-01", "2026-08-01"]  # the theory graph as it stood on two fixed days
 KINDS = ("facts", "verify", "structure")  # the filer's three asks
+
+
+@functools.cache
+def _gate() -> Path:
+    """The gate folder, read once: a run then points the data folder at its own copy."""
+    return Path(os.environ.get("ENGRAM_GATE") or data_path("gate")).expanduser()
+
+
+@functools.cache
+def _area() -> str:
+    """The area gated, read once: a run then swaps the config for the gate's own."""
+    return str(_config.raw().get("review", {}).get("gate") or "")
 
 
 def sha(x) -> str:
@@ -118,11 +126,11 @@ def filer_result(res: dict, rep: Replies) -> dict:
 # ---- the frozen world a run sees
 
 def _manifest() -> dict:
-    return json.loads((GATE / "manifest.json").read_text())
+    return json.loads((_gate() / "manifest.json").read_text())
 
 
 def _record() -> Path:
-    return GATE / _manifest()["record"]
+    return _gate() / _manifest()["record"]
 
 
 def _sets() -> list[str]:
@@ -145,7 +153,7 @@ def _pin_clock(today: date):
     from engram import pack
     for m in pkgutil.walk_packages(engram.__path__, "engram."):
         importlib.import_module(m.name)
-    pack.load(D)
+    pack.load(_area())
     noon = datetime(today.year, today.month, today.day, 12).astimezone()
 
     class Day(date):
@@ -191,22 +199,22 @@ def _world(work: Path, pack: str = "") -> dict:
     dirty = subprocess.run(["git", "-C", str(_record()), "status", "--porcelain"], capture_output=True, text=True).stdout
     if head != m["commit"] or dirty:
         sys.exit(f"the gate's record moved: HEAD {head[:12]}, {len(dirty.splitlines())} changed paths")
-    shutil.copytree(GATE / "data", work / "data")
+    shutil.copytree(_gate() / "data", work / "data")
     conf = work / "config.toml"
     repo, _, pin = pack.rpartition("@")
     pin = pin if repo else pack
-    conf.write_text((GATE / "config.toml").read_text().replace(f"[domains.{D}]\n", f"[domains.{D}]\npack = {json.dumps(pin)}\n"))
+    conf.write_text((_gate() / "config.toml").read_text().replace(f"[domains.{_area()}]\n", f"[domains.{_area()}]\npack = {json.dumps(pin)}\n"))
     _env(work / "data", conf)
     if repo:
         from engram import pack as packs
-        packs.extract(D, Path(repo).expanduser(), pin)
+        packs.extract(_area(), Path(repo).expanduser(), pin)
         m["pack_tree"] = packs.tree(Path(repo).expanduser(), pin)
     _pin_clock(date.fromisoformat(m["today"]))
     return m
 
 
 def _session_path(s: dict) -> Path:
-    return GATE / "sessions" / s["project"] / f"{s['id']}.jsonl"
+    return _gate() / "sessions" / s["project"] / f"{s['id']}.jsonl"
 
 
 # ---- freeze, record, run
@@ -237,35 +245,35 @@ def freeze(pack: str):
     record, the record-window search or the repeat check."""
     from engram import config
     from engram.paths import index_path
-    if (GATE / "manifest.json").exists():
-        sys.exit(f"{GATE} is already frozen")
+    if (_gate() / "manifest.json").exists():
+        sys.exit(f"{_gate()} is already frozen")
     if subprocess.run(["pgrep", "-f", "capture run"], capture_output=True).stdout.strip():
         sys.exit("the hourly job is running; freeze when it's done")
-    GATE.mkdir(parents=True, exist_ok=True)
-    sets = list(_config.raw().get("review", {}).get("gate_sets") or [f"{D}.toml"])
-    clone = GATE / config.load()[D].repo.name
-    subprocess.run(["git", "clone", "-q", str(config.load()[D].repo), str(clone)], check=True)
+    _gate().mkdir(parents=True, exist_ok=True)
+    sets = list(_config.raw().get("review", {}).get("gate_sets") or [f"{_area()}.toml"])
+    clone = _gate() / config.load()[_area()].repo.name
+    subprocess.run(["git", "clone", "-q", str(config.load()[_area()].repo), str(clone)], check=True)
     subprocess.run(["git", "-C", str(clone), "remote", "remove", "origin"], check=True)  # this clone can't push
-    data = GATE / "data"
+    data, live = _gate() / "data", data_dir()
     data.mkdir()
-    for f in DATA_FILES:
-        if (LIVE / f).exists():
-            src, dst = sqlite3.connect(f"file:{LIVE / f}?mode=ro", uri=True), sqlite3.connect(data / f)
+    for f in [f"{_area()}.sqlite", "capture.sqlite", "sessions-state.sqlite", "theory.sqlite"]:
+        if (live / f).exists():
+            src, dst = sqlite3.connect(f"file:{live / f}?mode=ro", uri=True), sqlite3.connect(data / f)
             src.backup(dst)
             src.close(), dst.close()
-    for d in DATA_DIRS:
-        if (LIVE / d).exists():
-            shutil.copytree(LIVE / d, data / d)
-    if (LIVE / "summaries/vocabulary.txt").exists():
-        shutil.copy2(LIVE / "summaries/vocabulary.txt", data / "summaries/vocabulary.txt")
+    for d in ["moved", f"summaries/{_area()}", f"record-summaries/{_area()}"]:
+        if (live / d).exists():
+            shutil.copytree(live / d, data / d)
+    if (live / "summaries/vocabulary.txt").exists():
+        shutil.copy2(live / "summaries/vocabulary.txt", data / "summaries/vocabulary.txt")
     (data / "eval").mkdir()
     for f in sets:
-        shutil.copy2(LIVE / "eval" / f, data / "eval" / f)
-    (GATE / "config.toml").write_text(f'[domains.{D}]\nrepo = "{clone}"\n'  # every other area emptied
-                                      + "".join(f'[domains.{n}]\nrepo = ""\n' for n in config.load() if n != D))
+        shutil.copy2(live / "eval" / f, data / "eval" / f)
+    (_gate() / "config.toml").write_text(f'[domains.{_area()}]\nrepo = "{clone}"\n'  # every other area emptied
+                                      + "".join(f'[domains.{n}]\nrepo = ""\n' for n in config.load() if n != _area()))
     writes = _writes(clone)
     c = sqlite3.connect(data / "capture.sqlite")
-    rows = [r for r in c.execute("SELECT session, path FROM filed WHERE domain = ? ORDER BY session", (D,))
+    rows = [r for r in c.execute("SELECT session, path FROM filed WHERE domain = ? ORDER BY session", (_area(),))
             if Path(r[1]).exists() and "/subagents/" not in r[1]]
     chosen = [r for r in rows if _filed(writes.get(r[0][:8], []))][:WITH_ENTRIES]
     chosen += [r for r in rows if not writes.get(r[0][:8]) and Path(r[1]).stat().st_size <= MAX_BYTES][:SESSIONS - len(chosen)]
@@ -281,7 +289,7 @@ def freeze(pack: str):
         picked.append(s)
         # read whole, as `capture refile` would, with nothing shown as already filed
         c.execute("UPDATE filed SET upto = 0, bytes = 0, entries = '[]', path = ? WHERE session = ?", (str(dst), sid))
-    c.execute("UPDATE repo SET root = ? WHERE domain = ?", (str(clone), D))
+    c.execute("UPDATE repo SET root = ? WHERE domain = ?", (str(clone), _area()))
     c.commit()
     c.close()
     lines = {}  # a link is a line of the links file, `<file>:<n>`; every other write is a file of its own
@@ -299,15 +307,15 @@ def freeze(pack: str):
     commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     m = {"commit": commit, "record": clone.name, "sets": sets, "today": date.today().isoformat(), "frozen": datetime.now().astimezone().isoformat(timespec="seconds"),
          "sessions": picked}
-    (GATE / "manifest.json").write_text(json.dumps(m, indent=1))
+    (_gate() / "manifest.json").write_text(json.dumps(m, indent=1))
     with tempfile.TemporaryDirectory(prefix="gate-") as work:  # the index re-read from the trimmed clone, as a run reads it
         from engram import cli
         from engram.sources import sections
         _world(Path(work), pack)
-        if " failed: " in (said := cli._ingest(D, sections)):  # else the gate would keep the untrimmed index
-            (GATE / "manifest.json").unlink()
+        if " failed: " in (said := cli._ingest(_area(), sections)):  # else the gate would keep the untrimmed index
+            (_gate() / "manifest.json").unlink()
             sys.exit(f"the gate's index wasn't re-read from the trimmed clone, so it isn't frozen: {said}")
-        src, dst = sqlite3.connect(index_path(D)), sqlite3.connect(data / f"{D}.sqlite")
+        src, dst = sqlite3.connect(index_path(_area())), sqlite3.connect(data / f"{_area()}.sqlite")
         src.backup(dst)
         src.close(), dst.close()
     print(f"frozen at {commit[:12]}: {len(picked)} sessions, {sum(s['filed_before'] > 0 for s in picked)} that filed something, "
@@ -317,7 +325,7 @@ def freeze(pack: str):
 def record(pack: str):
     """The real filer, once, over the fixed sessions: each raw reply saved, nothing filed."""
     from engram import capture
-    out = GATE / "replies"
+    out = _gate() / "replies"
     if out.exists():
         sys.exit(f"{out} already holds the recorded replies")
     with tempfile.TemporaryDirectory(prefix="gate-") as work:
@@ -334,7 +342,7 @@ def record(pack: str):
                     return reply, cost
                 return ask
             try:
-                capture.file_session(D, _record(), _session_path(s), dry_run=True,
+                capture.file_session(_area(), _record(), _session_path(s), dry_run=True,
                                      ask=saving("facts", capture._ask), ask_verify=saving("verify", capture._ask_verify),
                                      ask_structure=saving("structure", capture._ask_structure))
                 error = None
@@ -345,7 +353,7 @@ def record(pack: str):
             usd += sum(r["usd"] for r in got)
             print(f"{s['id'][:8]}: {len(got)} calls{', ' + error if error else ''}")
         m["recorded"] = {"calls": calls, "usd": round(usd, 4), "at": datetime.now().astimezone().isoformat(timespec="seconds")}
-        (GATE / "manifest.json").write_text(json.dumps(m, indent=1))
+        (_gate() / "manifest.json").write_text(json.dumps(m, indent=1))
         print(f"{calls} model calls, ${usd:.2f}")
 
 
@@ -355,14 +363,14 @@ def measure16(qs: list[dict]) -> dict:
     import statistics
     from engram import evalset, search, timeline
     qs = evalset.live(qs)
-    pairs, pic, nrows = evalset.same_records(D), evalset.picture(D), evalset.now_rows(D)
-    syms = timeline.names(D)["symptoms"]
-    chains = {s: evalset.timeline_refs([r for r in timeline.chain(D, s)[1] if r.get("_ref")]) for s in syms}
+    pairs, pic, nrows = evalset.same_records(_area()), evalset.picture(_area()), evalset.now_rows(_area())
+    syms = timeline.names(_area())["symptoms"]
+    chains = {s: evalset.timeline_refs([r for r in timeline.chain(_area(), s)[1] if r.get("_ref")]) for s in syms}
     o = {"frame": {}, "facts": {}, "new": {}, "wax": {}, "tokens": []}
     for q in qs:
         if q.get("kind") == "lookup" or not q.get("links"):
             continue
-        h, rows = timeline.chain(D, [], q["question"])
+        h, rows = timeline.chain(_area(), [], q["question"])
         own = evalset.own_source(q).replace("sessions:", "session:")
         rows = [r for r in rows if own == "" or not r.get("_ref", "").startswith(own)]
         refs = evalset.timeline_refs(rows)
@@ -370,10 +378,10 @@ def measure16(qs: list[dict]) -> dict:
         o["tokens"].append(len(timeline.render(h, rows, "tsv")) // 4)
     for q in [q for q in qs if q.get("kind") == "lookup"]:
         refs = []
-        for hh in search.search(q["question"], [D], limit=5):
+        for hh in search.search(q["question"], [_area()], limit=5):
             refs += evalset.result_refs(hh)
         o["facts"][q["id"]] = bool(evalset.hit(q["expect"], refs))
-        o["new"][q["id"]] = evalset.fact_in_hand(q, *evalset.hand(D, q["question"], pic), pairs, nrows)
+        o["new"][q["id"]] = evalset.fact_in_hand(q, *evalset.hand(_area(), q["question"], pic), pairs, nrows)
     for q in [q for q in qs if q.get("waxing")]:
         best = max(syms, key=lambda s: sum(evalset.hit([e], chains[s]) for e in q["expect"]))
         o["wax"][q["id"]] = [bool(evalset.hit([e], chains[best])) for e in q["expect"]]
@@ -491,7 +499,7 @@ def probes(work: Path, m: dict) -> dict:
             asked.append(f"{kind}:{sha(prompt)}")
             return json.dumps(reply), 0.0
         return ask
-    res = capture.file_session(D, repo, path, dry_run=True, ask=fixed("facts", facts),
+    res = capture.file_session(_area(), repo, path, dry_run=True, ask=fixed("facts", facts),
                                ask_verify=fixed("verify", {"repeats": []}), ask_structure=fixed("structure", structural))
     out["synthetic"] = {"prompts": sha(asked), "asks": len(asked), "would_file": sha(res["would_file"]),
                         "dropped": sha(res["dropped"]), "kept": sha(res["kept"]),
@@ -504,11 +512,11 @@ def shown(qs: list[dict]) -> dict:
     """Every question's search as `engram search` prints it, and every timeline whole: each chain by name, and each
     question's own."""
     from engram import cli, search, timeline
-    out = {"search": sha([cli.render(search.search(q["question"], [D], limit=5)) for q in qs])}
-    have = timeline.names(D)
-    out["timeline"] = {kind: sha([timeline.render(*timeline.chain(D, n), "tsv") for n in names])
+    out = {"search": sha([cli.render(search.search(q["question"], [_area()], limit=5)) for q in qs])}
+    have = timeline.names(_area())
+    out["timeline"] = {kind: sha([timeline.render(*timeline.chain(_area(), n), "tsv") for n in names])
                        for kind, names in sorted(have.items())}
-    out["timeline"]["questions"] = sha([timeline.render(*timeline.chain(D, [], q["question"]), "tsv") for q in qs])
+    out["timeline"]["questions"] = sha([timeline.render(*timeline.chain(_area(), [], q["question"]), "tsv") for q in qs])
     return out
 
 
@@ -520,23 +528,23 @@ def run(out: Path, pack: str = ""):
         m = _world(Path(work), pack)
         _no_models()
         result = {"pack_tree": m.get("pack_tree"),
-                  "meta": {"gate": str(GATE), "code": str(Path(capture.__file__).parent), "pack": pack, "commit": m["commit"],
+                  "meta": {"gate": str(_gate()), "code": str(Path(capture.__file__).parent), "pack": pack, "commit": m["commit"],
                            "today": m["today"], "at": datetime.now().astimezone().isoformat(timespec="seconds")}}
         result["filer"] = {}  # first, on the frozen index the replies were recorded against
         for s in m["sessions"]:
-            rec = GATE / "replies" / f"{s['id']}.json"
+            rec = _gate() / "replies" / f"{s['id']}.json"
             rep = Replies(json.loads(rec.read_text()) if rec.exists() else [])
             try:
-                res = capture.file_session(D, _record(), _session_path(s), dry_run=True,
+                res = capture.file_session(_area(), _record(), _session_path(s), dry_run=True,
                                            ask=rep.ask("facts"), ask_verify=rep.ask("verify"), ask_structure=rep.ask("structure"))
                 result["filer"][s["id"][:8]] = filer_result(res, rep)
             except Exception as e:
                 result["filer"][s["id"][:8]] = {"error": type(e).__name__, "prompts": sha(rep.prompts)}
-        cli._ingest(D, sections)  # then the record re-read whole by this code, as the hourly job and `engram ingest` do
-        result["index"] = index_hash(index_path(D))
+        cli._ingest(_area(), sections)  # then the record re-read whole by this code, as the hourly job and `engram ingest` do
+        result["index"] = index_hash(index_path(_area()))
         result["direct"] = {}
         for f in _sets():
-            rows = evalset.run_direct(evalset.live(evalset.load(Path(work) / "data/eval" / f)["q"]), D)
+            rows = evalset.run_direct(evalset.live(evalset.load(Path(work) / "data/eval" / f)["q"]), _area())
             result["direct"][f] = {**evalset.summarize(rows), "rows": sha(rows)}
         result["measure16"] = measure16(evalset.load(Path(work) / "data/eval" / _sets()[-1])["q"])
         qs = [q for f in _sets() for q in evalset.live(evalset.load(Path(work) / "data/eval" / f)["q"])]
@@ -554,9 +562,9 @@ def run(out: Path, pack: str = ""):
 def check_pin(result: dict) -> str | None:
     """Why the box's pin for the area isn't the pack this run measured, or None: its pack's tree must be the gated one."""
     from engram import config, pack
-    d = config.load().get(D)
+    d = config.load().get(_area())
     if not d or not d.repo or not pack.SHA.match(d.pack):
-        return f"the box's config pins no {D or 'gated'} pack commit"
+        return f"the box's config pins no {_area() or 'gated'} pack commit"
     if not result.get("pack_tree"):
         return "this run measured no pinned pack (run it with --pack <repo>@<commit>)"
     have = pack.tree(d.repo, d.pack)
@@ -567,7 +575,7 @@ def main(argv: list[str]):
     if os.environ.get("PYTHONHASHSEED") != "0":  # set order reaches prompts and ranking ties: pin it
         os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, "PYTHONHASHSEED": "0"})
     cmd = argv[0] if argv else ""
-    if cmd in ("freeze", "record", "run", "check-pin") and not D:
+    if cmd in ("freeze", "record", "run", "check-pin") and not _area():
         sys.exit("no gate set: name the area in the config's [review] gate")
     if cmd in ("freeze", "record") and (len(argv) != 3 or argv[1] != "--pack"):
         sys.exit(__doc__)

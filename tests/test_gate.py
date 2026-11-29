@@ -1,6 +1,9 @@
 import importlib.util
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,6 +15,21 @@ from engram import capture
 spec = importlib.util.spec_from_file_location("gate", Path(__file__).parent.parent / "bench/gate.py")
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+
+
+@pytest.mark.fast
+def test_importing_the_gate_makes_no_data_folder_and_reads_no_config(tmp_path):
+    """Collecting the tests imports the gate before any fixture points engram away from the box, so the import alone
+    must leave the box as it was: no data folder made, the config unread (here it doesn't parse)."""
+    home = tmp_path / "home"
+    (home / ".config/engram").mkdir(parents=True)
+    (home / ".config/engram/config.toml").write_text("not toml [\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ENGRAM_", "XDG_"))} | {"HOME": str(home)}
+    load = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('gate', sys.argv[1]); "
+            "s.loader.exec_module(importlib.util.module_from_spec(s))")
+    subprocess.run([sys.executable, "-c", load, spec.origin], env=env, check=True)
+    assert sorted(p.relative_to(home).as_posix() for p in home.rglob("*")) == [".config", ".config/engram",
+                                                                                ".config/engram/config.toml"]
 
 
 @pytest.mark.fast

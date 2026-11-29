@@ -35,13 +35,14 @@ SCHEDULE = [{"Weekday": 6, "Hour": 4, "Minute": 0}, {"Weekday": 0, "Hour": 9, "M
             {"Weekday": 1, "Hour": 19, "Minute": 30}]
 ALLOW = ("The weekly refinement pass: editing files in the repo it was given and in its own worktrees, running that "
          "repo's checks, committing on a refinement branch, running `engram refine review` and `engram refine land` on it, "
-         "which merge and push it when a review passed it, and pushing its specs, when the rules section of the repo's "
-         ".engram/README.md allows it.")
+         "which lands it on the repo's default branch when a review passed it, through a pull request where the repo has "
+         "a host for one, and pushing its specs, when the rules section of the repo's .engram/README.md allows it.")
 # what the pass may not change in engram's own repo: denied to its edits here, refused at commit by engram's pre-commit
+# and at landing
 OFF_LIMITS = ("bench/gate.py", "skills/engram-refine/**", ".githooks/**", "src/engram/landing.py")
 # how a pass could stop short or land past the review: waiting needs something to wake it, and a pass ends with its turn
 NO_WAITING = ("Monitor", "ScheduleWakeup")
-NO_LANDING = ("Bash(git merge *)", "Bash(git -C * merge *)")
+NO_LANDING = ("Bash(git merge *)", "Bash(git -C * merge *)", "Bash(gh pr merge *)")
 REVIEW_TIMEOUT = 1800  # seconds one review may run; a pass's Bash calls wait this long and a little more
 
 
@@ -424,8 +425,19 @@ def _approved(repo: Path) -> list[Path]:
     return out
 
 
-def _head(repo: Path) -> str:
-    return subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+def _tips(repo: Path) -> list[str]:
+    """Where landed work shows in a repo: the branch its checkout has open, where the filer commits, and its remote's
+    default branch as last fetched (`origin/HEAD`), where `engram refine land` lands."""
+    remote = subprocess.run(["git", "-C", str(repo), "rev-parse", "-q", "--verify", "refs/remotes/origin/HEAD"],
+                            capture_output=True).returncode == 0
+    return ["HEAD", *(["refs/remotes/origin/HEAD"] if remote else [])]
+
+
+def _head(repo: Path) -> list[str]:
+    """Each of the repo's tips as a pass starts, its remote's fetched first (offline, the last fetch stands), so what
+    others landed before it isn't held against it."""
+    subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin"], capture_output=True)
+    return subprocess.run(["git", "-C", str(repo), "rev-parse", *_tips(repo)], capture_output=True, text=True).stdout.split()
 
 
 def _branches(repo: Path) -> list[str]:
@@ -433,27 +445,28 @@ def _branches(repo: Path) -> list[str]:
                           capture_output=True, text=True).stdout.split()
 
 
-def _unfinished(repo: Path, approved: list[Path], head: str) -> list[str]:
+def _unfinished(repo: Path, approved: list[Path], head: list[str]) -> list[str]:
     """What a pass that says it's fine left undone, read from the repo rather than taken from its word: an approved spec
     it neither built nor marked blocked, a refinement branch still standing (work that never landed), and a change that
-    reached the default branch with no reviewed landing."""
+    reached the checkout's branch or the default branch with no reviewed landing."""
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True).stdout.split()
     title = lambda p: next((l[2:] for l in p.read_text().splitlines() if l.startswith("# ")), p.stem)
     still = set(_approved(repo))
     out = [f"approved and not built: {title(p)}" for p in approved if p in still]
     out += [f"work left unlanded on {b}" for b in _branches(repo)]
     reviewed = {c for r in reviews() for c in r.get("landed", [])}
-    if unreviewed := [c for c in git("log", f"--grep=^{TRAILER}: ", "--format=%H", f"{head}..HEAD") if c not in reviewed]:
+    if unreviewed := [c for c in git("log", f"--grep=^{TRAILER}: ", "--format=%H", *_tips(repo), "--not", *head)
+                      if c not in reviewed]:
         out.append("landed with no review: " + ", ".join(c[:8] for c in unreviewed))
     return out
 
 
 def _landed(repo: Path) -> list[tuple[str, str, str]]:
-    """(commit, day, line) for each commit on the repo's branch whose message has a `Refinement:` line and that no later
+    """(commit, day, line) for each commit on the repo's tips whose message has a `Refinement:` line and that no later
     commit reverts, oldest first. The line is read wherever it sits in the message: a blank line before Claude's
     co-author line takes it out of git's trailer block."""
     log = subprocess.run(["git", "-C", str(repo), "log", "--reverse", f"--grep=^{TRAILER}: ", f"--grep={REVERTS}",
-                          "--format=%H %as%n%B%x00"], capture_output=True, text=True).stdout
+                          "--format=%H %as%n%B%x00", *_tips(repo)], capture_output=True, text=True).stdout
     out, reverters = [], {}
     for c in log.split("\0"):
         head, _, body = c.strip().partition("\n")

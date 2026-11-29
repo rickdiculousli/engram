@@ -44,24 +44,24 @@ Cut the dates, history notes and stale numbers you find in docs agents read as i
 
 ## Land (mode=land)
 
-One change per branch, in a worktree outside the repo:
+One change per branch, in a worktree outside the repo, from the remote's default branch (never the branch the checkout has open):
 
 ```sh
 W="<worktrees>/<repo-name>-<slug>"
-B=$(git -C <repo> symbolic-ref --short HEAD)
-git -C <repo> worktree add -b refinement/<yyyy-mm-dd>-<slug> "$W" "$B"
+git -C <repo> fetch -q origin && git -C <repo> remote set-head origin --auto
+git -C <repo> worktree add -b refinement/<yyyy-mm-dd>-<slug> "$W" origin/HEAD
 ```
 
-A worktree of this repo already in `<worktrees>` is an earlier pass's unlanded work: finish it if it still holds, otherwise remove it and its branch. A worktree has no `.venv`: make its own with `uv sync`. Never link the checkout's: a linked `.venv` gets committed, and once wiped the live one. Make the change, and end its commit message with the trailer `Refinement: <what changed for the user, one line, plain words>`; for a change they wouldn't see, write `Refinement: none: <what changed, one line>`, which stays off their page. Run the repo's checks in `$W`, commit under the repo's commit rules, then:
+A worktree of this repo already in `<worktrees>` is an earlier pass's unlanded work: finish it if it still holds, otherwise remove it and its branch. A worktree has no `.venv`: make its own with `uv sync`. Never link the checkout's: a linked `.venv` gets committed, and once wiped the live one. Make the change, and end its commit message with the trailer `Refinement: <what changed for the user, one line, plain words>`; for a change they wouldn't see, write `Refinement: none: <what changed, one line>`, which stays off their page. Run the repo's checks in `$W`, commit under the repo's commit rules as one commit (amend it, never add a second), then:
 
 ```sh
 engram refine review "$W"   # with --spec <repo>/.engram/specs/<its file> when it builds an approved spec
-engram refine land "$W"     # when the review passed: merges, pushes, removes the worktree and branch
+engram refine land "$W"     # when the review passed: runs the repo's full test set, lands it, removes the worktree and branch
 ```
 
-Every change, however small, lands only this way. The review is a fresh reviewer that sees the committed diff and the repo's rules, never your reasoning, so don't try to brief it.
+`land` puts the one commit on the default branch through a pull request that merges itself where the repo is on GitHub, and otherwise pushes it there. Every change, however small, lands only this way: never merge a pull request or push the default branch yourself. The review is a fresh reviewer that sees the committed diff and the repo's rules, never your reasoning, so don't try to brief it.
 
-When it objects, the change is yours to judge. If the fault is fixable at its root cause (the first place the system went wrong, not a guard where it surfaced, and everywhere else the same fault sits), amend the commit and review once more; that second review has to pass it. Otherwise, or on a second objection, a failed check, or a branch that won't fast-forward after one rebase, drop the change and write it as a spec with the findings as its evidence, removing the worktree and branch. An approved spec's build goes the same way, except that the spec stays `approved` with `blocked:`.
+When it objects, the change is yours to judge. If the fault is fixable at its root cause (the first place the system went wrong, not a guard where it surfaced, and everywhere else the same fault sits), amend the commit and review once more; that second review has to pass it. Otherwise, or on a second objection, a failed check (`land`'s test run included), or a branch that won't fast-forward after one rebase on `origin/HEAD`, drop the change and write it as a spec with the findings as its evidence, removing the worktree and branch. An approved spec's build goes the same way, except that the spec stays `approved` with `blocked:`.
 
 ## Spec
 

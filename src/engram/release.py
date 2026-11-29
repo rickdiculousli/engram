@@ -41,9 +41,10 @@ def _gate(code: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def _tests(code: Path) -> subprocess.CompletedProcess:
-    """Every test of the code under release, in its own checkout: the pre-commit runs only the fast ones."""
-    return subprocess.run(["uv", "run", "--quiet", "pytest", "-q", "-p", "no:cacheprovider"], cwd=code, capture_output=True,
-                          text=True)
+    """Every test of the code under release, in its own checkout, as a landing runs them: the pre-commit runs only the
+    fast ones."""
+    from engram import landing
+    return subprocess.run(landing.TESTS, cwd=code, capture_output=True, text=True)
 
 
 def _log(tag: str) -> None:

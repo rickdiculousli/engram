@@ -1,6 +1,8 @@
 """A pass's change lands only through a fresh review, and a pass that stopped short reads as failed."""
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -87,7 +89,10 @@ def test_a_fix_after_the_pass_needs_its_own_review_and_a_clean_rebase_doesnt(rep
     (repo / "b.txt").write_text("elsewhere\n")
     git(repo, "add", "b.txt")
     git(repo, "commit", "-qm", "the branch moved")
-    git(w, "rebase", "-q", "main")
+    git(repo, "push", "-q", "origin", "main")
+    with pytest.raises(SystemExit, match="won't fast-forward; rebase it once on origin/main"):
+        landing.land(w)
+    git(w, "rebase", "-q", "origin/main")
     assert "landed" in landing.land(w)
     w = change(repo, "more", {"c.txt": "c\n"})
     assert landing.review(w, runner=reviewer(PASS)[0])[0]
@@ -158,6 +163,7 @@ def spec(repo, status="approved", extra=""):
     p.write_text(f"---\nstatus: {status}\n{extra}---\n# The idea in plain words\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "the spec")
+    git(repo, "push", "-q", "origin", "main")
     return p
 
 
@@ -279,19 +285,19 @@ def test_a_running_pass_counts_at_its_cap_so_the_week_never_passes_its_own(repo,
     assert refine.spent(refine.week()) == 13.25
 
 
-def test_a_push_that_fails_leaves_it_landed_for_the_next_push(repo):
+def test_a_push_the_remote_refuses_lands_nothing_and_the_worktree_lands_once_it_takes_it(repo):
     w = change(repo)
     assert landing.review(w, runner=reviewer(PASS)[0])[0]
-    url = git(repo, "remote", "get-url", "origin").strip()
-    git(repo, "remote", "set-url", "origin", str(repo.parent / "gone.git"))
-    with pytest.raises(SystemExit, match="push failed"):
+    remote = repo.parent / "origin.git"
+    hook = remote / "hooks/pre-receive"
+    hook.write_text("#!/bin/sh\necho the remote is read-only today >&2\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(SystemExit, match="push of refinement/2026-01-01-tidy to main failed, so nothing landed"):
         landing.land(w)
-    assert (repo / "a.txt").read_text() == "two\n" and not w.exists()
-    assert refine._unfinished(repo, [], git(repo, "rev-parse", "HEAD~1").strip()) == []
-    git(repo, "remote", "set-url", "origin", url)
-    next_one = change(repo, "next", {"n.txt": "n\n"})
-    assert landing.review(next_one, runner=reviewer(PASS)[0])[0] and "landed" in landing.land(next_one)
-    assert git(repo, "rev-parse", "origin/main") == git(repo, "rev-parse", "main")  # the next push carried it
+    assert (repo / "a.txt").read_text() == "one\n" and w.exists() and "landed" not in json.dumps(refine.reviews())
+    hook.unlink()
+    assert "landed" in landing.land(w)
+    assert git(repo, "rev-parse", "origin/main") == git(repo, "rev-parse", "main") and (repo / "a.txt").read_text() == "two\n"
 
 
 def test_under_a_pass_the_ledger_and_reviews_are_the_real_folders(repo, monkeypatch, tmp_path):
@@ -304,16 +310,17 @@ def test_under_a_pass_the_ledger_and_reviews_are_the_real_folders(repo, monkeypa
     assert not refine.reviews()
 
 
-def test_a_merge_that_cant_apply_leaves_nothing_done(repo):
+def test_a_landing_never_writes_over_the_owners_edits_in_the_checkout(repo):
     w = change(repo)
     assert landing.review(w, runner=reviewer(PASS)[0])[0]
     (repo / "a.txt").write_text("the owner is editing this\n")
-    with pytest.raises(SystemExit, match="merge"):
-        landing.land(w)
-    assert git(repo, "rev-parse", "origin/main") == git(repo, "rev-parse", "main") and w.exists()
-    assert (repo / "a.txt").read_text() == "the owner is editing this\n"
+    said = landing.land(w)
+    assert said.startswith("landed") and "pull it once they're in" in said
+    assert (repo / "a.txt").read_text() == "the owner is editing this\n"  # their edit stands
+    assert git(repo, "rev-parse", "main") != git(repo, "rev-parse", "origin/main")  # the change is on the remote's main
     git(repo, "checkout", "a.txt")
-    assert "landed" in landing.land(w)
+    git(repo, "merge", "-q", "--ff-only", "origin/main")
+    assert (repo / "a.txt").read_text() == "two\n"
 
 def test_a_diff_that_isnt_utf8_is_reviewed_and_lands(repo):
     w = repo.parent / "wt-latin"
@@ -333,3 +340,140 @@ def test_apply_has_one_route_the_reviewed_build_and_the_weeks_pass_still_builds_
     assert "mode=approved" not in (Path(__file__).parents[1] / refine.SKILL).read_text()
     spec(repo)  # the pass builds it in its usual mode, and fails if it leaves it unbuilt (the test above)
     assert "mode=land" in refine.run(show=True)[0]
+
+
+FAKE_GH = r'''#!{python}
+"""A stand-in `gh` for one GitHub repo, kept in the bare repo FAKE_GH_REMOTE: pull requests open on a pushed branch and
+merge by rebase, as GitHub does, onto a new commit id."""
+import json, os, subprocess, sys
+remote, log = os.environ["FAKE_GH_REMOTE"], os.environ["FAKE_GH_LOG"]
+state = os.path.join(remote, "prs.json")
+prs = json.load(open(state)) if os.path.exists(state) else []
+a = sys.argv[1:]
+with open(log, "a") as f:
+    f.write(json.dumps(a) + "\n")
+git = lambda *g, **kw: subprocess.run(["git", "--git-dir", remote, *g], capture_output=True, text=True, check=True, **kw).stdout.strip()
+arg = lambda name: a[a.index(name) + 1]
+if a[:2] == ["pr", "list"]:
+    print(json.dumps([{{"url": p["url"]}} for p in prs if p["head"] == arg("--head") and p["state"] == "OPEN"]))
+elif a[:2] == ["pr", "create"]:
+    git("rev-parse", "--verify", "refs/heads/" + arg("--head"))  # GitHub opens one only on a pushed branch
+    prs.append({{"url": f"https://github.com/{{arg('-R')}}/pull/{{len(prs) + 1}}", "base": arg("--base"), "head": arg("--head"),
+                "title": arg("--title"), "body": arg("--body"), "state": "OPEN"}})
+    print(prs[-1]["url"])
+elif a[:2] == ["pr", "merge"]:
+    p = next(p for p in prs if p["url"] == a[2])
+    head = git("rev-parse", "refs/heads/" + p["head"])
+    if "--rebase" not in a or head != arg("--match-head-commit"):
+        sys.exit("merge refused")
+    author = git("log", "-1", "--format=%an%n%ae%n%aI", head).split("\n")
+    env = {{**os.environ, "GIT_AUTHOR_NAME": author[0], "GIT_AUTHOR_EMAIL": author[1], "GIT_AUTHOR_DATE": author[2],
+           "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.com"}}
+    new = git("commit-tree", head + "^{{tree}}", "-p", git("rev-parse", "refs/heads/" + p["base"]),
+              "-m", git("log", "-1", "--format=%B", head), env=env)
+    git("update-ref", "refs/heads/" + p["base"], new)
+    p.update(state="MERGED", oid=new)
+elif a[:2] == ["pr", "view"]:
+    p = next(p for p in prs if p["url"] == a[2])
+    print(json.dumps({{"state": p["state"], "mergeCommit": {{"oid": p["oid"]}} if p.get("oid") else None}}))
+else:
+    sys.exit(f"fake gh: {{a}}")
+json.dump(prs, open(state, "w"))
+'''
+
+
+@pytest.fixture
+def hosted(repo, monkeypatch):
+    """The repo's remote is a GitHub repo, which git reaches as the local bare repo and `gh` answers for."""
+    remote, url = repo.parent / "origin.git", "https://github.com/someone/notes.git"
+    git(repo, "remote", "set-url", "origin", url)
+    git(repo, "config", f"url.{remote}.insteadOf", url)
+    bin_ = repo.parent / "bin"
+    bin_.mkdir()
+    (bin_ / "gh").write_text(FAKE_GH.format(python=sys.executable))
+    (bin_ / "gh").chmod(0o755)
+    log = repo.parent / "gh.jsonl"
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_GH_REMOTE", str(remote))
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    return {"repo": repo, "remote": remote, "calls": lambda: [json.loads(l) for l in log.read_text().splitlines()]}
+
+
+def test_a_change_lands_as_one_reviewed_commit_on_the_default_branch_through_a_pull_request(hosted):
+    repo, remote = hosted["repo"], hosted["remote"]
+    git(repo, "checkout", "-q", "-b", "drafts")  # the owner has another branch open
+    (repo / "draft.txt").write_text("mine\n")
+    git(repo, "add", "draft.txt")
+    git(repo, "commit", "-qm", "a draft")
+    drafts, before = git(repo, "rev-parse", "drafts").strip(), git(remote, "rev-parse", "main").strip()
+    head = refine._head(repo)
+    w = change(repo)
+    assert landing.review(w, runner=reviewer(PASS)[0])[0]
+    said = landing.land(w)
+    landed = git(remote, "rev-list", f"{before}..main").split()
+    assert said == "landed refinement/2026-01-01-tidy on main through https://github.com/someone/notes/pull/1"
+    assert len(landed) == 1 and "+two" in git(remote, "show", landed[0])  # one commit, the reviewed diff
+    assert "Refinement: the line the owner reads" in git(remote, "log", "-1", "--format=%B", landed[0])
+    create = next(c for c in hosted["calls"]() if c[:2] == ["pr", "create"])
+    assert create[create.index("--base") + 1] == "main" and create[create.index("-R") + 1] == "someone/notes"
+    assert [c[:2] for c in hosted["calls"]()][-2:] == [["pr", "merge"], ["pr", "view"]]
+    assert git(repo, "rev-parse", "drafts").strip() == drafts and (repo / "a.txt").read_text() == "one\n"
+    assert not git(remote, "branch", "--list", "refinement/*") and not git(repo, "branch", "--list", "refinement/*")
+    assert refine._unfinished(repo, [], head) == []  # what merged is logged as the reviewed landing
+    assert [line for _, _, line in refine._landed(repo)] == ["the line the owner reads"]  # read from the remote's main
+
+
+def test_with_no_host_the_reviewed_branch_lands_on_the_remotes_default_branch_not_the_open_one(repo):
+    remote = repo.parent / "origin.git"
+    git(repo, "push", "-q", "origin", "main:trunk")
+    subprocess.run(["git", "--git-dir", str(remote), "symbolic-ref", "HEAD", "refs/heads/trunk"], check=True)
+    w = repo.parent / "wt-trunk"
+    git(repo, "fetch", "-q", "origin")
+    git(repo, "worktree", "add", "-q", "-b", "refinement/2026-01-01-trunk", str(w), "origin/trunk")
+    (w / "a.txt").write_text("two\n")
+    git(w, "commit", "-qam", "trunk\n\nRefinement: the line the owner reads")
+    assert landing.review(w, runner=reviewer(PASS)[0])[0]
+    assert landing.land(w) == "landed refinement/2026-01-01-trunk on trunk"
+    assert git(remote, "show", "trunk:a.txt") == "two\n" and git(remote, "show", "main:a.txt") == "one\n"
+    assert (repo / "a.txt").read_text() == "one\n"  # main, open here, isn't where it lands
+
+
+def test_a_branch_of_two_commits_is_refused_before_a_review_is_paid_for(repo):
+    w = change(repo)
+    (w / "b.txt").write_text("b\n")
+    git(w, "add", "b.txt")
+    git(w, "commit", "-qm", "and another")
+    run, calls = reviewer(PASS)
+    for step in (lambda: landing.review(w, runner=run), lambda: landing.land(w)):
+        with pytest.raises(SystemExit, match="has 2 commits; a change lands as one"):
+            step()
+    assert not calls and git(repo, "rev-parse", "origin/main") == git(repo, "rev-parse", "main")
+
+
+def test_the_pass_cant_land_a_path_off_its_limits_and_a_session_building_a_spec_can(repo, monkeypatch):
+    files = {"src/engram/landing.py": "x = 1\n"}
+    monkeypatch.setenv("ENGRAM_REFINE", str(refine._dir()))
+    w = change(repo, "fence", files)
+    with pytest.raises(SystemExit, match="the weekly pass may not change src/engram/landing.py"):
+        landing.review(w, runner=reviewer(PASS)[0])
+    monkeypatch.delenv("ENGRAM_REFINE")
+    assert landing.review(w, runner=reviewer(PASS)[0])[0] and "landed" in landing.land(w)
+
+
+def test_the_repos_full_test_set_runs_in_the_worktree_before_it_lands(repo, monkeypatch):
+    bin_, ran = repo.parent / "uv-bin", repo.parent / "uv-ran"
+    bin_.mkdir()
+    (bin_ / "uv").write_text(f'#!/bin/sh\necho "$PWD $* $(env | grep -c ^ENGRAM_)" >> {ran}\n'
+                             '[ -e fail ] && { echo "FAILED tests/test_x.py::test_y"; exit 1; }\nexit 0\n')
+    (bin_ / "uv").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    w = change(repo, "tested", {"pyproject.toml": "[project]\nname = 'x'\n", "tests/test_x.py": "", "fail": ""})
+    assert landing.review(w, runner=reviewer(PASS)[0])[0]
+    with pytest.raises(SystemExit, match="the tests fail on refinement/2026-01-01-tested; nothing landed\nFAILED tests/test_x"):
+        landing.land(w)
+    assert git(repo, "rev-parse", "origin/main") == git(repo, "rev-parse", "main") and w.exists()
+    assert ran.read_text() == f"{w} run --quiet python -m pytest -q -p no:cacheprovider 0\n"  # no ENGRAM_ setting reaches it
+    git(w, "rm", "-q", "fail")
+    git(w, "commit", "-q", "--amend", "--no-edit")
+    assert landing.review(w, runner=reviewer(PASS)[0])[0] and "landed" in landing.land(w)
+    assert len(ran.read_text().splitlines()) == 2

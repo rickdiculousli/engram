@@ -68,7 +68,7 @@ engram reviews its own value ([technical](technical.md#the-value-review)). It's 
 How the pass behaves is each repo's rules section of `.engram/README.md` and `skills/engram-refine/SKILL.md` ([technical](technical.md#the-weekly-refinement)). The config's `[refine]` sets `repo` (engram's own, required), `weekly_cap` and `pass_cap` in dollars, `hours` (how long one pass may run, 4 by default), `model` and `permission_mode`.
 - `engram refine run --print` prints each pass's command and spends nothing; `--repo <name>` runs one repo even if it passed this week; `--dry-run <dir>` has each pass write its plan there and land nothing.
 - `engram refine install` writes and loads `engram.refine`; running it again changes nothing.
-- `engram refine review <worktree>` and `engram refine land <worktree>` are the only way a change lands, from the pass or from a session building a spec the owner said "apply" to: a fresh reviewer's verdict, and landing what it passed.
+- `engram refine review <worktree>` and `engram refine land <worktree>` are the only way a change lands, from the pass or from a session building a spec the owner said "apply" to: a fresh reviewer's verdict, and landing what it passed as one commit on the repo's default branch, once the repo's full test set passes, through a pull request where the remote is on GitHub (`gh` signed in on the box) and pushed there otherwise.
 - Each pass's and sweep's run (`refine/ledger.jsonl`), each pass's report (`refine/runs/<week>/`), each review and landing (`refine/reviews.jsonl`) and the job's log are in the data folder's `refine/`; what each cost is in its spend ledger, `spend.sqlite`.
 
 ## Health

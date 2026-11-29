@@ -49,7 +49,7 @@ def test_the_pass_serves_engram_then_each_domain_and_skips_a_paused_one(served):
                 "Edit(**/bench/gate.py)", "Write(**/bench/gate.py)", "Edit(**/skills/engram-refine/**)",
                 "Write(**/skills/engram-refine/**)", "Edit(**/.githooks/**)", "Write(**/.githooks/**)",
                 "Edit(**/src/engram/landing.py)", "Write(**/src/engram/landing.py)", "Monitor", "ScheduleWakeup",
-                "Bash(git merge *)", "Bash(git -C * merge *)"]}}),
+                "Bash(git merge *)", "Bash(git -C * merge *)", "Bash(gh pr merge *)"]}}),
             "--add-dir", f"{served['own']}/skills/engram-refine", "--add-dir", str(repo), "--add-dir", str(work)]
     assert not (served["data"] / "refine/ledger.jsonl").exists()
 

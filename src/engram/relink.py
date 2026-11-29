@@ -557,7 +557,7 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
     have |= {(x["from"], x["to"], rel) for x in state["pending"] + state["confirmed"] for rel in held_as(x["rel"])}
     area = st.config.domain.name
     inputs = lambda rs: {f"{area} {i}": sig(t) for i, _, t in rs}  # records in `parking`, on their text
-    aside = parking.held(LINKING, inputs(recs)) if path else set()  # a look-back reads what it's asked
+    aside = parking.held(LINKING, inputs(recs), every=f"{area} ") if path else set()  # a look-back reads what it's asked
     recs_ = [r for r in recs if f"{area} {r[0]}" not in aside]
     unread = [r for r in recs_ if state["read"].get(r[0]) != sig(r[2])]
     unread_added = [r for r in recs_ if added and state["read"].get(r[0]) == sig(r[2]) and adding["read"].get(r[0]) != sig(r[2])]

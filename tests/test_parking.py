@@ -171,6 +171,22 @@ def test_a_sweep_batch_whose_reply_holds_no_json_is_read_twice_then_set_aside_an
     assert f"linking {D} {stuck}: Unreadable" in status()
 
 
+def test_a_record_the_linking_job_set_aside_leaves_the_line_once_it_is_deleted(inner, model, monkeypatch):
+    w = inner()
+    st = store.Store(w.repo)
+    with st.transaction() as tx:
+        stuck = tx.add({"title": "nobody likes me", "date": "2026-11-07", "kind": "observation", "about": [], "by": "sam",
+                        "domain": D}, "- Sam: “nobody likes me, I know it.”\n")
+    monkeypatch.setattr(relink, "SWEEP_BUDGET", 1)  # each record a batch of its own
+    model(lambda prompt, system: (PROSE if stuck.id in prompt else json.dumps({"links": []}))
+          if prompt.startswith(words(D, "sweep")) else json.dumps({"facts": []}))
+    runs(2, now=INNER_LATER, summaries=False)
+    assert f"linking {D} {stuck.id}" in status()
+    (w.repo / stuck.path).unlink()
+    runs(1, now=INNER_LATER, summaries=False)
+    assert "set aside" not in status()
+
+
 @pytest.mark.parametrize("reply,why", [(PROSE, "Unreadable: the reply held no JSON"),
                                        (json.dumps({"summaries": []}), "the reply left it out")])
 def test_a_record_summary_the_reply_never_gives_is_asked_for_twice_then_set_aside(world, model, reply, why):
@@ -183,6 +199,24 @@ def test_a_record_summary_the_reply_never_gives_is_asked_for_twice_then_set_asid
     runs(summaries=False)
     assert len(llm.calls(stage="record summaries")) == 2
     assert why in status() and not list(recsum._cache("medical").glob("*.json"))
+
+
+@pytest.mark.parametrize("change", ["shortened", "deleted"])
+def test_a_record_summary_set_aside_leaves_the_line_once_its_record_is_shortened_or_deleted(world, model, change):
+    st = store.Store(world["repo"])
+    with st.transaction() as tx:
+        e = tx.add({"title": "Knee, the long story", "date": "2026-10-01", "kind": "observation", "about": ["story/ankle"]},
+                   "- " + "The knee ached on the stairs and eased after icing. " * 20 + "\n")
+    hourly.ingest.record("medical")
+    model(lambda prompt, system: json.dumps({"summaries": []}) if prompt.startswith("Summarize each record below")
+          else json.dumps({"facts": []}))
+    runs(2, summaries=False)
+    assert "record summary medical" in status()
+    p = world["repo"] / e.path
+    p.unlink() if change == "deleted" else p.write_text(p.read_text().split("\n- ")[0] + "\n- The knee ached.\n")
+    hourly.ingest.record("medical")
+    runs(1, summaries=False)
+    assert "set aside" not in status()
 
 
 def test_a_structural_change_whose_reply_holds_no_json_files_the_session_and_pays_once(graph, model):

@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -722,29 +723,66 @@ def test_the_same_change_again_after_a_revert_is_new_on_the_page_and_put_straigh
     assert page_lines({"notes": repo}) == ["the line the owner reads"]  # a change the owner sees again
 
 
+def pick(repo, commit):
+    """The commit picked onto the owner's branch from before the landing; the copy's id."""
+    git(repo, "checkout", "-q", "drafts")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "a draft")
+    git(repo, "cherry-pick", commit)
+    picked = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "checkout", "-q", "main")
+    return picked
+
+
 @pytest.mark.parametrize("rewritten", [True, False])
+@pytest.mark.parametrize("copied", ["after the owner's rebase", "before it"])
 def test_a_copy_of_a_landing_merged_after_its_revert_is_unreviewed_whether_or_not_the_owners_rebase_rewrote_it(
-        repo, monkeypatch, rewritten):
+        repo, monkeypatch, rewritten, copied):
     monkeypatch.setattr(refine.sys, "platform", "linux")
     git(repo, "branch", "drafts")  # the owner's branch, from before the landing
     _, reviewed = ahead_and_landed(repo)
     assert page_lines({"notes": repo}) == ["the line the owner reads"]
+    picked = pick(repo, reviewed) if copied == "before it" else ""
     if rewritten:  # the remote moves, and the owner's reconcile rewrites the landing
         push_theirs(repo.parent / "origin.git")
+        if picked:  # the rewrite the newer of the two
+            monkeypatch.setenv("GIT_COMMITTER_DATE", f"@{int(time.time()) + 60} +0000")
         git(repo, "pull", "-q", "--rebase", "origin", "main")
+        monkeypatch.delenv("GIT_COMMITTER_DATE", raising=False)
         assert git(repo, "rev-parse", "main").strip() != reviewed
     git(repo, "push", "-q", "origin", "main")
     git(repo, "revert", "--no-edit", "main")  # the owner undoes it
     git(repo, "push", "-q", "origin", "main")
     monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
     head = refine._head(repo)
-    git(repo, "checkout", "-q", "drafts")  # the same commit picked onto the owner's branch, which is then merged
-    git(repo, "commit", "-q", "--allow-empty", "-m", "a draft")
-    git(repo, "cherry-pick", reviewed)
-    picked = git(repo, "rev-parse", "HEAD").strip()
-    git(repo, "checkout", "-q", "main")
-    git(repo, "merge", "-q", "--no-edit", "drafts")
+    picked = picked or pick(repo, reviewed)
+    git(repo, "merge", "-q", "--no-edit", "drafts")  # the copy merged
     git(repo, "push", "-q", "origin", "main")
+    assert refine._unfinished(repo, [], head) == [f"landed with no review: {picked[:8]}"]
+    assert page_lines({"notes": repo}) == ["the line the owner reads"]  # a change the owner sees again
+
+
+@pytest.mark.parametrize("rewritten", [True, False])
+def test_a_copy_of_a_landing_is_unreviewed_where_the_owners_rebase_rewrote_it_only_on_their_open_branch(
+        repo, monkeypatch, rewritten):
+    monkeypatch.setattr(refine.sys, "platform", "linux")
+    git(repo, "branch", "drafts")  # the owner's branch, from before the landing
+    _, reviewed = ahead_and_landed(repo)
+    assert page_lines({"notes": repo}) == ["the line the owner reads"]
+    git(repo, "checkout", "-q", "-b", "open")  # the owner's next branch, holding the landing
+    if rewritten:  # rewritten there alone: main keeps the landing's id
+        push_theirs(repo.parent / "origin.git")
+        git(repo, "pull", "-q", "--rebase", "origin", "main")
+        assert git(repo, "rev-parse", "open").strip() != reviewed
+    git(repo, "checkout", "-q", "main")
+    assert git(repo, "rev-parse", "main").strip() == reviewed
+    git(repo, "revert", "--no-edit", "main")  # the owner undoes it on main
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
+    head = refine._head(repo)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", f"@{int(time.time()) + 60} +0000")  # the copy the newer of the two
+    picked = pick(repo, reviewed)
+    git(repo, "merge", "-q", "--no-edit", "drafts")  # the copy merged into main
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    git(repo, "checkout", "-q", "open")
     assert refine._unfinished(repo, [], head) == [f"landed with no review: {picked[:8]}"]
     assert page_lines({"notes": repo}) == ["the line the owner reads"]  # a change the owner sees again
 

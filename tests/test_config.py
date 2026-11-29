@@ -146,6 +146,16 @@ def test_a_search_of_every_area_skips_a_broken_record_in_one_line(env, garden, c
     assert err.count("\n") == 1 and "[index] event isn't a key engram reads" in err and err.endswith("; searching the rest\n")
 
 
+def test_an_hourly_run_that_fails_exits_1_and_one_that_doesnt_exits_0(env, garden, capsys):
+    setup.setup(garden, env["tmp"] / "LaunchAgents", load=False)
+    cli.main(["capture", "run"])  # nothing due, nothing failed
+    assert "0 sessions read" in capsys.readouterr().out
+    box(env).write_text(box(env).read_text() + 'colour = "green"\n')
+    with pytest.raises(SystemExit) as e:
+        cli.main(["capture", "run"])
+    assert e.value.code == 1 and "colour isn't a key engram reads" in capsys.readouterr().out
+
+
 def test_the_hourly_run_skips_a_repo_whose_config_is_broken_names_it_and_runs_the_rest(env, garden, monkeypatch):
     other = make_repo(env["tmp"] / "shed", {".engram/engram.toml": '[domain]\nname = "shed"\n' + REWIRE, ".engram/README.md": PAGE_MD})
     env["set_repo"]("shed", other, pack=NOTES_PACK)

@@ -681,6 +681,8 @@ def cmd_capture(a):
         print(f"engram capture run: {out['sessions']} sessions read, {out['filed']} filed, {len(out['dropped'])} dropped, "
               f"${out['usd']:.2f}" + (" (another run is going)" if out["skipped"] else "") +
               (f"; error: {out['error']}" if out.get("error") else ""))
+        if out.get("error"):  # the job's own exit says it failed, as launchd and systemd record it
+            sys.exit(1)
 
 
 def cmd_review(a):

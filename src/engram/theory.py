@@ -86,6 +86,7 @@ class Graph:
     kinds: dict[str, config.TheoryKind] = field(default_factory=dict)  # the record's own kinds
     stage: dict[str, tuple[str, str, str]] = field(default_factory=dict)  # thing -> (stage, date, event id), apart from status
     word: dict[str, dict] = field(default_factory=dict)  # thing -> the front matter of the event its status is from
+    root: Path | None = None  # the record it was read from
 
     def label(self, thing: str) -> str:
         t = self.things.get(thing)
@@ -210,13 +211,22 @@ def load(repo: Path, asof: str | None = None) -> Graph:
                     stage[a] = (str(e.fm["stage"]), str(e.date), e.id)
     gone = [Retired(x, str(retired[x.id].date), str(retired[x.id].fm.get("replaced_by", "")), str(retired[x.id].fm.get("why", "")),
                     retired[x.id].id) for x in edges if x.id in retired]
-    return Graph(things, [x for x in edges if x.id not in retired], status, gone, own, stage, word)
+    return Graph(things, [x for x in edges if x.id not in retired], status, gone, own, stage, word, Path(repo))
 
 
 def file_for(g: Graph, kind: str, tid: str) -> str:
     """Where a new thing's file goes: its kind's folder, for a kind of the record's own, else theory/<kind>-<name>.md."""
     name = re.sub(r"[^\w]+", "-", tid.split("/", 1)[-1].lower()).strip("-")
     return f"{g.kinds[kind].folder}/{name}.md" if kind in g.kinds else f"theory/{kind}-{name}.md"
+
+
+def taken(g: Graph, kind: str, tid: str) -> str | None:
+    """Why a new thing can't have its file: one is already there that the graph doesn't hold (its front matter doesn't
+    read, which health names, or it has no id), and a new one is never written over it. None when it's free."""
+    f = file_for(g, kind, tid)
+    if g.root and (g.root / f).exists():
+        return f"{f} is already in the record, as a page the theory doesn't read or doesn't take"
+    return None
 
 
 def unanswered(g: Graph, thing: str) -> bool:

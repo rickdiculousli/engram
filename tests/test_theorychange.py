@@ -87,6 +87,15 @@ def test_a_change_that_would_break_a_loop_or_lacks_a_replacement_is_refused(rec)
 
 
 @pytest.mark.fast
+def test_a_new_thing_is_refused_where_a_page_the_theory_cant_read_already_is(rec):
+    (rec / "theory/node-x.md").write_text("---\nid: node/X\nstories: [knee\n---\n# Hip\n")  # a hand edit gone wrong
+    (rec / "theory/loop-2.md").write_text("---\nid: loop/2\nsay: [x\n---\n# Loop 2\n")
+    for op in (INSERT[0], {"op": "add-loop", "id": "loop/2", "path": ["node/A", "node/B", "node/A"]}):
+        with pytest.raises(tc.ChangeError, match="already in the record"):
+            tc.plan(theory.load(rec), [op], ["feeds"], theory.STRENGTHS, "w")
+
+
+@pytest.mark.fast
 def test_a_status_alone_is_not_structural_and_queues_no_recheck(rec):
     r = tc.apply(rec, [{"op": "status", "id": "loop/1", "to": "confirmed"}])
     assert not r.structural and theory.load(rec).status["loop/1"][0] == "confirmed"

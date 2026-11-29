@@ -56,6 +56,21 @@ def test_a_hunch_in_the_first_session_of_an_empty_record_is_kept(inner):
     assert '"suggestions"' in filer.of("file")[0]  # the filer was asked for them
 
 
+def test_a_suggestion_where_a_page_that_doesnt_read_already_is_is_dropped_and_the_rest_of_the_session_files(inner):
+    from inner_work import fact
+    w = inner()
+    page = w.repo / theory.file_for(theory.load(w.repo), "part", KEEPS["id"])
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(f"---\nid: {KEEPS['id']}\nby: claude-suggestion\nstories: [x\n---\n# Keeps score\n")  # broken by hand
+    w.chat(1, upto=40)
+    filer = Model({"suggestions": [KEEPS], "facts": [fact(1, "chest. tight.", "His chest is tight.")]})
+    out = w.run(filer)
+    assert [d for d in out["dropped"] if "already in the record" in d["why"]]
+    assert ["chest. tight." in e.body for e in w.mine()] == [True]
+    w.run(filer, now=LATER + timedelta(hours=1))
+    assert len(filer.of("file")) == 1  # filed the first time: the call is never paid again
+
+
 def test_44_of_two_suggestions_a_word_apart_only_the_guides_exact_words_are_kept(inner):
     w = inner()
     off = {**KEEPS, "id": "part/keeps-scores", "quote": "there's a part of you that keeps scores"}

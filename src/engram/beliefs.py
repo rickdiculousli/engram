@@ -114,6 +114,8 @@ def check(fact: dict, g: theory.Graph, s: config.Beliefs, quote: str, day: str, 
             whys.append(f"a new {s.belief} is named only with {config.owner()}'s own statement, word for word: “{name}” isn't in it")
         elif s.belief not in g.kinds:
             whys.append(f"{s.belief} isn't one of the theory's own kinds")
+        elif tid not in g.things and (there := theory.taken(g, s.belief, tid)):
+            whys.append(there)
         else:
             if tid not in g.things:
                 words = verbatim.span(name, quote)

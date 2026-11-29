@@ -114,6 +114,8 @@ def plan(g: theory.Graph, ops: list[dict], rels: list[str], strengths: list[str]
                 raise ChangeError(f"a new {k} needs an id like {k}/<name>, got {tid!r}")
             if tid in h.things:
                 raise ChangeError(f"{tid} already exists")
+            if there := theory.taken(h, k, tid):
+                raise ChangeError(there)
             if not str(op.get("title", "")).strip():
                 raise ChangeError(f"{tid} needs a title")
             t = theory.Thing(tid, k, str(op.get("short") or op["title"]), theory.file_for(h, k, tid),
@@ -125,6 +127,8 @@ def plan(g: theory.Graph, ops: list[dict], rels: list[str], strengths: list[str]
             lid, path = str(op.get("id", "")), [str(x) for x in op.get("path") or []]
             if not lid.startswith("loop/") or lid in h.things:
                 raise ChangeError(f"a new loop needs an unused id like loop/<n>, got {lid!r}")
+            if there := theory.taken(h, "loop", lid):
+                raise ChangeError(there)
             if len(path) < 3:
                 raise ChangeError(f"{lid} needs a path of at least two steps")
             for x in path:

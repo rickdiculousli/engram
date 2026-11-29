@@ -866,7 +866,7 @@ def _new_id(kind: str, tid: str, g) -> str | None:
         return f"a new {kind} needs an id like {kind}/<name>, got {tid!r}"
     if tid in g.things:
         return f"already in the theory as {tid}"
-    return None
+    return theory_mod.taken(g, kind, tid)
 
 
 SHORT = 3  # a reply of fewer words is kept as the question and the reply, never as a statement in his voice

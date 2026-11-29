@@ -720,6 +720,10 @@ class Unreachable(OSError):
     """The second box didn't answer, so its copy of a session can't be read until it does."""
 
 
+class Unread(Unreachable):
+    """The second box answered and holds the copy, but couldn't read it: it's read again the next run."""
+
+
 _FETCHED = contextvars.ContextVar("engram_fetched", default=None)  # inside `once`: what the mirror gave, by path, and
 # under "down" why the second box didn't answer
 
@@ -735,21 +739,29 @@ def once():
         _FETCHED.reset(token)
 
 
+NONE = 3  # the remote check's exit when the mirror holds no such file
+
+
 def _fetch(host: str, rel: Path) -> bytes | None:
     """The second box's mirror copy of a session; None when it answered that it has none."""
+    f = f"'{daily.SESSIONS}{rel}'"
     try:
-        r = subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"cat '{daily.SESSIONS}{rel}'"], capture_output=True,
-                           timeout=300)
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"[ -e {f} ] || exit {NONE}; cat {f}"],
+                           capture_output=True, timeout=300)
     except subprocess.TimeoutExpired:
         raise Unreachable(f"the second box ({host}) didn't answer in 300 seconds") from None
-    if r.returncode == 255:  # ssh's own failure; any other is the remote `cat`'s
-        raise Unreachable(f"the second box ({host}) didn't answer: {r.stderr.decode(errors='replace').strip()[:200]}")
+    said = r.stderr.decode(errors="replace").strip()[:200]
+    if r.returncode == 255:  # ssh's own failure
+        raise Unreachable(f"the second box ({host}) didn't answer: {said}")
+    if r.returncode not in (0, NONE):  # there, but `cat` failed: never remembered as missing
+        raise Unread(f"the second box ({host}) couldn't read its copy of {rel.name}: {said or f'exit {r.returncode}'}")
     return None if r.returncode else r.stdout
 
 
 def load_session(path: Path, last: bool = False) -> sessions.Session | None:
     """The session file, or the daily copy's mirror of one Claude Code has since cleaned up from this box, fetched from
-    the second box; None when there's no second box. NoCopy when the box has none, Unreachable when it didn't answer.
+    the second box; None when there's no second box. NoCopy when the box has none, Unreachable when it didn't answer
+    (Unread when it couldn't read its copy).
     `last`: the run's last read of it (`once`)."""
     root = sessions.ROOT if sessions.ROOT in path.parents else path.parent.parent
     if path.exists():
@@ -757,15 +769,15 @@ def load_session(path: Path, last: bool = False) -> sessions.Session | None:
     if not (host := daily.box()):
         return None
     rel, run = path.relative_to(root), _FETCHED.get()
-    if run is not None and "down" in run:
-        raise Unreachable(run["down"])
-    if run is not None and path in run:
+    if run is not None and path in run:  # fetched already this run, the box answering or not since
         got = run.pop(path) if last else run[path]
+    elif run is not None and "down" in run:
+        raise Unreachable(run["down"])
     else:
         try:
             got = _fetch(host, rel)
         except Unreachable as e:
-            if run is not None:
+            if run is not None and not isinstance(e, Unread):
                 run["down"] = str(e)
             raise
         if run is not None and not last:
@@ -800,7 +812,8 @@ def known_sessions(domain: str | None = None, stems: list[str] | None = None, sk
     rows = st.execute(f"SELECT path, domain, gone FROM file WHERE domain IN ({', '.join('?' * len(doms))}) "
                       "AND path NOT LIKE '%/subagents/%' ORDER BY path", list(doms)).fetchall()
     st.close()
-    out, wait, aside = [], {}, parking.aside(parking.MIRROR, SUMMARY)  # a gone one set aside isn't fetched again: it can't change
+    out, wait = [], {}
+    aside = parking.aside(parking.MIRROR, SUMMARY)  # a gone one set aside isn't fetched again: it can't change
     for path, dom, gone in rows:
         p = Path(path)
         if dom in skip or domain and dom != domain or stems and p.stem not in stems or not stems and gone and p.stem in aside:

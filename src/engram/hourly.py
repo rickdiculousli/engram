@@ -226,7 +226,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
     """One repo's part of the run: its due sessions filed and renewed, then its own jobs after filing. A session that
     failed twice as it is, past a paid call, is set aside (`parking`) until it grows."""
     idle, held = due(d, now, root), set()
-    aside = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()})
+    aside, none = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()}), []
     for p, size in idle.items():
         if p.stem in aside:
             continue
@@ -245,7 +245,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         except summarize.NoCopy as e:  # the second box answered: said once, and not fetched again, since it can't come back
             if not dry_run:
                 parking.no_copy(p.stem, f"NoCopy: {e}")
-            _error(out, f"{p.stem[:8]}: NoCopy: {e}" + ("" if dry_run else "; not read again"))
+            none.append((p.stem, e))
             continue
         except FAILED as e:
             failed("", e, spent)
@@ -260,14 +260,20 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         except FAILED as e:
             failed("renew ", e, spent + renewing)
         else:
-            if not dry_run:
-                capture.mark(*r["mark"])
+            if not dry_run:  # one gone from this box can't grow: marked at the size this box last saw, as `due` read it
+                *at, n = r["mark"]  # (a refused note's 0 kept)
+                capture.mark(*at, n if p.exists() else n and size)
                 parking.clear(capture.FILING, [p.stem])
         out["sessions"] += 1
         out["filed"] += r["filed"]
         out["dropped"] += r["dropped"]
         out["kept"] += r["kept"]
         out["would_file"] += r["would_file"]
+    if none:  # one clause, however many: a catch-up can meet many at once
+        said = f"{none[0][0][:8]}: NoCopy: {none[0][1]}" if len(none) == 1 else \
+            f"{len(none)} sessions gone from this box have no copy on the second box ({', '.join(x[:8] for x, _ in none[:3])}" \
+            f"{', …' if len(none) > 3 else ''})"
+        _error(out, said + ("" if dry_run else "; not read again"))
     if dry_run:
         return
     out["filed"] += _step(out, f"app rows {d}", "app rows", lambda: capture.app_rows(d, root)) or 0  # before the linking job reads it

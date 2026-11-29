@@ -144,6 +144,17 @@ def test_a_session_cleaned_up_from_this_box_is_filed_from_the_daily_copy_as_from
     assert run(calls, facts)["sessions"] == 0 and len(calls) == 1  # filed: not fetched again
 
 
+def test_a_session_cleaned_up_whose_copy_is_shorter_than_this_box_last_saw_is_filed_once(world, second_box):
+    run([], dry_run=True)  # this box sees it whole
+    copy = second_box / world["path"].relative_to(world["path"].parents[1])
+    copy.parent.mkdir(parents=True)
+    copy.write_text("".join(world["path"].read_text().splitlines(keepends=True)[:-2]))  # its last exchange missed the copy
+    world["path"].unlink()
+    calls = []
+    out = [run(calls) for _ in range(4)]
+    assert [o["sessions"] for o in out] == [1, 0, 0, 0] and len(calls) == 1 and fetched(world) == 1
+
+
 def fetched(world) -> int:
     log = world["tmp"] / "ssh.log"
     return len(log.read_text().splitlines()) if log.exists() else 0
@@ -231,6 +242,47 @@ def test_old_sessions_the_second_box_lacks_are_fetched_once_and_never_shown_as_s
     assert fetched(world) == 4 and not summaries  # each once, retry or not
     parking.failed(capture.FILING, {"s1": "100"}, "ValueError: a check that breaks", tries=parking.TRIES)
     assert "set aside after failing twice: 1 (filing s1: ValueError: a check that breaks)" in "\n".join(setup.status())
+
+
+def test_many_sessions_cleaned_up_whose_copies_the_second_box_lacks_are_one_clause_of_the_runs_error(world, second_box):
+    from engram.sources import sessions
+    run([], dry_run=True)
+    with contextlib.closing(sessions._state()) as st, st:  # cleaned up after setup, never filed
+        st.executemany("INSERT INTO file (path, bytes, domain, gone) VALUES (?, 500, 'medical', ?)",
+                       [(str(world["path"].with_name(f"gone{i}.jsonl")), datetime.now().astimezone().isoformat()) for i in range(4)])
+    second_box.mkdir(parents=True)
+    world["path"].unlink()
+    assert run([])["error"] == ("5 sessions gone from this box have no copy on the second box (s1, gone0, gone1, …); "
+                                "not read again")
+
+
+def test_a_copy_the_second_box_holds_but_cant_read_is_read_again_the_next_run(world, second_box):
+    run([], dry_run=True)
+    copy = second_box / world["path"].relative_to(world["path"].parents[1])
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(world["path"].read_bytes())
+    world["path"].unlink()
+    copy.chmod(0)  # there, but `cat` can't read it
+    out = run([])
+    assert "s1: Unread: the second box (spare) couldn't read its copy of s1.jsonl" in out["error"] and out["sessions"] == 0
+    copy.chmod(0o644)
+    assert run([])["sessions"] == 1  # never remembered as missing
+
+
+def test_a_session_fetched_before_the_second_box_stopped_answering_is_still_summarized_that_run(world, second_box, summaries,
+                                                                                              monkeypatch):
+    other = world["path"].with_name("s2.jsonl")
+    other.write_bytes(world["path"].read_bytes())
+    run([], dry_run=True)
+    for p in (world["path"], other):
+        copy = second_box / p.relative_to(world["path"].parents[1])
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(p.read_bytes())
+        p.unlink()
+    ssh = world["tmp"] / "bin/ssh"  # s2's fetch finds the box down
+    ssh.write_text(ssh.read_text().replace('[ -n "$SSH_DOWN" ]', 'case "$1" in *s2.jsonl*) SSH_DOWN=1;; esac\n[ -n "$SSH_DOWN" ]'))
+    out = hourly.run(ask=fake([], []), now=LATER)
+    assert "s2: Unreachable" in out["error"] and [s.stem for s in summaries] == ["s1"]
 
 
 def test_a_run_holds_a_fetched_session_only_while_a_later_step_reads_it(world, second_box, monkeypatch):

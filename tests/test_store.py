@@ -504,6 +504,13 @@ def test_a_questions_period_is_read_from_its_words_and_a_written_date_spans_its_
     assert periods.period("soreness after the session", today, dated=lambda w: date(2026, 6, 4)) is None  # a cause
     assert periods.period("before August", today)[1] == date(2026, 8, 1)
     assert periods.span("2024-03-05") == (date(2024, 3, 5), date(2024, 3, 5))
+    assert periods.period("what happened in 1998", today) == (date(1998, 1, 1), date(1998, 12, 31))  # before 2000 too
+    assert periods.period("the summer of 1998", today) == (date(1998, 6, 1), date(1998, 8, 31))
+    assert periods.period("the knee in march 1999", today) == (date(1999, 3, 1), date(1999, 3, 31))
+    assert periods.period("anything on 1999-03", today) == (date(1999, 3, 1), date(1999, 3, 31))
+    start, end = periods.period("before the brace", today, dated=lambda w: date(1998, 6, 4))
+    assert end == date(1998, 6, 4) and start <= end
+    assert periods.period("before the brace", today, dated=lambda w: date(1895, 6, 4)) == (date(1895, 6, 4), date(1895, 6, 4))
     assert periods.span("2024-02") == (date(2024, 2, 1), date(2024, 2, 29))
     assert periods.span("2024") == (date(2024, 1, 1), date(2024, 12, 31))
     assert [periods.span(v) for v in ["2024-03 (approx.)", "soon", "2026-02-30", None]] == [None] * 4

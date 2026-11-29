@@ -10,7 +10,7 @@ MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "
                                       "october", "november", "december"], 1)}
 MONTHS |= {m[:3]: i for m, i in list(MONTHS.items())} | {"sept": 9}
 SEASONS = {"spring": (3, 5), "summer": (6, 8), "fall": (9, 11), "autumn": (9, 11), "winter": (12, 2)}
-YEAR = r"(20\d\d)"
+YEAR = r"((?:19|20)\d\d)"
 
 
 def _month_end(y: int, m: int) -> date:
@@ -81,7 +81,7 @@ def _when(phrase: str, today: date, bare: bool = False) -> tuple[date, date] | N
             mo = MONTHS[m.group(2)]
             y = _past(int(m.group(3)) if m.group(3) else None, mo, today)
             return date(y, mo, 1), _month_end(y, mo)
-    if m := re.search(r"\b(20\d\d)-(\d\d)(?:-(\d\d))?\b", p):
+    if m := re.search(r"\b" + YEAR + r"-(\d\d)(?:-(\d\d))?\b", p):
         return span(m.group(0))
     if m := re.search(r"\b(?:in|during|since|after|before|until|throughout)\s+" + YEAR + r"\b", p):
         y = int(m.group(1))
@@ -113,5 +113,5 @@ def period(text: str, today: date | None = None, dated=None) -> tuple[date, date
         if anchor is None and dated and word not in ("after", "following"):  # "soreness after the session" is a cause, not a period
             anchor = dated(what)
         if anchor:
-            return (anchor, today) if word in ("since", "after", "following") else (date(2000, 1, 1), anchor)
+            return (anchor, today) if word in ("since", "after", "following") else (min(date(1900, 1, 1), anchor), anchor)
     return _when(p, today)

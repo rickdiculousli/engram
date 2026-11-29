@@ -754,6 +754,7 @@ def test_the_verb_may_a_later_third_his_words_in_the_text_and_a_written_day_over
     assert when(filed("staying up late may be why it aches", SAID)) == (SAID, None, None, None, None)
     assert when(filed("it ached in late May"))[2:] == ("2026-05-21", "2026-05-31", "late May")
     assert when(filed("it ached late May 2024"))[2:4] == ("2024-05-21", "2024-05-31")
+    assert when(filed("the summer of 1998 it ached", "1998")) == ("1998-06-01", "true", "1998-06-01", "1998-08-31", "summer of 1998")
     assert capture.relative_days("late October", "2026-10-05")[0][:2] == ("2025-10-21", "2025-10-31")  # the latest one up to then
     assert capture.relative_days("early October", "2026-10-05")[0][:2] == ("2026-10-01", "2026-10-10")
     fm = capture.entry({"text": "Knee ached yesterday", "quote": "my knee ached", "date": "not-sure"}, SAID, "s1",

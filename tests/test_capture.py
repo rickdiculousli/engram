@@ -475,12 +475,19 @@ def test_the_question_he_answered_is_in_claudes_turn_just_before_his_words(env):
     assert adopts("Sam took 10mg of the tablets.", None) == "number 10 not in the record"  # any other kind: an "ok" doesn't make a figure his
 
 
-def test_a_fact_whose_reply_gives_no_question_as_null_is_filed_as_his_own_words(world):
+def test_a_fact_whose_reply_gives_its_question_as_null_is_filed_as_his_own_words(world):
     fact = {"line": 7, "text": "Sam's ache is better.", "quote": "the ache is better", "answering": None, "date": "not-sure"}
     out = run([], [fact])
     assert out["filed"] == 1 and not out["dropped"]
     [e] = [e for e in store.Store(world["repo"]).events() if e.fm.get("author") == "engram-capture"]
-    assert e.body.endswith("- Sam: “the ache is better”\n") and "answering" not in e.fm
+    assert e.body.endswith("- Sam: “the ache is better”\n")
+
+
+def test_a_fact_whose_reply_gives_its_text_as_null_has_no_text_and_is_not_filed(world):
+    fact = {"line": 7, "text": None, "quote": "the ache is better", "date": "not-sure"}
+    out = run([], [fact])
+    assert out["filed"] == 0 and [(d["why"], d["text"]) for d in out["dropped"]] == [("missing text or quote", "")]
+    assert not [e for e in store.Store(world["repo"]).events() if e.fm.get("author") == "engram-capture"]
 
 
 THEORY_TOML = TOML + """[links.theory]

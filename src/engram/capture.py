@@ -572,7 +572,7 @@ def full_date(fact: dict, said_on: str, words: str | None = None, marks: dict | 
     found, none = _phrases(quote, said_on)
     found += written_days(quote)
     if not (mine := bool(found or none)):
-        found, none = _phrases(str(fact.get("text", "")), said_on)
+        found, none = _phrases(str(fact.get("text") or ""), said_on)
     n = len(found) + len(none) + sum(not y for *_, y in month_days(quote))  # a day without its year only confirms the model's
     fits = [f for f in found if n == 1 or s and s[0].isoformat() <= f[1] and f[0] <= s[1].isoformat()]
     if fits:
@@ -690,7 +690,7 @@ def check(fact: dict, later: dict[int, str], turns: dict[int, str], said_on: str
     why = _his(fact, later, turns)
     if why:
         return why
-    words, asked, text = later[int(fact["line"])], str(fact.get("answering") or ""), str(fact.get("text", ""))
+    words, asked, text = later[int(fact["line"])], str(fact.get("answering") or ""), str(fact.get("text") or "")
     if not text.strip():
         return "missing text or quote"
     if len(text.split()) > 40:
@@ -1578,23 +1578,23 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
         why = check(f, later, turns, when.get(line), his, recent if adopts else None)
         thing = now_mod.chain_for(st, str(f.get("entity") or "")) if cur.entity_kind and f.get("kind") == cur.entity_kind else None
         if not why and cur.origin and f.get("kind") == cur.entity_kind and not thing and (untracked := unfollowed(f, cur, g)):
-            res["dropped"].append({"session": path.stem[:8], "line": line, "why": untracked, "text": str(f.get("text", ""))[:120]})
+            res["dropped"].append({"session": path.stem[:8], "line": line, "why": untracked, "text": str(f.get("text") or "")[:120]})
             f = {**f, "kind": p.kinds[0] if p.kinds else "observation"}  # what he said is still his entry
         if not why and cur.entity_kind and f.get("kind") == cur.entity_kind:
             why = entity_repeat(f, stands, cur, thing)
         believed, context = [], " ".join(turns.get(line, "").split())
         if not why and bel and f.get("kind") == bel.kind:
             if len(" ".join(str(f.get("quote", "")).split()).split()) < SHORT and context:  # a short reply: the guide's words
-                res["dropped"].append({"session": path.stem[:8], "line": line, "text": str(f.get("text", ""))[:120],
+                res["dropped"].append({"session": path.stem[:8], "line": line, "text": str(f.get("text") or "")[:120],
                                        "why": f"a reply of under {SHORT} words is kept as the question and the reply, never as a "
                                               f"{bel.kind} in {config.owner()}'s voice"})
                 f = {**f, "kind": p.kinds[0] if p.kinds else "observation"}
             else:
                 believed, whys = beliefs.check(f, g, bel, verbatim.span(" ".join(str(f["quote"]).split()), later[line]), when[line],
                                                root, made_beliefs)
-                res["dropped"] += [{"session": path.stem[:8], "line": line, "why": w, "text": str(f.get("text", ""))[:120]} for w in whys]
+                res["dropped"] += [{"session": path.stem[:8], "line": line, "why": w, "text": str(f.get("text") or "")[:120]} for w in whys]
         if why:
-            res["dropped"].append({"session": path.stem[:8], "line": f.get("line"), "why": why, "text": str(f.get("text", ""))[:120],
+            res["dropped"].append({"session": path.stem[:8], "line": f.get("line"), "why": why, "text": str(f.get("text") or "")[:120],
                                    "quote": str(f.get("quote", ""))[:200]})
         else:
             fm, body = entry(f, when[int(f["line"])], path.stem, kinds, known | set(made) if tt else abouts, home,
@@ -1604,7 +1604,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
                 ids, writes, whys = threaded(f, later[line], tt, when[line], fm["date"], path.stem, made, held)
                 fm["about"] = (ids + [a for a in fm["about"] if a not in ids])[:3]
                 threaded_writes += writes
-                res["dropped"] += [{"session": path.stem[:8], "line": line, "why": w, "text": str(f.get("text", ""))[:120]} for w in whys]
+                res["dropped"] += [{"session": path.stem[:8], "line": line, "why": w, "text": str(f.get("text") or "")[:120]} for w in whys]
             if thing and fm["kind"] == cur.entity_kind:  # an existing chain: "Pataday" joins "Pataday 0.7%"
                 fm["thing"] = thing
             if bel and fm["kind"] == bel.kind:  # his words as he typed them, the guide's message before, the chat

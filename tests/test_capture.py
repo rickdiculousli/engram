@@ -308,8 +308,8 @@ def test_an_install_puts_its_shells_config_in_the_jobs_and_a_repair_keeps_the_jo
     monkeypatch.setenv("ENGRAM_CONFIG", str(other))  # a shell that reads another config
     assert [d["ok"] for d in setup.repair_jobs()] == [True] and carried(loaded["plist"]) == box  # the job's own kept
     loaded["plist"].unlink()
-    left = setup.repair_jobs()  # put back from here, it would carry this shell's config
-    assert [(d["what"], d["ok"]) for d in left] == [("the hourly job is missing", False)] and "ENGRAM_CONFIG" in left[0]["error"]
+    failed = setup.repair_jobs()  # put back from here, it would carry this shell's config, so it isn't
+    assert [(d["what"], d["ok"]) for d in failed] == [("the hourly job is missing", False)] and "ENGRAM_CONFIG" in failed[0]["error"]
     with pytest.raises(SystemExit):
         main(["capture", "repair"])
     assert not loaded["plist"].exists()
@@ -1457,7 +1457,7 @@ def test_a_daily_copy_that_stops_without_saying_so_is_named_two_days_on_however_
     assert f"the daily copy hasn't run since {at}" in hourly.session_start(world["payload"])
     at = good(timedelta(days=1))
     for quiet in (True, False):
-        with pytest.MonkeyPatch.context() as m:  # a run whose step can't start: rsync isn't on the job's PATH
+        with pytest.MonkeyPatch.context() as m:  # a run whose first step can't start: no program is there
             m.setattr(daily.subprocess, "run", lambda cmd, **kw: (_ for _ in ()).throw(FileNotFoundError(cmd[0])))
             assert daily.run()["failed_step"] == "index sessions"
         start = hourly.session_start(world["payload"])  # one failed run is the next day's to retry; two are named

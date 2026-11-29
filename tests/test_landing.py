@@ -1,6 +1,7 @@
 """A pass's change lands only through a fresh review, and a pass that stopped short reads as failed."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -565,6 +566,87 @@ def test_a_pass_lands_beside_unpushed_commits_only_on_a_checkout_ahead_and_the_o
     git(repo, "push", "-q", "origin", "main")
     assert reviewed in git(remote, "rev-list", "main").split()  # the very commit reviewed, under its id
     assert refine._unfinished(repo, [], head) == [] and len(refine._landed(repo)) == 1
+
+
+def ahead_and_landed(repo):
+    """The owner's commit unpushed, so the checkout is ahead, and a reviewed change landed beside it there."""
+    (repo / "mine.txt").write_text("mine\n")
+    git(repo, "add", "mine.txt")
+    git(repo, "commit", "-qm", "the owner's")
+    head = refine._head(repo)
+    w = repo.parent / "wt-pass"
+    git(repo, "worktree", "add", "-q", "-b", HEAD, str(w), landing.target(repo)[1])
+    (w / "a.txt").write_text("two\n")
+    git(w, "commit", "-qam", "tidy\n\nRefinement: the line the owner reads")
+    reviewed = git(w, "rev-parse", "HEAD").strip()
+    assert landing.review(w, runner=reviewer(PASS)[0])[0] and "in this checkout only" in landing.land(w)
+    return head, reviewed
+
+
+def push_theirs(remote):
+    """Someone else's commit pushed to the remote."""
+    other = remote.parent / "other"
+    subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
+    (other / "b.txt").write_text("theirs\n")
+    git(other, "add", "b.txt")
+    git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-qm", "theirs")
+    git(other, "push", "-q", "origin", "main")
+
+
+def page_lines(targets):
+    """The week's page's lines of what changed, none when it has nothing new to show."""
+    out = refine.page(targets)
+    return re.findall(r"<li>[^<:]*: (.*?)</li>", Path(out).read_text()) if out else []
+
+
+def test_a_landing_the_owners_rebase_rewrites_reads_as_reviewed_and_is_on_the_weeks_page_once(repo, monkeypatch):
+    monkeypatch.setattr(refine.sys, "platform", "linux")  # no opener: a page counts as seen once written
+    head, reviewed = ahead_and_landed(repo)
+    assert Path(refine.page({"notes": repo})).read_text().count("the line the owner reads") == 1
+    git(repo, "branch", "drafts")  # the owner's next branch, holding the landing as it was
+    push_theirs(repo.parent / "origin.git")  # the remote moves before the owner pushes
+    git(repo, "pull", "-q", "--rebase", "origin", "main")  # the owner reconciles, rewriting the landing, and pushes
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "checkout", "-q", "drafts")
+    assert git(repo, "rev-parse", "main").strip() != reviewed
+    assert refine._unfinished(repo, [], head) == []  # the diff the review passed, under a new id
+    assert [line for _, _, line in refine._landed(repo)] == ["the line the owner reads"]
+    assert refine.page({"notes": repo}) == ""  # a later run that week: the same page, seen
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
+    assert refine.page({"notes": repo}) == ""  # the next week: nothing new
+    git(repo, "checkout", "-q", "main")
+    (repo / "a.txt").write_text("three\n")
+    git(repo, "commit", "-qa", "--amend", "--no-edit")  # rewritten with another diff: no review saw it
+    assert refine._unfinished(repo, [], head) == [f"landed with no review: {git(repo, 'rev-parse', 'main')[:8]}"]
+
+
+def test_the_same_change_again_after_a_revert_is_new_on_the_page_and_put_straight_in_fails_the_pass(repo, monkeypatch):
+    monkeypatch.setattr(refine.sys, "platform", "linux")
+    assert landing.review(w := change(repo), runner=reviewer(PASS)[0])[0] and "landed" in landing.land(w)
+    landed = git(repo, "rev-parse", "main").strip()
+    assert page_lines({"notes": repo}) == ["the line the owner reads"]
+    git(repo, "revert", "--no-edit", "main")  # the owner undoes it
+    git(repo, "push", "-q", "origin", "main")
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
+    head = refine._head(repo)
+    git(repo, "cherry-pick", landed)  # and the same change comes back, straight on main, with no review
+    git(repo, "push", "-q", "origin", "main")
+    assert refine._unfinished(repo, [], head) == [f"landed with no review: {git(repo, 'rev-parse', 'main')[:8]}"]
+    assert page_lines({"notes": repo}) == ["the line the owner reads"]  # a change the owner sees again
+
+
+def test_the_same_change_in_two_repos_is_on_the_page_for_each_and_unreviewed_in_the_one_it_skipped(repo, env, monkeypatch):
+    monkeypatch.setattr(refine.sys, "platform", "linux")
+    assert landing.review(w := change(repo), runner=reviewer(PASS)[0])[0] and "landed" in landing.land(w)
+    other = env["tmp"] / "books"  # another repo, with its own history
+    make_repo(other, {".engram/README.md": "## Jobs\n", "a.txt": "one\n", "shelf.txt": "s\n"})
+    assert page_lines({"notes": repo, "books": other}) == ["the line the owner reads"]
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
+    head = refine._head(other)
+    (other / "a.txt").write_text("two\n")  # the same diff and line, put straight in, with no review
+    git(other, "commit", "-qam", "tidy\n\nRefinement: the line the owner reads")
+    assert refine._unfinished(other, [], head) == [f"landed with no review: {git(other, 'rev-parse', 'main')[:8]}"]
+    assert page_lines({"notes": repo, "books": other}) == ["the line the owner reads"]  # shown for the second repo
 
 
 def test_a_branch_left_on_github_while_its_pull_request_read_open_goes_with_a_later_landing(hosted, monkeypatch):

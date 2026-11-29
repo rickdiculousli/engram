@@ -3,7 +3,6 @@ read it, up to twice a branch, and `land` takes only a diff a review passed, as 
 repo's default branch: through a pull request where the remote is GitHub, otherwise pushed to the remote straight, or
 onto the checkout's own branch where it has no remote or that branch is strictly ahead of the remote's."""
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -58,8 +57,8 @@ it stands, the fix included, on your own judgment:
 """
 
 
-def _git(cwd: Path, *args: str, stdin: str | None = None, strip: bool = True, env: dict | None = None) -> str:
-    r = subprocess.run(["git", "-C", str(cwd), *args], input=stdin, capture_output=True, text=True, env=env,
+def _git(cwd: Path, *args: str, strip: bool = True) -> str:
+    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
                        errors="surrogateescape")  # a record's bytes needn't be UTF-8
     if r.returncode:
         sys.exit(f"engram refine: git {' '.join(args)}: {(r.stderr or r.stdout).strip()}")
@@ -95,14 +94,10 @@ def target(repo: Path) -> tuple[str, str]:
 
 def _change(worktree: Path, landing: bool = False) -> dict:
     """What a pass's worktree would land: its repo, branch and target, its one commit and its diff, what the owner would
-    be told, and a mark of the two that a review vouches for. The diff is git's plumbing one, which an external tool, a
-    text conversion, colour, `GIT_DIFF_OPTS` or a blank line printed empty doesn't shape; a file git treats as binary
-    (by an attribute, `diff.<driver>.binary` or `core.bigFileThreshold`) reads as "Binary files ... differ". The mark
-    is its `git patch-id`, which counts its lines, context and file names, and a binary file's blob ids, but not its
-    place in the file, so a rebase that leaves it alone keeps the mark. More than one commit, a diff patch-id finds no
-    patch in, or under a pass a path it may not change, is refused here, before a review is paid for. For `land`, a
-    commit the default branch has already, the remote's or the checkout's, comes back `taken`, from there: a landing cut
-    short after one took it leaves it so."""
+    be told, and a mark of the two that a review vouches for, as `refine.change` reads them. More than one commit, a diff
+    patch-id finds no patch in, or under a pass a path it may not change, is refused here, before a review is paid for.
+    For `land`, a commit the default branch has already, the remote's or the checkout's, comes back `taken`, from there:
+    a landing cut short after one took it leaves it so."""
     repo = Path(_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
     branch = _git(worktree, "symbolic-ref", "--short", "HEAD")
     if not branch.startswith("refinement/"):
@@ -119,8 +114,7 @@ def _change(worktree: Path, landing: bool = False) -> dict:
     if on:
         return at | {"commit": commit, "taken": True}
     base = _git(worktree, "merge-base", ref, "HEAD")
-    diff = _git(worktree, "-c", "diff.suppressBlankEmpty=false", "diff-tree", "-p", "--full-index", base, "HEAD",
-                strip=False, env={k: v for k, v in os.environ.items() if k != "GIT_DIFF_OPTS"})
+    diff, told, mark = refine.change(worktree, base, "HEAD")
     if not diff:
         sys.exit(f"engram refine: {branch} changes nothing")
     if len(commits := _git(worktree, "rev-list", f"{base}..HEAD").split()) != 1:
@@ -131,12 +125,9 @@ def _change(worktree: Path, landing: bool = False) -> dict:
     if os.environ.get("ENGRAM_REFINE") and (off := [n for n in names if refine.off_limits(n)]):
         sys.exit(f"engram refine: the weekly pass may not change {', '.join(off)}; write it as a spec, or leave an "
                  f"approved one `blocked:` for a session to build")
-    told = [l.split(":", 1)[1].strip() for l in _git(worktree, "log", "--format=%B", f"{base}..HEAD").splitlines()
-            if l.startswith(f"{refine.TRAILER}: ")]
-    if not (patch := _git(worktree, "patch-id", "--verbatim", stdin=diff).split(" ")[0]):
+    if not mark:
         sys.exit(f"engram refine: git patch-id finds no patch in {branch}'s diff, so no review can vouch for it; "
                  f"write it as a spec")
-    mark = hashlib.sha256("\n".join([patch, *told]).encode(errors="surrogateescape")).hexdigest()
     return at | {"base": base, "commit": commits[0], "changes": changes, "diff": diff, "told": told, "patch": mark}
 
 
@@ -361,7 +352,7 @@ def _finish(ch: dict, landed: str, url: str, slug: str | None) -> str:
     branch a landing left there whose pull request reads merged, and, for a landing in the checkout, its own at once,
     with any pull request it has open there closed. The checkout then catches up where it can."""
     repo, branch, target = ch["repo"], ch["branch"], ch["target"]
-    _record({"repo": str(repo), "branch": branch, "landed": [landed]})
+    _record({"repo": str(repo), "branch": branch, "landed": [landed], "patch": refine.mark(repo, landed)})
     with contextlib.suppress(SystemExit):
         if slug and not ch["push"]:  # landed in the checkout: merging one on GitHub would land it again
             _withdraw(repo, slug, branch)

@@ -461,6 +461,58 @@ def default(repo: Path) -> tuple[str, str]:
     return name, f"refs/heads/{name}" if name else ""
 
 
+def change(at: Path, base: str, head: str) -> tuple[str, list[str], str]:
+    """The commits from base to head as a review reads them: their diff, git's plumbing one, which an external tool, a
+    text conversion, colour, `GIT_DIFF_OPTS` or a blank line printed empty doesn't shape (a file git treats as binary, by
+    an attribute, `diff.<driver>.binary` or `core.bigFileThreshold`, reads as "Binary files ... differ"); each
+    `Refinement:` line they tell the owner; and the mark of the two that a review passes and a landing is known by, ""
+    where `git patch-id` finds no patch in the diff. The mark counts the diff's lines, context and file names, and a
+    binary file's blob ids, but not its place in the file, so a rebase that leaves the change and its context alone
+    keeps it."""
+    env = {k: v for k, v in os.environ.items() if k != "GIT_DIFF_OPTS"}
+    git = lambda *a, stdin=None: subprocess.run(["git", "-C", str(at), *a], input=stdin, capture_output=True, text=True,
+                                                env=env, errors="surrogateescape").stdout  # a record's bytes needn't be UTF-8
+    diff = git("-c", "diff.suppressBlankEmpty=false", "diff-tree", "-p", "--full-index", base, head)
+    told = _told(git("log", "--format=%B", f"{base}..{head}"))
+    if not (patch := git("patch-id", "--verbatim", stdin=diff).split(" ")[0]):
+        return diff, told, ""
+    return diff, told, hashlib.sha256("\n".join([patch, *told]).encode(errors="surrogateescape")).hexdigest()
+
+
+def _told(message: str) -> list[str]:
+    return [l.split(":", 1)[1].strip() for l in message.splitlines() if l.startswith(f"{TRAILER}: ")]
+
+
+def mark(repo: Path, commit: str) -> str:
+    """One commit's mark, as `change` reads it."""
+    return change(repo, f"{commit}^", commit)[2]
+
+
+def _landings(repo: Path, commits: list[str]) -> dict[str, str]:
+    """Which of these commits on the repo's tips are reviewed landings, each mapped to the commit `land` logged: itself,
+    or, for a landing the owner's rebase rewrote, a landing in this repo whose mark the commit carries and that isn't
+    after it, so long as the commit's own history holds no more commits with that mark than such landings. A rebase that
+    leaves the change and its context alone keeps a landing; the same change applied again after a revert, or in
+    another repo, is a new one."""
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, errors="surrogateescape")
+    rows = [r for r in reviews() if "landed" in r and Path(r["repo"]).resolve() == repo.resolve()]
+    asked = set(commits)
+    out, marked = {c: c for r in rows for c in r["landed"] if c in asked}, {}
+    for r in rows:
+        if r.get("patch"):  # by mark, landings oldest first
+            marked.setdefault(r["patch"], []).extend(r["landed"])
+    for c in commits:
+        if c in out or not marked or (m := (ch := change(repo, f"{c}^", c))[2]) not in marked:
+            continue
+        before = [x for x in marked[m] if git("merge-base", "--is-ancestor", c, x).returncode]  # landings not after it
+        log = git("log", f"--grep=^{TRAILER}: ", "--format=%H%n%B%x00", c).stdout.split("\0")
+        applied = [h for h, _, body in (e.strip().partition("\n") for e in log)
+                   if h and _told(body) == ch[1] and (h == c or mark(repo, h) == m)]  # its own included
+        if len(applied) <= len(before):
+            out[c] = before[len(applied) - 1]
+    return out
+
+
 def _tips(repo: Path) -> list[str]:
     """Where landed work shows in a repo: the branch its checkout has open, where the filer commits, and its default
     branch, the checkout's and the remote's, where `engram refine land` lands."""
@@ -490,22 +542,22 @@ def _title(spec: Path) -> str:
 def _unfinished(repo: Path, approved: list[Path], head: list[str]) -> list[str]:
     """What a pass that says it's fine left undone, read from the repo rather than taken from its word: an approved spec
     it neither built nor marked blocked, a refinement branch still standing (work that never landed), and a change that
-    reached the checkout's branch or the default branch with no reviewed landing."""
+    reached the checkout's branch or the default branch that isn't a reviewed landing (`_landings`)."""
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True).stdout.split()
     still = set(_approved(repo))
     out = [f"approved and not built: {_title(p)}" for p in approved if p in still]
     out += [f"work left unlanded on {b}" for b in _branches(repo)]
-    reviewed = {c for r in reviews() for c in r.get("landed", [])}
-    if unreviewed := [c for c in git("log", f"--grep=^{TRAILER}: ", "--format=%H", *_tips(repo), "--not", *head)
-                      if c not in reviewed]:
+    known = _landings(repo, new := git("log", f"--grep=^{TRAILER}: ", "--format=%H", *_tips(repo), "--not", *head))
+    if unreviewed := [c for c in new if c not in known]:
         out.append("landed with no review: " + ", ".join(c[:8] for c in unreviewed))
     return out
 
 
 def _landed(repo: Path) -> list[tuple[str, str, str]]:
-    """(commit, day, line) for each commit on the repo's tips whose message has a `Refinement:` line and that no later
-    commit reverts, oldest first. The line is read wherever it sits in the message: a blank line before Claude's
-    co-author line takes it out of git's trailer block."""
+    """(commit, day, line) for each change on the repo's tips whose message has a `Refinement:` line and that no later
+    commit reverts, oldest first, once: a landing the owner's rebase rewrote is the commit `land` logged, under either id
+    (`_landings`). The line is read wherever it sits in the message: a blank line before Claude's co-author line takes it
+    out of git's trailer block."""
     log = subprocess.run(["git", "-C", str(repo), "log", "--reverse", f"--grep=^{TRAILER}: ", f"--grep={REVERTS}",
                           "--format=%H %as%n%B%x00", *_tips(repo)], capture_output=True, text=True).stdout
     out, reverters = [], {}
@@ -529,7 +581,11 @@ def _landed(repo: Path) -> list[tuple[str, str, str]]:
                 standing[s] = not any(standing[r] for r in reverters.get(s, []))
                 stack.pop()
         return standing[sha]
-    return [c for c in out if stands(c[0])]
+    out = [c for c in out if stands(c[0])]
+    known, once = _landings(repo, [sha for sha, _, _ in out]), {}
+    for sha, day, line in out:
+        once.setdefault(known.get(sha, sha), (day, line))
+    return [(sha, day, line) for sha, (day, line) in once.items()]
 
 
 def _specs(repo: Path) -> tuple[list[Path], list[str]]:

@@ -110,6 +110,45 @@ def test_files_checked_facts_from_the_whole_session(world):
     assert any("1 sessions filed" in l or "sessions filed: 1" in l for l in setup.status(world["repo"]))
 
 
+@pytest.fixture
+def second_box(env, monkeypatch):
+    """The daily copy's second box, `spare`, reached by a fake ssh that runs each command in that box's home."""
+    home, bin_ = env["tmp"] / "spare-home", env["tmp"] / "bin"
+    bin_.mkdir()
+    (bin_ / "ssh").write_text('#!/bin/sh\nshift 3\ncd "$SPARE_HOME" && exec sh -c "$1"\n')  # ssh -o BatchMode=yes <host> <cmd>
+    (bin_ / "ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("SPARE_HOME", str(home))
+    cfg = env["tmp"] / "config.toml"
+    cfg.write_text('[daily]\nbox = "spare"\n' + cfg.read_text())
+    return home / ".local/share/engram/mirror/claude-projects"
+
+
+def test_a_session_cleaned_up_from_this_box_is_filed_from_the_daily_copy_as_from_its_own_file(world, second_box):
+    facts = [{"line": 7, "text": "Sam started Orvexa, 1 tablet 40 mg, on 2026-10-15.",
+              "quote": "I started Orvexa, 1 tablet 40 mg, on 2026-10-15", "date": "2026-10-15", "kind": "observation"}]
+    here = []
+    assert run(here, facts, dry_run=True)["would_file"]  # what reading its own file sends
+    copy = second_box / world["path"].relative_to(world["path"].parents[1])
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(world["path"].read_bytes())  # the daily copy has it
+    world["path"].unlink()  # and Claude Code cleans it up before the filer ran
+    calls = []
+    out = run(calls, facts)
+    assert calls == here and out["filed"] == 1 and out["error"] is None
+    assert [e.fm["date"] for e in store.Store(world["repo"]).events() if e.fm.get("author") == "engram-capture"] == ["2026-10-15"]
+    assert run(calls, facts)["sessions"] == 0 and len(calls) == 1  # filed: not fetched again
+
+
+def test_a_session_cleaned_up_before_its_repo_was_set_up_is_never_fetched_to_be_filed(world, second_box):
+    from engram.sources import sessions
+    gone = lambda stem, at: (str(world["path"].with_name(f"{stem}.jsonl")), 500, "medical", at)
+    with contextlib.closing(sessions._state()) as st, st:
+        st.executemany("INSERT INTO file (path, bytes, domain, gone) VALUES (?, ?, ?, ?)",
+                       [gone("before", "2020-01-01T00:00:00+00:00"), gone("after", "2099-01-01T00:00:00+00:00")])
+    assert [p.stem for p in hourly.due("medical", LATER, world["repo"])] == ["after"]  # no backfill of old ones
+
+
 def test_an_active_session_is_skipped_and_read_once_idle(world):
     calls = []
     assert run(calls, now=LATER - timedelta(minutes=110))["sessions"] == 0 and not calls  # last message 10 minutes ago

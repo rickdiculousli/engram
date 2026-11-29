@@ -70,6 +70,7 @@ class Session:
     cwd: str = ""  # the first working folder
     exchanges: list[Exchange] = field(default_factory=list)
     lines: int = 0  # the chat file's lines
+    size: int = 0  # and its bytes, as read
 
 
 def _text_of(content) -> tuple[list[str], list[str]]:
@@ -163,7 +164,7 @@ def _rewound(lines: list[tuple[int, dict]]) -> set[int]:
 
 def parse(path: Path, root: Path | None = None) -> Session:
     root = root or ROOT
-    s = Session(path, path.stem, path.relative_to(root).parts[0])
+    s = Session(path, path.stem, path.relative_to(root).parts[0], size=path.stat().st_size)
     cur: Exchange | None = None
     asks: set = set()  # the ids of Claude's question prompts
     with path.open(errors="replace") as f:

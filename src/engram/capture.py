@@ -101,8 +101,10 @@ def repo_of(path: str | Path | None) -> tuple[str, Path] | None:
 
 
 def _parse(path: Path) -> sessions.Session:
-    root = sessions.ROOT if sessions.ROOT in path.parents else path.parent.parent
-    return sessions.parse(path, root)
+    """The session, from its file, or once Claude Code has cleaned that up, from the daily copy's mirror of it."""
+    if (s := summarize.load_session(path)) is None:
+        raise FileNotFoundError(f"{path.name} is gone from this box, and the second box's copy of it couldn't be read")
+    return s
 
 
 def last_message(path: Path) -> datetime:
@@ -1482,8 +1484,8 @@ def file_session(domain: str, root: Path, path: Path, ask=None, dry_run: bool = 
     ask = ask or _ask
     with contextlib.closing(db()) as c:
         upto = (c.execute("SELECT upto FROM filed WHERE session = ?", (path.stem,)).fetchone() or (0,))[0]
-    size = path.stat().st_size
     s = sessions.from_start(_parse(path), root)
+    size = s.size
     res = {"session": path.stem[:8], "filed": 0, "dropped": [], "kept": [], "would_file": []}
     cfg, gap = notes.settings(root, p.prompts.get("note", "")), notes.pause(root)
     if not (cfg and gap):

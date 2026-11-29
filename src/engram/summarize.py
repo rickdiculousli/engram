@@ -710,9 +710,10 @@ def _write(p: Path, data: dict):
     tmp.replace(p)
 
 
-def _load_session(path: Path) -> sessions.Session | None:
-    """The session file, or the second box's mirror copy of one Claude Code has since cleaned up."""
-    root = sessions.ROOT
+def load_session(path: Path) -> sessions.Session | None:
+    """The session file, or the daily copy's mirror of one Claude Code has since cleaned up from this box, fetched from
+    the second box; None when neither can be read."""
+    root = sessions.ROOT if sessions.ROOT in path.parents else path.parent.parent
     if path.exists():
         return sessions.parse(path, root)
     if not (host := daily.box()):
@@ -767,7 +768,7 @@ def known_sessions(domain: str | None = None, stems: list[str] | None = None, sk
 def plan(path: Path, domain: str) -> dict | None:
     """What summarizing a session would take, and whether its stored summary is current. None when the session can't
     be read; `empty` when it has no turn of the owner's."""
-    s = _load_session(path)
+    s = load_session(path)
     if s is None:
         return None
     s = sessions.from_start(s, repo := (d := config.load().get(domain)) and d.repo)

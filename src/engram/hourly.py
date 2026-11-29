@@ -49,16 +49,25 @@ FAILED = (Exception, SystemExit)
 def due(domain: str, now: datetime | None = None, root: Path | None = None) -> dict[Path, int]:
     """The domain's main sessions that grew since they were last filed and have been idle an hour, or for a repo that
     splits chats into sessions, its pause (`[sessions] pause`), each with its size: a session is saved once it has
-    ended."""
+    ended. With a second box, so too one Claude Code cleaned up from this box after the repo was set up, at its size
+    when last seen: the filer reads the daily copy's mirror of it. One gone before then was never this filer's to read."""
     now, wait = now or capture._now(), notes.pause(root) or IDLE
     with contextlib.closing(sqlite3.connect(data_path("sessions-state.sqlite"), timeout=30)) as st:
         has = st.execute("SELECT 1 FROM sqlite_master WHERE name = 'file'").fetchone()
-        paths = [Path(p) for (p,) in st.execute("SELECT path FROM file WHERE domain = ? AND gone IS NULL "
-                                                "AND path NOT LIKE '%/subagents/%'", (domain,))] if has else []
+        rows = st.execute("SELECT path, bytes, gone FROM file WHERE domain = ? AND path NOT LIKE '%/subagents/%'",
+                          (domain,)).fetchall() if has else []
     with contextlib.closing(capture.db()) as c:
         done = dict(c.execute("SELECT session, bytes FROM filed WHERE domain = ?", (domain,)).fetchall())
-    return {p: n for p in paths if p.exists() and (n := p.stat().st_size) > done.get(p.stem, 0)
-            and now - capture.last_message(p) >= wait}
+        setup_at = (c.execute("SELECT at FROM repo WHERE domain = ?", (domain,)).fetchone() or (None,))[0]
+    copied = bool(daily.box()) and setup_at
+    out = {}
+    for path, size, gone in rows:
+        p = Path(path)
+        if gone is None and p.exists() and (n := p.stat().st_size) > done.get(p.stem, 0) and now - capture.last_message(p) >= wait:
+            out[p] = n
+        elif gone and copied and datetime.fromisoformat(gone) >= datetime.fromisoformat(setup_at) and size > done.get(p.stem, 0):
+            out[p] = size
+    return out
 
 
 @contextlib.contextmanager
@@ -269,7 +278,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
     if pack.load(d).prompts.get("file"):  # an area engram files for: its long records summarized; a failed call stops
         _step(out, f"record summaries {d}", "record summaries", lambda: recsum.run(d))  # it, what's done before it kept
     if review.on(root):  # the value review, behind its switch; off leaves the job as it was
-        _step(out, f"review {d}", "review", lambda: review.hourly(d, root, [p for p in idle if p not in held], now))
+        _step(out, f"review {d}", "review", lambda: review.hourly(d, root, [p for p in idle if p not in held and p.exists()], now))
 
 
 def _error(out: dict, msg: str):

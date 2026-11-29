@@ -185,9 +185,10 @@ def test_a_document_skipped_for_its_front_matter_keeps_the_mark_and_narrows_once
     repo, ids = rec
     narrow.run("medical", repo, never)
     (repo / "consults").mkdir()
-    (repo / SCAN).write_text("---\ntitle: [never closed\n---\n" + KNEE.format(day="2026-10-05"))
+    for page in ("aside.md", SCAN):  # aside.md sorts first, so the scan is named second in health's row
+        (repo / page).write_text("---\ntitle: [never closed\n---\n" + KNEE.format(day="2026-10-05"))
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "scan, its front matter broken")
+    git(repo, "commit", "-q", "-m", "scan and a page, their front matter broken")
     doc(repo, "2026-12-01-knee.md")  # a clean one beside it waits too
     at = mark()
     for _ in range(2):  # every hour while it's broken: no run error, nothing asked, the mark where it was
@@ -196,7 +197,7 @@ def test_a_document_skipped_for_its_front_matter_keeps_the_mark_and_narrows_once
     capsys.readouterr()
     main(["health"])
     told = capsys.readouterr().out
-    assert SCAN in told and "failed" not in told  # health names the page, once, and no failed run
+    assert told.count(SCAN) == 1 and "failed" not in told  # health names the page, once, and no failed run
     (repo / SCAN).write_text("---\ntitle: Knee clinic\n---\n" + KNEE.format(day="2026-10-05"))
     git(repo, "commit", "-qam", "scan mended")
     assert narrow.run("medical", repo, asker([ids["scan"]]))["narrowed"] == 1

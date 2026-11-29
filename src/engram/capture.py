@@ -169,6 +169,15 @@ def _ask(prompt: str, effort: str = recsum.EFFORT) -> tuple[str, float]:
                    effort=effort)
 
 
+def _reply(reply: str) -> dict:
+    """The reply's JSON with every null field left out, so a null reads as blank wherever a field is read: never as
+    the word "None", which passes a check that a blank fails."""
+    def bare(v):
+        return {k: bare(x) for k, x in v.items() if x is not None} if isinstance(v, dict) else \
+            [bare(x) for x in v] if isinstance(v, list) else v
+    return bare(llm.parse(reply))
+
+
 def prompt_only(prompt: str) -> tuple[str, float]:
     print(prompt + "\n" + "-" * 80)
     return '{"facts": []}', 0.0
@@ -1038,7 +1047,7 @@ def structure(domain: str, st: store.Store, s: sessions.Session, line: int, late
                                              strengths=", ".join(strengths), statuses=", ".join(THEORY_STATUSES),
                                              stories=", ".join(stories), graph=th[4].strip(),
                                              ran="\n".join(ran) or "none", conversation=conversation(s, 0)))
-    item = llm.parse(reply)
+    item = _reply(reply)
     if not item.get("ops"):
         return None, "on a closer read, no structural change was agreed"
     why = _his(item, later, turns)
@@ -1355,7 +1364,7 @@ def verify(domain: str, st: store.Store, entries: list[tuple[dict, str]], ask, p
         lines = "\n".join(f"  - [ref {ref}] {text}" for ref, text, _ in recs) or "  (nothing found)"
         blocks.append(f"Candidate {n} [{fm.get('date')}]: {fm.get('title')}\n{body.strip()}\nRecords:\n{lines}")
     reply, _ = ask(config.voice(p.prompts["verify"]).format(domain=domain, candidates="\n\n".join(blocks)))
-    said = llm.parse(reply).get("repeats", [])
+    said = _reply(reply).get("repeats", [])
     hit, kept = {}, {}
     for r in said if isinstance(said, list) else []:
         try:
@@ -1555,7 +1564,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
                                           already="\n".join(already) or "nothing",
                                           record=record)
                          + (f"\n\n{notes.prompt(cfg, part, notes.recent(root))}" if part else ""))
-    parsed = llm.parse(reply)  # a reply with no JSON raises: the session's mark stays and the run's error says why
+    parsed = _reply(reply)  # a reply with no JSON raises: the session's mark stays and the run's error says why
     turns, recent, his = turn_before(s), turn_before(s, RECENT), "\n".join(owners(s).values())
     entries, lines, places, fixable = [], [], [], notes.refs(root)
     made, threaded_writes, held, made_beliefs = {}, [], {e.id: e for e in st.events() if e.kind != "link"}, []
@@ -1872,7 +1881,7 @@ def renew(domain: str, root: Path, path: Path, upto: int, ask=None, dry_run: boo
     reply, _ = (ask or _ask)(config.voice(p.prompts["renew"]).format(domain=domain, things=things, exchanges=exchanges))
     res["called"] = True
     turns, out = turn_before(s), []
-    said = llm.parse(reply).get("renewals", [])
+    said = _reply(reply).get("renewals", [])
     for r in said if isinstance(said, list) else []:
         t = str(r.get("thing")) if isinstance(r, dict) else ""
         try:

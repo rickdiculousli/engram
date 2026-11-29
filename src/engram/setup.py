@@ -153,6 +153,12 @@ def _write(p: Path, text: str, mode: int | None = None):
         raise
 
 
+def _parse(text: str) -> dict:
+    """A settings file's text as settings: an empty one (an editor's new file) is none yet. One that doesn't parse
+    raises, so its owner's file is never written over."""
+    return json.loads(text) if text.strip() else {}
+
+
 def _ours(entry: dict) -> bool:
     return any(TAG in str(h.get("command", "")) for h in entry.get("hooks", []))
 
@@ -211,9 +217,9 @@ def _restore(sp: Path, man: dict):
     if not sp.exists():
         return
     with _editing(sp):
-        conf = _norm(json.loads(sp.read_text()), man)
+        conf = _norm(_parse(sp.read_text()), man)
         before = man.get("settings_before")
-        if before is not None and _norm(json.loads(before.strip() or "{}"), man) == conf:
+        if before is not None and _norm(_parse(before), man) == conf:
             _write(sp, before)  # byte for byte what was there
         elif before is None and not conf:
             sp.unlink()
@@ -227,7 +233,7 @@ def _restore(sp: Path, man: dict):
 def install_settings(root: Path, man: dict):
     p = _settings_path(root)
     with _editing(p):
-        conf = json.loads(p.read_text()) if p.exists() else {}
+        conf = _parse(p.read_text()) if p.exists() else {}
         for event, sub in HOOKS.items():
             _with_hook(conf, event, sub)
         allow = conf.setdefault("permissions", {}).setdefault("allow", [])
@@ -440,7 +446,7 @@ def settings(root: Path) -> dict:
 def _read(p: Path) -> dict:
     """A settings file; empty when it's missing or isn't one that reads as settings."""
     try:
-        conf = json.loads(p.read_text()) if p.is_file() else {}
+        conf = _parse(p.read_text()) if p.is_file() else {}
     except (json.JSONDecodeError, UnicodeDecodeError, OSError):
         return {}
     return conf if isinstance(conf, dict) else {}

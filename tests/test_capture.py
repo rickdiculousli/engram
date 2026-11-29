@@ -456,6 +456,19 @@ def test_a_repos_own_bash_window_is_kept_and_left_at_teardown(world):
     assert sp.read_text() == mine
 
 
+def test_an_empty_settings_file_is_set_up_repaired_and_put_back_empty(world):
+    repo, sp = world["repo"], world["repo"] / ".claude/settings.json"
+    setup.teardown(repo)
+    sp.write_text("")  # an editor's new file
+    assert setup.setup(repo, world["tmp"] / "LaunchAgents", load=False) == [f"medical: set up ({repo})"]
+    man = json.loads(capture.db().execute("SELECT setup FROM repo").fetchone()[0])
+    assert setup.ALLOW in json.loads(sp.read_text())["permissions"]["allow"] and setup.missing(repo, man) == {}
+    sp.write_text("\n")
+    assert [r["ok"] for r in setup.repair("medical")] == [True]
+    setup.teardown(repo)
+    assert sp.read_text() == ""
+
+
 @pytest.fixture
 def loaded(world, monkeypatch):
     """The world's install as the box's real one: its manifest loaded, launchctl stubbed (the label is the real one,

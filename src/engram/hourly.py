@@ -1,10 +1,12 @@
 """The two jobs around the filer: the hourly job and the install's health.
 
-The hourly job (`engram capture run`, `engram.jobs`), one run at a time: it indexes changed sessions (under "DO NOT
-STORE GARBAGE" that means their checked summaries, kept current for the repos set up and any domain whose config says
-`summaries = true`, which files nothing; raw transcripts are never indexed); files each session started in a repo set up that has grown since it was last filed and has been idle an hour
+The hourly job (`engram capture run`, `engram.jobs`), one run at a time: it reads which sessions changed; files each
+session started in a repo set up that has grown since it was last filed and has been idle an hour
 (`capture.file_session`, then `capture.renew`); saves what the owner typed in his own apps (`capture.app_rows`); for the areas that have them, narrows hedged dates by new dated
-documents (`narrow.run`), compiles onto the map, summarizes long records and runs the value review; re-checks theory
+documents (`narrow.run`), compiles onto the map, summarizes long records and runs the value review; then, after the
+filing, so a session part a note holds is never summarized, indexes the changed sessions (under "DO NOT STORE GARBAGE"
+that means their checked summaries, kept current for the repos set up and any domain whose config says `summaries =
+true`, which files nothing; raw transcripts are never indexed); re-checks theory
 changes whose re-check never ran, syncs each repo's document ids, repairs each repo's settings and hook (never a
 job's file, which a Mac's reload would stop mid-run: the session start and the release do that), retries a failed push, and
 re-reads every domain's record into its index, what's built by searching it included (`ingest.record`), so no question
@@ -178,8 +180,11 @@ def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
 
 def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, summaries: bool, now: datetime | None):
     """The run's jobs that call a model, in order; an outage in any goes up, and none after it runs."""
-    try:
-        sessions.ingest(config.load())
+    _step(out, "indexing sessions", "sessions", lambda: sessions.ingest(config.load()))
+    for d, root in repos.items():
+        with llm.on(area=d):
+            _area(out, d, root, ask, dry_run, now)
+    try:  # after the filing, so a session part a note holds is never summarized
         if summaries and not dry_run:
             # without raw transcripts in the index, a session is searchable through its summary
             for d in [*repos, *(n for n, v in config.load().items() if v.summaries and n not in repos)]:
@@ -192,10 +197,7 @@ def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, s
         raise
     except FAILED as e:
         summed.clear()
-        _error(out, f"indexing: {type(e).__name__}: {e}")
-    for d, root in repos.items():
-        with llm.on(area=d):
-            _area(out, d, root, ask, dry_run, now)
+        _error(out, f"indexing summaries: {type(e).__name__}: {e}")
     if not dry_run:
         for cid in relink.pending():  # a theory change whose background re-check never ran
             _step(out, f"relink {cid}", "relink", lambda: relink.run(cid, force=True))

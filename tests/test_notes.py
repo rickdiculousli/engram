@@ -2,12 +2,13 @@
 replies are canned: these check what engram's code does with them."""
 import contextlib
 import json
+import os
 import subprocess
 from datetime import timedelta
 
 import pytest
 
-from engram import ingest, search, summarize
+from engram import hourly, ingest, search, summarize
 from inner_work import (D, LATER, SAMPLE, SECTIONS, Model, answering, chat1_note, chat1_second_note, fact, guide,
                         inner, line_of, made, note, rows, said, text_of, zone)  # noqa: F401  (fixtures)
 
@@ -484,3 +485,13 @@ def test_a_note_with_bad_front_matter_is_named_once_and_the_rest_of_the_area_sti
     main(["health"])
     told = [l for l in capsys.readouterr().out.splitlines() if "error" in l.lower()]
     assert len(told) == 1 and "notes/2026/01/20260110-090000-note-beef.md" in told[0]
+
+
+def test_a_session_its_note_holds_is_filed_before_the_summaries_run_so_it_is_never_summarized(inner, monkeypatch):
+    w = inner()
+    path = w.chat(1, upto=40)
+    os.utime(path, (path.stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
+    read = []
+    monkeypatch.setattr(summarize, "_claude", lambda prompt, model: read.append(prompt) or ("{}", 0.0))
+    hourly.run(ask=Model(chat1_note()), now=LATER)
+    assert one_note(w) and not read  # paid for once, as its note

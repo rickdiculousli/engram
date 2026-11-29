@@ -13,7 +13,7 @@ import uuid
 
 import pytest
 
-from engram import capture, landing, llm, refine
+from engram import capture, landing, llm, refine, summarize
 from test_capture import world  # noqa: F401
 from test_landing import change, repo  # noqa: F401
 from test_refine import _sweeps_med, served  # noqa: F401
@@ -147,10 +147,11 @@ def stopped_as_launchd_stops(job: subprocess.Popen):
 
 
 @pytest.mark.parametrize("stop", ["launchd", "ctrl-c", "hangup"])
-def test_a_stopped_hourly_run_ends_every_call_and_what_it_started_and_the_next_run_files_both(world, stand_in, stop):
+def test_a_stopped_hourly_run_ends_every_call_in_every_thread_and_what_it_started_and_keeps_no_summary_it_cut_short(
+        world, stand_in, stop):
     two_due(world)
-    job = stand_in["job"](CAPTURE_RUN, stand_in["env"])
-    running = stand_in["calls"](2)  # the two sessions' summaries
+    job = stand_in["job"](CAPTURE_RUN, {**stand_in["env"], "FAKE_HANGS": summarize.SYSTEM})  # the filer answers
+    running = stand_in["calls"](2)  # the two sessions' summaries, each in a thread of its own
     if stop == "launchd":
         stopped_as_launchd_stops(job)
     else:  # the terminal's SIGINT, or its SIGHUP when it closes, to the foreground group
@@ -159,8 +160,10 @@ def test_a_stopped_hourly_run_ends_every_call_and_what_it_started_and_the_next_r
     assert job.returncode == {"launchd": 143, "ctrl-c": 130, "hangup": 129}[stop], err[-800:]
     calls = stand_in["calls"]()
     assert not alive(calls) and calls == running  # none started after the stop
-    assert [(r["ok"], r["usd"]) for r in llm.calls(job="hourly")] == [(0, llm.CAP)] * len(calls)
-    files_both_next(stand_in)
+    assert [(r["ok"], r["usd"]) for r in llm.calls(job="hourly", stage="summary")] == [(0, llm.CAP)] * len(calls)
+    with contextlib.closing(capture.db()) as c:
+        assert {s for (s,) in c.execute("SELECT session FROM filed")} == {"s1", "s2"}  # filed before the stop
+    assert not list(summarize.store_dir("medical").glob("*.json"))  # the next run reads both
 
 
 def test_a_call_past_its_timeout_ends_what_it_started_and_the_run_goes_on_to_the_next_session(world, stand_in):
@@ -220,7 +223,7 @@ def test_systemd_stopping_the_hourly_run_ends_every_call_and_the_next_run_files_
                     *[f"--setenv={k}={stand_in['env'][k]}" for k in keep if k in stand_in["env"]], *CAPTURE_RUN],
                    check=True)
     try:
-        running = stand_in["calls"](2)
+        running = stand_in["calls"](1)  # s1's filing: s2's and the summaries never start
     finally:  # SIGTERM to its every process, and to every one it starts while it stops; the stop waits for them all
         subprocess.run(["systemctl", "--user", "stop", unit], check=True, timeout=30)  # well before systemd's own kill
     calls = stand_in["calls"]()

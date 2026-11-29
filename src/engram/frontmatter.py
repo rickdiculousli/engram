@@ -14,6 +14,18 @@ def split(text: str) -> tuple[dict | None, str]:
     return fields, text[end + 5:]
 
 
+def page(text: str) -> tuple[dict | None, str, str | None]:
+    """A page as every reader of the record's pages takes it: (fields, body, None), or (None, text, why) when its front
+    matter doesn't parse. Such a page is passed over by them all, and the index's read names it once in health
+    (sources.sections.docs_for), so one hand edit gone wrong never stops the rest."""
+    try:
+        fields, body = split(text)
+    except (ValueError, yaml.YAMLError) as e:
+        at = getattr(e, "problem_mark", None)  # the YAML's line, the file's second being its first
+        return None, text, f"line {at.line + 2}: {e.problem}" if at else str(e)
+    return fields, body, None
+
+
 def _scalar(v: str) -> str:
     if v == "" or v != v.strip() or any(c in v for c in ":#[]{},&*!|>'\"%@`") or v.lower() in ("null", "~"):
         return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'

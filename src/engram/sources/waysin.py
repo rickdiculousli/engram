@@ -111,7 +111,7 @@ def _keys(d: Domain, conf: config.Record, docs: list[tuple]) -> dict[tuple[str, 
     for pat in ways.theory.threads if ways.theory else ():  # a loop or condition by its name: its own file
         from engram import frontmatter
         for f in sorted(repo.glob(pat + ".md")) if repo else []:
-            fm, _ = frontmatter.split(f.read_text())
+            fm, _, _ = frontmatter.page(f.read_text())
             if fm and fm.get("id"):
                 rel = f.relative_to(repo).as_posix()
                 add("theory", fm["id"], _phrases(*[str(s) for s in fm.get("say") or []]), [r for r in refs if r.split("#", 1)[0] == rel])

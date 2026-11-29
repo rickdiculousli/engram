@@ -4,8 +4,6 @@ import re
 import subprocess
 from pathlib import Path
 
-import yaml
-
 from engram import commitmsg, config, dates, frontmatter, notes, theory
 from engram.config import Domain
 from engram.index import Doc
@@ -176,11 +174,9 @@ def docs_for(d: Domain) -> tuple[list[Doc], list[str]]:
     bare = vault.is_vault(d.repo)
     for rel in files(d):
         text = (d.repo / rel).read_text(errors="replace")
-        try:
-            fm = frontmatter.split(text)[0] if rel.suffix == ".md" else None
-        except (ValueError, yaml.YAMLError) as e:
-            at = getattr(e, "problem_mark", None)  # the YAML's line, the file's second being its first
-            skipped.append(f"{rel.as_posix()} ({f'line {at.line + 2}: {e.problem}' if at else e})")
+        fm, _, bad = frontmatter.page(text) if rel.suffix == ".md" else (None, text, None)
+        if bad:
+            skipped.append(f"{rel.as_posix()} ({bad})")
             continue
         if bare and rel.suffix == ".md" and vault.is_page(text):  # engram's own session page is never a note
             continue

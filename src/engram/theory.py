@@ -166,7 +166,7 @@ def load(repo: Path, asof: str | None = None) -> Graph:
     own = kinds(repo)
     for folder, kind in [("theory", ""), *((k.folder, name) for name, k in own.items())]:
         for p in sorted((repo / folder).glob("*.md")) if (repo / folder).exists() else []:
-            fm, body = frontmatter.split(p.read_text())
+            fm, body, _ = frontmatter.page(p.read_text())
             if not fm or not fm.get("id"):
                 continue
             head = next((l.lstrip("# ").strip() for l in body.splitlines() if l.startswith("# ")), fm["id"])
@@ -176,13 +176,17 @@ def load(repo: Path, asof: str | None = None) -> Graph:
                                      head, [str(s) for s in fm.get("stories") or []], [str(s) for s in fm.get("say") or []],
                                      str(fm.get("since", "")), str(fm.get("by", "")), str(fm.get("quote") or ""))
     for p in sorted((repo / "evidence").glob("D[0-9]*-*.md")) if (repo / "evidence").exists() else []:
-        fm, _ = frontmatter.split(p.read_text())
+        fm, _, bad = frontmatter.page(p.read_text())
+        if bad:
+            continue
         did = str((fm or {}).get("id") or p.name.split("-", 1)[0])
         things[f"discovery/{did}"] = Thing(f"discovery/{did}", "discovery", did, p.relative_to(repo).as_posix(),
                                            str((fm or {}).get("title", did)))
     for folder, kind in (("evidence/staging", "pattern"), ("questions", "question")):
         for p in sorted((repo / folder).glob("*.md")) if (repo / folder).exists() else []:
-            fm, body = frontmatter.split(p.read_text())
+            fm, body, bad = frontmatter.page(p.read_text())
+            if bad:
+                continue
             head = next((l.lstrip("# ").strip() for l in (body or p.read_text()).splitlines() if l.startswith("# ")), p.stem)
             things[f"{kind}/{p.stem}"] = Thing(f"{kind}/{p.stem}", kind, p.stem, p.relative_to(repo).as_posix(), head)
     edges, status, retired, stage, word = [], {}, {}, {}, {}

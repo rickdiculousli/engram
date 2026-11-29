@@ -138,10 +138,7 @@ def _list(v, sep: str = r"[,\s]+") -> list[str]:
 
 
 def _note(text: str) -> tuple[dict, str]:
-    try:
-        fm, body = frontmatter.split(text)
-    except Exception:  # a vault's frontmatter isn't checked by anyone; a broken one is read as text
-        return {}, text
+    fm, body, _ = frontmatter.page(text)  # a vault's frontmatter isn't checked by anyone; a broken one is read as text
     return {str(k).lower(): v for k, v in (fm or {}).items()}, body  # Obsidian's property names ignore case
 
 

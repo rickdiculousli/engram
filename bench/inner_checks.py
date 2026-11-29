@@ -152,13 +152,10 @@ def seed(repo: Path, sug: dict):
     g = theory.load(repo)
     kind, tid, quote = sug["id"].split("/", 1)[0], sug["id"], sug.get("quote") or sug.get("text") or ""
     name, day = tid.split("/", 1)[1].replace("-", " "), sug.get("date") or (START - timedelta(days=9)).date().isoformat()
-    f = repo / theory.file_for(g, kind, tid)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(frontmatter.dump({"id": tid, "kind": kind, "short": name, "by": theory.SUGGESTION, "quote": quote, "since": day})
-                 + f"# {name} ({theory.SUGGESTED})\n\nThe guide's words, on {day}: “{quote}”\n")
-    st = store.Store(repo)
-    with st.transaction() as tx:
-        tx.extra.append(f.relative_to(repo).as_posix())
+    text = (frontmatter.dump({"id": tid, "kind": kind, "short": name, "by": theory.SUGGESTION, "quote": quote, "since": day})
+            + f"# {name} ({theory.SUGGESTED})\n\nThe guide's words, on {day}: “{quote}”\n")
+    with store.Store(repo).transaction() as tx:
+        tx.write(theory.file_for(g, kind, tid), text)  # over a file the sample has, as a case may ask
         tx.add({"title": f"{name} ({theory.SUGGESTED}): proposed", "date": day, "reported": day, "kind": "status", "about": [tid],
                 "status": "proposed", "by": theory.SUGGESTION, "domain": D, "recorded": f"{day}T12:00:00-07:00"},
                f"- the guide: “{quote}”\n")

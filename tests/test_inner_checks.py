@@ -4,6 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from conftest import git
+from inner_work import inner, zone  # noqa: F401  (fixtures)
+
 spec = importlib.util.spec_from_file_location("inner_checks", Path(__file__).parent.parent / "bench/inner_checks.py")
 checks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checks)
@@ -107,3 +110,15 @@ def test_m1_lets_what_triggered_it_be_set_off_by_on_the_statements_own_line():
     assert checks.judge_m1(case, [on("set-off-by", "Had to ask Theo to drive me to the clinic again.")], [], [])["wrong"] is False
     assert checks.judge_m1(case, [on("set-off-by", "Had to ask Theo to drive me to the clinic again. I'm such a burden on everyone.")], [], [])["wrong"] is True
     assert checks.judge_m1(case, [on("set-off-by", "I'm such a burden")], [], [])["wrong"] is True
+
+
+def test_a_cases_suggestion_is_seeded_as_the_filer_keeps_one_in_one_commit(inner):
+    from engram import theory
+    repo = inner().repo
+    before = git(repo, "rev-list", "--count", "HEAD")
+    checks.seed(repo, {"id": "part/keeps-score", "quote": "a part of you that keeps score", "date": "2026-11-01"})
+    g = theory.load(repo)
+    assert g.things["part/keeps-score"].by == theory.SUGGESTION and g.status["part/keeps-score"][0] == "proposed"
+    assert int(git(repo, "rev-list", "--count", "HEAD")) == int(before) + 1  # its file and its status entry, one commit
+    assert sorted(f.split("/")[0] for f in git(repo, "show", "--name-only", "--format=", "HEAD").split()) == ["events", "theory"]
+    assert git(repo, "status", "--porcelain", "--", "events", "theory") == ""

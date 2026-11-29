@@ -70,36 +70,36 @@ def wanted(domain: str) -> list[tuple[str, str, str]]:
     return out
 
 
-def _ask(prompt: str, system: str = SYSTEM) -> tuple[str, dict]:
+def _ask(prompt: str, system: str = SYSTEM) -> tuple[str, float]:
     return llm.ask(prompt, system, model=MODEL, effort=EFFORT)
 
 
 def _summaries(reply: str) -> list[dict]:
-    """The reply's summaries; a reply that isn't one gives none, so its records are cached without a summary rather than
-    asked again every hour."""
-    try:  # the first JSON object in it, whatever prose follows
-        got = json.JSONDecoder().raw_decode(reply, reply.index("{"))[0].get("summaries")
-    except (ValueError, AttributeError):
-        return []
-    return [s for s in got if isinstance(s, dict)] if isinstance(got, list) else []
+    """The reply's summaries, from its first JSON object whatever prose follows; a reply that holds no list of them is
+    Unreadable, so nothing is cached from it and its records are asked again."""
+    got = llm.parse(reply).get("summaries")
+    if not isinstance(got, list):
+        raise llm.Unreadable("the reply holds no list of summaries")
+    return [s for s in got if isinstance(s, dict)]
 
 
 def run(domain: str, limit: int | None = None) -> dict:
-    """Summarize the long records not yet cached, up to `limit`; returns counts, failures and usage."""
+    """Summarize the long records not yet cached, up to `limit`; returns counts and the sentences dropped, by why. A
+    record the reply leaves out isn't cached: it's asked again."""
     cache = _cache(domain)
     system = pack.load(domain).prompts.get("recsum_system") or SYSTEM
     todo = [w for w in wanted(domain) if not (cache / f"{_key(w[2])}.json").exists()][:limit]
-    stats = {"records": len(todo), "kept": 0, "sentences": 0, "dropped": {}, "in": 0, "out": 0, "usd": 0.0}
+    stats = {"records": len(todo), "kept": 0, "sentences": 0, "dropped": {}}
     for i in range(0, len(todo), BATCH):
         batch = todo[i:i + BATCH]
         records = "\n\n".join(f"<record id=\"{n}\">\n{title}\n\n{body}\n</record>" for n, (_, title, body) in enumerate(batch))
-        reply, used = _ask(config.voice(PROMPT).format(records=records), system)
-        for k in ("in", "out", "usd"):
-            stats[k] += used[k]
+        reply, _ = _ask(config.voice(PROMPT).format(records=records), system)
         got = {str(s.get("id")): s.get("sentences") or [] for s in _summaries(reply)}
         for n, (ref, _, body) in enumerate(batch):
+            if str(n) not in got:
+                continue
             keep = []
-            for s in got.get(str(n), []):
+            for s in got[str(n)]:
                 why = check(s, body) if isinstance(s, dict) else "not a sentence"
                 stats["sentences"] += 1
                 if why:

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from engram import commitmsg, config, frontmatter, relink, theory, verbatim
+from engram import commitmsg, config, frontmatter, llm, relink, theory, verbatim
 from engram.paths import record_conf
 from engram.store import Event, Store
 
@@ -235,8 +235,8 @@ def regroup(domain: str, root: Path, ask=None, dry_run: bool = False) -> dict:
               or "nothing") for e in stmts]
     reply, usd = (ask or _ask)(config.voice(p.prompts["regroup"]).format(statements="\n".join(lines), beliefs=block(st, g, s)))
     res["usd"] += usd
-    from engram.capture import _new_id, reply_json
-    got = reply_json(reply)
+    from engram.capture import _new_id
+    got = llm.parse(reply)
     for what in ("remove", "removes", "unlink"):
         for x in got.get(what) or []:
             res["dropped"].append({"text": json.dumps(x)[:120], "why": "a regroup only adds: it never removes a link"})

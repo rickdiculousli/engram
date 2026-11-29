@@ -34,8 +34,8 @@ from engram.store import Store
 KINDS = ("node", "state", "loop")  # the built-in kinds; a record's own (`[theory.kinds]`) sit beside them
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS change (
-  id TEXT PRIMARY KEY, domain TEXT, repo TEXT, at TEXT, summary TEXT, state TEXT, result TEXT, usd REAL DEFAULT 0,
-  shown INTEGER DEFAULT 0, error TEXT
+  id TEXT PRIMARY KEY, domain TEXT, repo TEXT, at TEXT, summary TEXT, state TEXT, result TEXT, shown INTEGER DEFAULT 0,
+  error TEXT
 );
 """
 

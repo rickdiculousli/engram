@@ -1,10 +1,13 @@
-"""The no-tools `claude -p` seam, against a fake `claude` on PATH."""
+"""The model gateway, against a fake `claude` on PATH: what each call sends, how it fails, and the row it writes."""
 import json
+import os
 import sys
+import time
 
 import pytest
 
-from engram import capture, llm, recsum, relink, summarize
+from engram import capture, hourly, llm, recsum, relink, setup, summarize
+from test_capture import LATER, world  # noqa: F401
 
 FAKE = """#!{python}
 import json, os, sys, time
@@ -14,17 +17,22 @@ open(os.environ["FAKE_LOG"], "a").write(json.dumps({{"argv": sys.argv[1:], "stdi
 mode = os.environ["FAKE_MODE"]
 if mode == "ok":
     print(json.dumps({{"result": ' Filed: {{"facts": []}}\\n', "total_cost_usd": 0.5,
-                      "usage": {{"input_tokens": 1, "cache_read_input_tokens": 2, "output_tokens": 3}}}}))
+                      "usage": {{"input_tokens": 1, "cache_read_input_tokens": 2, "cache_creation_input_tokens": 4,
+                                "output_tokens": 3}}}}))
 elif mode == "is_error":
-    print(json.dumps({{"is_error": True, "result": "something went wrong"}}))
+    print(json.dumps({{"is_error": True, "result": "something went wrong", "total_cost_usd": 0.01}}))
 elif mode == "limit":
     print(json.dumps({{"is_error": True, "result": "You've hit your usage limit"}})); sys.exit(1)
+elif mode == "status":
+    print(json.dumps({{"is_error": True, "result": "API Error", "api_error_status": 429}})); sys.exit(1)
+elif mode == "login":
+    print(json.dumps({{"is_error": True, "result": "Not logged in · Please run /login"}})); sys.exit(1)
 elif mode == "empty":
     sys.stderr.write("boom\\n"); sys.exit(2)
 elif mode == "nonjson":
     print("not json")
-elif mode == "timeout":
-    time.sleep(5)
+elif mode == "hang":  # no answer
+    time.sleep(60)
 """
 
 
@@ -35,8 +43,9 @@ def fake(tmp_path, monkeypatch):
     (bin_ / "claude").write_text(FAKE.format(python=sys.executable))
     (bin_ / "claude").chmod(0o755)
     log = tmp_path / "calls.jsonl"
-    monkeypatch.setenv("PATH", f"{bin_}:{__import__('os').environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_LOG", str(log))
+    monkeypatch.setenv("ENGRAM_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("CLAUDE_EFFORT", "max")  # a session's own: never passed on
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
 
@@ -46,13 +55,48 @@ def fake(tmp_path, monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize("mode,said", [("is_error", "something went wrong"), ("limit", "You've hit your usage limit"),
-                                       ("empty", "boom"), ("nonjson", "not json"), ("timeout", "timed out")])
-def test_a_failed_call_is_unavailable_with_what_it_said(fake, mode, said):
+@pytest.mark.parametrize("mode,kind,said", [
+    ("is_error", llm.Failed, "something went wrong"), ("empty", llm.Failed, "boom"), ("nonjson", llm.Failed, "not json"),
+    ("limit", llm.UsageLimit, "You've hit your usage limit"), ("status", llm.UsageLimit, "API Error"),
+    ("login", llm.LoggedOut, "Please run /login")])
+def test_a_failed_call_fails_as_its_kind_with_what_it_said_and_its_row(fake, mode, kind, said):
     fake(mode)
-    with pytest.raises(llm.Unavailable, match=said) as e:
-        llm.ask("p", "s", model="m", effort="low", timeout=1)
-    assert isinstance(e.value, RuntimeError)
+    with llm.on(job="hourly", area="notes", stage="file"), pytest.raises(kind, match=said):
+        llm.ask("p", "s", model="m", effort="low")
+    [row] = llm.calls()
+    assert (row["job"], row["area"], row["stage"], row["ok"]) == ("hourly", "notes", "file", 0)
+    assert row["usd"] == (0.01 if mode == "is_error" else 0.0)  # what it reported, even failing
+    assert issubclass(kind, llm.Outage) == (mode in ("limit", "status", "login"))  # these stop a run for every area
+
+
+def test_a_call_past_its_timeout_times_out_and_writes_its_row(fake):
+    fake("hang")
+    began = time.time()
+    with pytest.raises(llm.TimedOut):
+        llm.ask("p", model="m", effort="low", timeout=2)
+    assert time.time() - began < 20
+    assert [r["ok"] for r in llm.calls()] == [0]
+
+
+def test_every_answered_call_writes_its_row_with_what_the_cli_reported(fake):
+    fake("ok")
+    with llm.on(job="hourly") as run, llm.on(area="notes", stage="summary"):
+        assert llm.ask("p", model="claude-opus-5-5", effort="low") == (' Filed: {"facts": []}\n', 0.5)
+    with llm.on(job="hourly") as other:
+        llm.ask("p", model="claude-opus-5-5", effort="low")
+    [row] = llm.calls(run=run["run"])
+    assert {k: row[k] for k in ("job", "area", "stage", "model", "tokens_in", "tokens_out", "cache_read", "cache_write",
+                                "usd", "ok")} == {"job": "hourly", "area": "notes", "stage": "summary",
+                                                  "model": "claude-opus-5-5", "tokens_in": 1, "tokens_out": 3,
+                                                  "cache_read": 2, "cache_write": 4, "usd": 0.5, "ok": 1}
+    assert run["run"] != other["run"] and llm.spent(job="hourly") == 1.0
+
+
+def test_a_reply_is_its_first_json_object_and_one_with_none_is_unreadable():
+    assert llm.parse('Here: {"a": {"b": 1}} and later {"c": 2}') == {"a": {"b": 1}}
+    for reply in ("nothing to file", '{"a": ', "{not json} then {}"):
+        with pytest.raises(llm.Unreadable):
+            llm.parse(reply)
 
 
 RECSUM_ASK = recsum._ask  # the real one: conftest swaps it out so no other test calls a model
@@ -65,10 +109,9 @@ SITES = [  # each call site, the system prompt and effort it sends, and what it 
      (' Filed: {"facts": []}\n', 0.5)),
     (lambda: relink._asker("")("P"), "", "low", (' Filed: {"facts": []}\n', 0.5)),  # a pack with no relink_system words
     (lambda: relink._ask("P", "pack words", "medium"), "pack words", "medium", (' Filed: {"facts": []}\n', 0.5)),
-    (lambda: RECSUM_ASK("P"), recsum.SYSTEM, "low", (' Filed: {"facts": []}\n', {"in": 3, "out": 3, "usd": 0.5})),
-    (lambda: summarize._claude("P", summarize.SEGMENT_MODEL), summarize.SYSTEM, "low",
-     ('Filed: {"facts": []}', {"in": 3, "out": 3, "usd": 0.5})),
-    (lambda: llm.ask_json("P"), llm.SYSTEM, "low", ({"facts": []}, {"usd": 0.5})),
+    (lambda: RECSUM_ASK("P"), recsum.SYSTEM, "low", (' Filed: {"facts": []}\n', 0.5)),
+    (lambda: summarize._claude("P", summarize.SEGMENT_MODEL), summarize.SYSTEM, "low", ('Filed: {"facts": []}', 0.5)),
+    (lambda: llm.ask_json("P"), llm.SYSTEM, "low", ({"facts": []}, 0.5)),
 ]
 
 
@@ -88,3 +131,14 @@ def test_no_system_prompt_sends_no_flag(fake):
     calls = fake("ok")
     llm.ask("P", model="m", effort="low")
     assert "--system-prompt" not in calls()[0]["argv"]
+
+
+def test_the_hourly_runs_spend_is_every_call_it_made_its_summaries_included(fake, world):
+    calls = fake("ok")  # every call answers at $0.50
+    t = world["path"].stat().st_mtime - 3 * 3600  # a session idle long enough to be summarized, then filed
+    os.utime(world["path"], (t, t))
+    out = hourly.run(now=LATER)
+    made = [c["argv"][c["argv"].index("--system-prompt") + 1] for c in calls()]
+    assert summarize.SYSTEM in made and len(made) > made.count(summarize.SYSTEM)  # it summarized, and it filed
+    assert out["usd"] == 0.5 * len(made)
+    assert f"${0.5 * len(made):.2f}" in "\n".join(setup.status(world["repo"]))

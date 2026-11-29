@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from engram import config, search, summarize
+from engram import config, llm, search, summarize
 from engram.paths import data_path
 from engram.sources import sessions
 from test_sessions import turn, world, write_session  # noqa: F401  (world is a fixture)
@@ -219,11 +219,11 @@ def test_a_failed_call_stops_the_run(world, monkeypatch):
     sessions.ingest(world["doms"], root)
 
     def limit(prompt, model):
-        raise summarize.Unavailable("You've hit your weekly limit")
+        raise llm.UsageLimit("You've hit your weekly limit")
 
     monkeypatch.setattr(summarize, "_claude", limit)
     out = summarize.run(workers=1)
-    assert out["stopped"] == "You've hit your weekly limit" and out["summarized"] == 0
+    assert out["stopped"] == "UsageLimit: You've hit your weekly limit" and out["summarized"] == 0
 
 
 def test_a_session_is_read_once_and_checked_once_and_an_old_summary_gets_its_days_with_no_call(world, monkeypatch):

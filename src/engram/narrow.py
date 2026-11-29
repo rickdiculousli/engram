@@ -10,7 +10,7 @@ from datetime import date, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from engram import capture, commitmsg, config, ingest, pack, periods, relink, store, units, verbatim
+from engram import capture, commitmsg, config, ingest, llm, pack, periods, relink, store, units, verbatim
 from engram.index import open_index
 from engram.paths import index_path
 from engram.sources import sections
@@ -93,7 +93,7 @@ def _pass(domain: str, root: Path, ask, dry_run: bool, out: dict):
             continue
         fields = {"document": f, "date": day, "text": (root / f).read_text(errors="replace")[:relink.SWEEP_BUDGET]}
         try:
-            said = capture.reply_json(_call(ask, out, config.voice(p.prompts["narrow"]).format(
+            said = llm.parse(_call(ask, out, config.voice(p.prompts["narrow"]).format(
                 **fields, entries="\n\n".join(map(_line, cands.values()))))).get("narrows")
             for r in said if isinstance(said, list) else []:
                 r = r if isinstance(r, dict) else {}
@@ -104,8 +104,8 @@ def _pass(domain: str, root: Path, ask, dry_run: bool, out: dict):
                 if re.match(r"\W*yes\b", yes, re.I):
                     found.setdefault(e.id, {}).setdefault(day, f)
                 elif not re.match(r"\W*no\b", yes, re.I):
-                    raise capture.ReplyError("the confirm said neither yes nor no")
-        except capture.ReplyError:
+                    raise llm.Unreadable("the confirm said neither yes nor no")
+        except llm.Unreadable:
             out["failed"] += 1
     sure = {i: next(iter(d.items())) for i, d in found.items() if len(d) == 1}
     out["disagree"] = len(found) - len(sure)

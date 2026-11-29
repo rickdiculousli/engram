@@ -69,7 +69,7 @@ How the pass behaves is each repo's rules section of `.engram/README.md` and `sk
 - `engram refine run --print` prints each pass's command and spends nothing; `--repo <name>` runs one repo even if it passed this week; `--dry-run <dir>` has each pass write its plan there and land nothing.
 - `engram refine install` writes and loads `engram.refine`; running it again changes nothing.
 - `engram refine review <worktree>` and `engram refine land <worktree>` are the only way a change lands, from the pass or from a session building a spec the owner said "apply" to: a fresh reviewer's verdict, and landing what it passed.
-- The ledger, each pass's report (`refine/runs/<week>/`), each review and landing (`refine/reviews.jsonl`) and the job's log are in the data folder's `refine/`.
+- Each pass's and sweep's run (`refine/ledger.jsonl`), each pass's report (`refine/runs/<week>/`), each review and landing (`refine/reviews.jsonl`) and the job's log are in the data folder's `refine/`; what each cost is in its spend ledger, `spend.sqlite`.
 
 ## Health
 

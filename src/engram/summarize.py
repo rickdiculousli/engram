@@ -75,9 +75,6 @@ AUTOMATED = [(re.compile(p, re.S | re.M), label) for p, label in [
      r"|Please analyze this codebase|You are executor \S+ in |YOUR PREVIOUS ANSWER WAS REJECTED)", "Prompt")]]
 
 
-Unavailable = llm.Unavailable  # a call failed instead of answering: run() stops on it and keeps done sessions; tests raise it
-
-
 @dataclass
 class Turn:
     line: int
@@ -557,13 +554,9 @@ The segment:
 <<<
 """
 
-def _claude(prompt: str, model: str) -> tuple[str, dict]:
-    text, used = llm.ask(prompt, SYSTEM, model=model, effort=SEGMENT_EFFORT)
-    return text.strip(), used
-
-
-def _add(a: dict, b: dict) -> dict:
-    return {k: round(a.get(k, 0) + b.get(k, 0), 6) for k in ("in", "out", "usd")}
+def _claude(prompt: str, model: str) -> tuple[str, float]:
+    text, usd = llm.ask(prompt, SYSTEM, model=model, effort=SEGMENT_EFFORT)
+    return text.strip(), usd
 
 
 FAILED_ITEM = re.compile(r"^(claims|chronology|reported|complaints|decisions|updates|contradictions|filed|open|topics)\[(\d+)\]"
@@ -592,26 +585,33 @@ def _drop_failing(out: dict, errs: list[str]) -> tuple[dict, list]:
 
 def _ask(prompt: str, model: str, turns: dict[int, str], text: str, vocab: set[str], stitched: bool, cap: int | None = None,
          reach: dict[int, str] | None = None) -> dict:
-    """One call, linted; a failure is retried once with its errors; a second failure flags it."""
-    reply, used = _claude(prompt, model)
-    out = characterize(llm.parse(reply), turns, stitched)
-    errs = lint(out, turns, text, vocab, stitched, cap, reach) if out is not None else ["the reply is not JSON"]
+    """One call, linted; a failure is retried once with its errors; a second failure flags it. A reply with no JSON is
+    retried the same way, and when neither reply has any, the read is Unreadable: never an empty summary kept."""
+    def read(reply: str):
+        try:
+            out = characterize(llm.parse(reply), turns, stitched)
+        except llm.Unreadable:
+            return None, ["the reply is not JSON"]
+        return out, lint(out, turns, text, vocab, stitched, cap, reach)
+
+    reply, _ = _claude(prompt, model)
+    out, errs = read(reply)
     tries = 1
     if errs:
         retry = (prompt + "\n\nYour previous reply failed these checks. Reply again with the whole JSON, fixed:\n- "
                  + "\n- ".join(errs[:40]) + "\n\nYour previous reply:\n" + reply[:20000])
-        reply2, used2 = _claude(retry, model)
-        used = _add(used, used2)
-        out2 = characterize(llm.parse(reply2), turns, stitched)
-        errs2 = lint(out2, turns, text, vocab, stitched, cap, reach) if out2 is not None else ["the reply is not JSON"]
+        reply2, _ = _claude(retry, model)
+        out2, errs2 = read(reply2)
         tries = 2
         if out2 is not None or out is None:
             out, errs = out2, errs2
+    if out is None:
+        raise llm.Unreadable("neither the reply nor its retry held JSON")
     dropped = []
     if errs and isinstance(out, dict):
         out, dropped = _drop_failing(out, errs)
         errs = lint(out, turns, text, vocab, stitched, cap, reach)
-    return {"summary": out, "lint": errs, "flagged": bool(errs), "tries": tries, "usage": used, "dropped": dropped}
+    return {"summary": out, "lint": errs, "flagged": bool(errs), "tries": tries, "dropped": dropped}
 
 
 def vocabulary() -> set[str]:
@@ -803,12 +803,12 @@ def complete(pl: dict) -> bool:
     return True
 
 
-def summarize_session(pl: dict, vocab: set[str]) -> tuple[dict, dict]:
-    """The session's summary, stored, and what this call spent; the stored usage is the session's running total."""
+def summarize_session(pl: dict, vocab: set[str]) -> dict:
+    """The session's summary, stored."""
     s, domain, turns, seg, text, sha = (pl[k] for k in ("session", "domain", "turns", "seg", "text", "sha"))
     prev = pl["stored"] or {}
     old = {g["sha"]: g for g in prev.get("segments", []) if _versions(prev)["segment"] == segment_version(domain)}
-    used, lines, all_lines = {}, {t.line: t.text for t in seg}, {t.line: t.text for t in turns}
+    lines, all_lines = {t.line: t.text for t in seg}, {t.line: t.text for t in turns}
     place = _place(s.title, turns[0].ts[:10], len(turns) - len(seg))
     if sha in old:
         g = {**old[sha], "segment": 1}
@@ -816,7 +816,6 @@ def summarize_session(pl: dict, vocab: set[str]) -> tuple[dict, dict]:
         g = {"segment": 1, "first_line": seg[0].line, "last_line": seg[-1].line, "start": seg[0].ts, "end": seg[-1].ts,
              "sha": sha, "first": _ask(_segment_prompt(domain, text, vocab, place), SEGMENT_MODEL, lines, text, vocab, False,
                                        claims_cap(text))}
-        used = _add(used, g["first"]["usage"])
     # The second pass re-reads the session with its first reading, and is redone when that changes. It stands unless it
     # fails lint where the first reading passed.
     near = [None, g["first"]["summary"], None]
@@ -826,28 +825,26 @@ def summarize_session(pl: dict, vocab: set[str]) -> tuple[dict, dict]:
         if SECOND_PASS and g["first"]["summary"] is not None:
             second = _ask(_refine_prompt(domain, text, vocab, place, near), SEGMENT_MODEL, lines, text, vocab, False,
                           claims_cap(text), reach=all_lines)
-            used = _add(used, second["usage"])
             if not second["flagged"] or g["first"]["flagged"]:
                 pick = second
         g.update({"summary": pick["summary"], "lint": pick["lint"], "flagged": pick["flagged"], "context": ctx,
                   "pass": "second" if pick is second else "first",
-                  "second": second and {k: second[k] for k in ("lint", "flagged", "tries", "usage")}})
+                  "second": second and {k: second[k] for k in ("lint", "flagged", "tries")}})
     full = render_turns(turns)
     session = as_session(g["summary"] or {})
     cap = max(CHRONOLOGY_CAP, claims_cap(full))  # its chronology is the read's claims, so a long read's own cap holds
-    stitch = {"summary": session, "lint": lint(session, all_lines, full, vocab, True, cap), "tries": 0, "usage": {}}
+    stitch = {"summary": session, "lint": lint(session, all_lines, full, vocab, True, cap), "tries": 0}
     stitch["flagged"] = bool(stitch["lint"])
     data = {"stem": s.stem, "domain": domain, "path": str(pl["path"]), "title": s.title, "project": s.project,
             "prompt_version": {"segment": segment_version(domain), "stitch": STITCH_VERSION}, "models": {"segment": SEGMENT_MODEL, "stitch": None}, "made": now(),
             "turns": len(turns), "first": turns[0].ts, "last": turns[-1].ts, "days": _days(turns),
             "segments": [g], "stitch": stitch,
-            "flagged": ([1] if g["flagged"] else []) + (["stitch"] if stitch["flagged"] else []),
-            "usage": _add(prev.get("usage", {}) if pl["stored"] else {}, used)}
+            "flagged": ([1] if g["flagged"] else []) + (["stitch"] if stitch["flagged"] else [])}
     _write(store_dir(domain) / f"{s.stem}.json", data)
     for other in config.load():
         if other != domain:
             (store_dir(other) / f"{s.stem}.json").unlink(missing_ok=True)
-    return data, used
+    return data
 
 
 def run(domain: str | None = None, stems: list[str] | None = None, limit: int | None = None, workers: int = 4,
@@ -861,7 +858,7 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
     todo = [x for x in known_sessions(domain, stems) if x[1] not in broken | unasked]
     if sample:
         todo = sorted(todo, key=lambda x: _sha(seed + x[0].stem))
-    counts = {"summarized": 0, "current": 0, "flagged": 0, "usage": {}, "stopped": None}
+    counts = {"summarized": 0, "current": 0, "flagged": 0, "stopped": None}
     stop = threading.Event()
     lock = threading.Lock()
     picked = 0
@@ -887,28 +884,29 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
                 return
             picked += 1
         try:
-            data, spent = summarize_session(pl, vocab)
-        except Unavailable as e:
+            with llm.on(area=pl["domain"], stage="summary"):
+                data = summarize_session(pl, vocab)
+        except llm.Failure as e:
             stop.set()
-            counts["stopped"] = str(e)
+            counts["stopped"] = f"{type(e).__name__}: {e}"
             return
         with lock:
             counts["summarized"] += 1
             counts["flagged"] += bool(data["flagged"])
-            counts["usage"] = _add(counts["usage"], spent)
 
     with ThreadPoolExecutor(workers) as pool:
-        list(pool.map(one, todo))
+        list(pool.map(llm.carried(one), todo))
     return counts
 
 
 def estimate(domain: str | None = None) -> dict:
-    """Sessions and list-price dollars a full run would take, before anything is spent, priced at what a session's read
-    and its second pass have cost so far."""
+    """Sessions and list-price dollars a full run would take, before anything is spent: a session priced at what a
+    summary call has cost so far (the spend ledger) times the calls a session's read and second pass have taken."""
     made = [json.loads(p.read_text()) for p in (data_path("summaries")).glob("*/*.json")]
-    reads = [_add((g.get("first") or g).get("usage") or {}, (g.get("second") or {}).get("usage") or {})
-             for d in made for g in d["segments"] if (g.get("first") or g).get("usage")]
-    per = sum(r["usd"] for r in reads) / len(reads) if reads else None
+    tries = [g["first"].get("tries", 1) + ((g.get("second") or {}).get("tries") or 0)
+             for d in made for g in d["segments"] if g.get("first")]
+    paid = [r["usd"] for r in llm.calls(stage="summary") if r["ok"]]
+    per = sum(paid) / len(paid) * sum(tries) / len(tries) if paid and tries else None
     out: dict = {}
     for path, dom in known_sessions(domain):
         pl = plan(path, dom)
@@ -923,7 +921,7 @@ def estimate(domain: str | None = None) -> dict:
         o["usd_list"] += per or 0.0
     for o in out.values():
         o["usd_list"] = round(o["usd_list"], 2)
-    return {"by_domain": out, "usd_list": round(sum(o["usd_list"] for o in out.values()), 2), "measured_from": len(reads),
+    return {"by_domain": out, "usd_list": round(sum(o["usd_list"] for o in out.values()), 2), "measured_from": len(paid),
             "usd_per_session": per and round(per, 4)}
 
 

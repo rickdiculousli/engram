@@ -1,9 +1,8 @@
 import json
-import subprocess
 
 import pytest
 
-from engram import evalset
+from engram import evalset, llm
 
 
 @pytest.mark.fast
@@ -74,7 +73,7 @@ def test_chain_links_and_grouping():
 @pytest.mark.fast
 def test_a_usage_limit_leaves_questions_unrun_and_resumable(monkeypatch, tmp_path):
     limit = json.dumps({"type": "result", "is_error": True, "result": "You've hit your weekly limit"})
-    monkeypatch.setattr(evalset.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, limit, ""))
+    monkeypatch.setattr(llm, "_spawn", lambda *a: (1, limit, ""))
     assert evalset._claude("q", {}, None, [])[:2] == ("", "You've hit your weekly limit")
     asked = []
 
@@ -104,7 +103,7 @@ def test_a_call_reports_its_tokens_and_what_it_read(monkeypatch):
              {"type": "assistant", "message": {"usage": {"input_tokens": 2, "cache_read_input_tokens": 1500}, "content": []}},
              {"type": "result", "result": "the answer", "usage": {"input_tokens": 4, "cache_read_input_tokens": 2500, "output_tokens": 50}}]
     out = "\n".join(json.dumps(l) for l in lines)
-    monkeypatch.setattr(evalset.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
+    monkeypatch.setattr(llm, "_spawn", lambda *a: (0, out, ""))
     text, err, info = evalset._claude("q", {}, None, [])
     assert (text, err) == ("the answer", "") and info["tokens"] == 2554 and (info["base"], info["context"]) == (1002, 1502)
     assert info["reads"] == ["/r/logs/a.md"] and info["greps"] == ["/r/logs/b.md:3:x here"]

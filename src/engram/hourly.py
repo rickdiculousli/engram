@@ -24,7 +24,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import capture, config, daily, ingest, narrow, notes, pack, recsum, refine, relink, review, setup, store, summarize, vaultpages
+from engram import capture, config, daily, ingest, llm, narrow, notes, pack, recsum, refine, relink, review, setup, store, summarize, vaultpages
 from engram import now as now_mod
 from engram.paths import data_path, record_conf
 from engram.sources import sessions, vault
@@ -69,8 +69,10 @@ def lock(wait: bool = False):
 
 def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime | None = None) -> dict:
     """The hourly job: index changed sessions, file every due session of each repo set up, repair the install. A dry
-    run files nothing and moves no mark; with `ask` set to `capture.prompt_only` it also spends nothing."""
-    out = {"sessions": 0, "filed": 0, "renewed": 0, "dropped": [], "kept": [], "would_file": [], "usd": 0.0, "skipped": False, "error": None, "repairs": [], "narrowing": {}}
+    run files nothing and moves no mark; with `ask` set to `capture.prompt_only` it also spends nothing. What it spent
+    (`usd`) is the spend ledger's for its run: every call it made, written as it was made."""
+    out = {"sessions": 0, "filed": 0, "renewed": 0, "dropped": [], "kept": [], "would_file": [], "usd": 0.0, "skipped": False,
+           "error": None, "repairs": [], "narrowing": {}}
     with lock() as got:
         if not got:
             out["skipped"] = True
@@ -83,108 +85,116 @@ def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime |
                         ingest.record(d)
             if not dry_run:
                 with contextlib.closing(capture.db()) as c, c:
-                    c.execute("INSERT INTO run VALUES (?, ?, ?, ?, ?, ?, ?)",
-                              (capture._now().isoformat(timespec="seconds"), 1, 0, 0, 0, 0.0, None))
+                    c.execute("INSERT INTO run (at, ok, sessions, filed, dropped, error) VALUES (?, ?, ?, ?, ?, ?)",
+                              (capture._now().isoformat(timespec="seconds"), 1, 0, 0, 0, None))
             return out
-        with contextlib.closing(capture.db()) as c:
-            repos = {d: Path(r) for d, r in c.execute("SELECT domain, root FROM repo")}
-        summed = set()  # the domains whose summaries went through this run
-        try:
-            sessions.ingest(config.load())
-            if summaries and not dry_run:
-                # without raw transcripts in the index, a session is searchable through its summary
-                for d in [*repos, *(n for n, v in config.load().items() if v.summaries and n not in repos)]:
-                    if stopped := summarize.run(d)["stopped"]:
-                        _error(out, f"summaries {d} stopped: {stopped}")
-                    else:
-                        summed.add(d)
-            summarize.index_all()
-        except FAILED as e:
-            summed.clear()
-            _error(out, f"indexing: {type(e).__name__}: {e}")
-        for d, root in repos.items():
-            idle = due(d, now, root)
-            for p in idle:
-                with contextlib.closing(capture.db()) as c:
-                    upto = (c.execute("SELECT upto FROM filed WHERE session = ?", (p.stem,)).fetchone() or (0,))[0]
-                try:
-                    r = capture.file_session(d, root, p, ask, dry_run)
-                except FAILED as e:  # recorded; the session's mark stays, so the next run tries again
-                    _error(out, f"{p.stem[:8]}: {type(e).__name__}: {e}")
-                    continue
-                try:  # after the filer and apart from it
-                    rn = capture.renew(d, root, p, upto, ask, dry_run)
-                    out["renewed"] += rn["renewed"]
-                    out["usd"] += rn["usd"]
-                except FAILED as e:  # recorded; the mark stays, so the next run reads the session again
-                    _error(out, f"renew {p.stem[:8]}: {type(e).__name__}: {e}")
-                else:
-                    if not dry_run:
-                        capture.mark(*r["mark"])
-                out["sessions"] += 1
-                out["filed"] += r["filed"]
-                out["dropped"] += r["dropped"]
-                out["kept"] += r["kept"]
-                out["would_file"] += r["would_file"]
-                out["usd"] += r["usd"]
-            if not dry_run:  # what he typed in his own apps, before the linking job reads it
-                try:
-                    out["filed"] += capture.app_rows(d, root)
-                except FAILED as e:
-                    _error(out, f"app rows {d}: {type(e).__name__}: {e}")
-            if not dry_run and pack.load(d).prompts.get("narrow"):  # after filing: a dated document narrows a hedged date
-                n = narrow.run(d, root, ask)
-                out["usd"] += n["usd"]
-                out["narrowing"][d] = {k: n[k] for k in narrow.COUNTS if n[k]}
-                if n["error"]:
-                    _error(out, f"narrow {d}: {n['error']}")
-            if not dry_run and relink.kinds(root).hourly:  # after filing: the moments it filed, linked to the theory
-                try:
-                    out["usd"] += (relink.hourly(root, ask, now) or {}).get("usd", 0.0)
-                except FAILED as e:
-                    _error(out, f"linking {d}: {type(e).__name__}: {e}")
-            if not dry_run and pack.load(d).prompts.get("compile"):  # what was handed over or filed, onto the map
-                from engram import compile as compile_mod
-                try:
-                    out["usd"] += compile_mod.run(d)["usd"]
-                except FAILED as e:
-                    _error(out, f"compile {d}: {type(e).__name__}: {e}")
-            if not dry_run and pack.load(d).prompts.get("file"):  # an area engram files for: its long records summarized
-                try:  # a failed call stops it, as it stops the session summaries; what's summarized before it is kept
-                    out["usd"] += recsum.run(d)["usd"]
-                except FAILED as e:
-                    _error(out, f"record summaries {d}: {type(e).__name__}: {e}")
-            if not dry_run and review.on(root):  # the value review, behind its switch; off leaves the job as it was
-                try:
-                    out["usd"] += (review.hourly(d, root, idle, now) or {}).get("usd", 0.0)
-                except FAILED as e:
-                    _error(out, f"review {d}: {type(e).__name__}: {e}")
+        started = capture._now().isoformat(timespec="seconds")  # the run's id in the spend ledger, and its row's time
+        with llm.on(job="hourly", run=started):
+            _run(out, ask, dry_run, summaries, now)
+        out["usd"] = llm.spent(job="hourly", run=started)
         if not dry_run:
-            for cid in relink.pending():  # a theory change whose background re-check never ran
-                try:
-                    out["usd"] += relink.run(cid, force=True).get("usd", 0.0)
-                except FAILED as e:
-                    _error(out, f"relink {cid}: {type(e).__name__}: {e}")
-            from engram import docreg
-            for d, root in repos.items():
-                try:  # a document gets its stable id when first indexed; a new link's heading its anchor
-                    if docreg.load(root):
-                        docreg.sync(root)
-                except FAILED as e:
-                    _error(out, f"docs sync {d}: {type(e).__name__}: {e}")
-                out["repairs"] += setup.repair(d)
-                retry_push(root, out)
-            for d, dom in config.load().items():  # the index takes in what this run filed and summarized, and what's
-                read = None  # built by searching it; a read that fails is the index's to say
-                if dom.repo and dom.repo.exists():  # (`engram health`, every search header), never this run's
-                    with contextlib.suppress(*FAILED):
-                        read = ingest.record(d)
-                if dom.summaries and vault.is_vault(dom.repo):  # a vault's pages, from what was just read
-                    vaultpages.run(d, ok=d in summed and bool(read) and " failed" not in read)
             with contextlib.closing(capture.db()) as c, c:
-                c.execute("INSERT INTO run VALUES (?, ?, ?, ?, ?, ?, ?)", (capture._now().isoformat(timespec="seconds"),
-                          int(out["error"] is None), out["sessions"], out["filed"], len(out["dropped"]), out["usd"], out["error"]))
+                c.execute("INSERT INTO run (at, ok, sessions, filed, dropped, error) VALUES (?, ?, ?, ?, ?, ?)",
+                          (started, int(out["error"] is None), out["sessions"], out["filed"], len(out["dropped"]), out["error"]))
     return out
+
+
+def _step(out: dict, what: str, stage: str, call):
+    """One of the run's jobs, its calls that stage's in the ledger: what it returns, or None when it raised or exited,
+    which is recorded as `what`'s error, and the run goes on."""
+    try:
+        with llm.on(stage=stage):
+            return call()
+    except FAILED as e:
+        _error(out, f"{what}: {type(e).__name__}: {e}")
+        return None
+
+
+def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
+    with contextlib.closing(capture.db()) as c:
+        repos = {d: Path(r) for d, r in c.execute("SELECT domain, root FROM repo")}
+    summed = set()  # the domains whose summaries went through this run
+    try:
+        sessions.ingest(config.load())
+        if summaries and not dry_run:
+            # without raw transcripts in the index, a session is searchable through its summary
+            for d in [*repos, *(n for n, v in config.load().items() if v.summaries and n not in repos)]:
+                if stopped := summarize.run(d)["stopped"]:
+                    _error(out, f"summaries {d} stopped: {stopped}")
+                else:
+                    summed.add(d)
+        summarize.index_all()
+    except FAILED as e:
+        summed.clear()
+        _error(out, f"indexing: {type(e).__name__}: {e}")
+    for d, root in repos.items():
+        with llm.on(area=d):
+            _area(out, d, root, ask, dry_run, now)
+    if dry_run:
+        return
+    for cid in relink.pending():  # a theory change whose background re-check never ran
+        _step(out, f"relink {cid}", "relink", lambda: relink.run(cid, force=True))
+    from engram import docreg
+    for d, root in repos.items():
+        try:  # a document gets its stable id when first indexed; a new link's heading its anchor
+            if docreg.load(root):
+                docreg.sync(root)
+        except FAILED as e:
+            _error(out, f"docs sync {d}: {type(e).__name__}: {e}")
+        out["repairs"] += setup.repair(d)
+        retry_push(root, out)
+    for d, dom in config.load().items():  # the index takes in what this run filed and summarized, and what's
+        read = None  # built by searching it; a read that fails is the index's to say
+        if dom.repo and dom.repo.exists():  # (`engram health`, every search header), never this run's
+            with contextlib.suppress(*FAILED):
+                read = ingest.record(d)
+        if dom.summaries and vault.is_vault(dom.repo):  # a vault's pages, from what was just read
+            vaultpages.run(d, ok=d in summed and bool(read) and " failed" not in read)
+
+
+def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | None):
+    """One repo's part of the run: its due sessions filed and renewed, then its own jobs after filing."""
+    idle = due(d, now, root)
+    for p in idle:
+        with contextlib.closing(capture.db()) as c:
+            upto = (c.execute("SELECT upto FROM filed WHERE session = ?", (p.stem,)).fetchone() or (0,))[0]
+        try:
+            with llm.on(stage="file"):
+                r = capture.file_session(d, root, p, ask, dry_run)
+        except FAILED as e:  # recorded; the session's mark stays, so the next run tries again
+            _error(out, f"{p.stem[:8]}: {type(e).__name__}: {e}")
+            continue
+        try:  # after the filer and apart from it
+            with llm.on(stage="renew"):
+                out["renewed"] += capture.renew(d, root, p, upto, ask, dry_run)["renewed"]
+        except FAILED as e:  # recorded; the mark stays, so the next run reads the session again
+            _error(out, f"renew {p.stem[:8]}: {type(e).__name__}: {e}")
+        else:
+            if not dry_run:
+                capture.mark(*r["mark"])
+        out["sessions"] += 1
+        out["filed"] += r["filed"]
+        out["dropped"] += r["dropped"]
+        out["kept"] += r["kept"]
+        out["would_file"] += r["would_file"]
+    if dry_run:
+        return
+    out["filed"] += _step(out, f"app rows {d}", "app rows", lambda: capture.app_rows(d, root)) or 0  # before the linking job reads it
+    if pack.load(d).prompts.get("narrow"):  # after filing: a dated document narrows a hedged date
+        with llm.on(stage="narrow"):
+            n = narrow.run(d, root, ask)
+        out["narrowing"][d] = {k: n[k] for k in narrow.COUNTS if n[k]}
+        if n["error"]:
+            _error(out, f"narrow {d}: {n['error']}")
+    if relink.kinds(root).hourly:  # after filing: the moments it filed, linked to the theory
+        _step(out, f"linking {d}", "link", lambda: relink.hourly(root, ask, now))
+    if pack.load(d).prompts.get("compile"):  # what was handed over or filed, onto the map
+        from engram import compile as compile_mod
+        _step(out, f"compile {d}", "compile", lambda: compile_mod.run(d))
+    if pack.load(d).prompts.get("file"):  # an area engram files for: its long records summarized; a failed call stops
+        _step(out, f"record summaries {d}", "record summaries", lambda: recsum.run(d))  # it, what's done before it kept
+    if review.on(root):  # the value review, behind its switch; off leaves the job as it was
+        _step(out, f"review {d}", "review", lambda: review.hourly(d, root, idle, now))
 
 
 def _error(out: dict, msg: str):

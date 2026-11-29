@@ -242,7 +242,7 @@ def test_the_jobs_counts_show_in_the_run_and_in_status(rec):
     git(repo, "commit", "-q", "-m", "empty")
     out = hourly.run(ask=asker([ids["scan"]]), summaries=False)
     assert out["narrowing"]["medical"] == {"documents": 2, "undated": 1, "unindexed": 1, "asks": 4, "disagree": 1}
-    assert out["usd"] == pytest.approx(0.06) and out["error"] is None
+    assert out["error"] is None
     line = next(l for l in setup.status(repo) if l.strip().startswith("narrowing:"))
     assert all(words in line for words in ("2 documents", "1 undated", "1 unindexed", "1 disagree", git(repo, "rev-parse", "HEAD").strip()[:8]))
 

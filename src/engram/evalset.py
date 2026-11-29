@@ -1,15 +1,13 @@
 """Fixed question sets: does the expected section come up in the top five, asked raw and asked through Claude?"""
 import json
 import re
-import subprocess
-import tempfile
 import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from engram import claude_env, config, search, usage
+from engram import claude_env, config, llm, search, usage
 from engram.paths import data_path, record_toml
 
 PROMPT = """You're testing a search tool over {owner}'s {domain} records. {owner} asked:
@@ -317,7 +315,7 @@ def _pool(one, qs: list[dict], workers: int) -> list[dict]:
         return row
 
     with ThreadPoolExecutor(workers) as pool:
-        return list(pool.map(guarded, qs))
+        return list(pool.map(llm.carried(guarded), qs))
 
 
 def resume(qs: list[dict], prior: Path) -> tuple[list[dict], list[dict]]:
@@ -374,23 +372,12 @@ def _claude(prompt: str, env: dict, model: str | None, tools: list[str], cwd: Pa
     """Claude's reply, or an error when the call failed instead of answering; and what the call cost and read:
     `tokens` processed in all (each turn rereads its context), `context` at its largest and `base` at the first turn
     (the fixed part: system prompt, tools, the repo's instructions), the files it Read, and Grep's matching lines."""
-    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--setting-sources", "project",
-           "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk", "--effort", EFFORT]
-    if tools:
-        cmd += ["--allowedTools", *tools]
-    if model:
-        cmd += ["--model", model]
     try:
-        with tempfile.TemporaryDirectory(prefix="engram-eval-") as tmp:
-            r = subprocess.run(cmd, cwd=cwd or tmp, env=env, capture_output=True, text=True, timeout=900)
-    except subprocess.TimeoutExpired:
-        return "", "timed out", {}
-    info, final, grep_ids = {"reads": [], "greps": [], "contexts": []}, None, set()
-    for line in r.stdout.splitlines():
-        try:
-            e = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+        text, events = llm.agent(prompt, tools=tools, model=model, effort=EFFORT, env=env, cwd=cwd, timeout=900)
+    except llm.Failure as e:
+        return "", str(e), {}
+    info, final, grep_ids = {"reads": [], "greps": [], "contexts": []}, {}, set()
+    for e in events:
         if e.get("type") == "assistant":
             u = e["message"].get("usage") or {}
             info["contexts"].append(u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0))
@@ -406,16 +393,11 @@ def _claude(prompt: str, env: dict, model: str | None, tools: list[str], cwd: Pa
                     info["greps"].append(c if isinstance(c, str) else " ".join(x.get("text", "") for x in c or [] if isinstance(x, dict)))
         elif e.get("type") == "result":
             final = e
-    if final is None:
-        return "", (r.stderr or r.stdout).strip()[:300] or f"exit {r.returncode}", {}
     u = final.get("usage") or {}
     ctx = info.pop("contexts")
     info.update(tokens=sum(u.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")),
                 context=max(ctx, default=0), base=ctx[0] if ctx else 0)
-    text = (final.get("result") or "").strip()
-    if r.returncode or final.get("is_error"):
-        return "", text[:300] or f"exit {r.returncode}", info
-    return text, "", info
+    return text.strip(), "", info
 
 
 def _grade(q: dict, answer: str, env: dict, model: str) -> dict:
@@ -426,11 +408,10 @@ def _grade(q: dict, answer: str, env: dict, model: str) -> dict:
     text, err, _ = _claude(prompt, env, model, [])
     if err:
         return {"pass": False, "error": err}
-    m = re.search(r"\{.*\}", text, re.S)
     try:
-        return json.loads(m.group(0)) if m else {"pass": False, "problems": ["grader gave no JSON"]}
-    except json.JSONDecodeError:
-        return {"pass": False, "problems": ["grader gave bad JSON"]}
+        return llm.parse(text)
+    except llm.Unreadable as e:
+        return {"pass": False, "problems": [f"the grader's {e}"]}
 
 
 def lens_lines(domain: str) -> str:

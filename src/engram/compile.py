@@ -216,9 +216,8 @@ def listing(b: Book) -> str:
     return "\n".join(out) or "none yet"
 
 
-def _ask(prompt: str) -> tuple[dict | None, float]:
-    out, used = llm.ask_json(prompt, effort=EFFORT)
-    return out, used.get("usd", 0.0)
+def _ask(prompt: str) -> tuple[dict, float]:
+    return llm.ask_json(prompt, effort=EFFORT)
 
 
 def _concept_link(b: Book, new: dict[str, wiki.Concept]):
@@ -410,7 +409,7 @@ def compile_item(domain: str, ref: str, ask=None) -> dict:
     def call(text):
         try:
             reply, usd = ask(text)
-        except llm.Unavailable as err:
+        except llm.Failure as err:
             reply, usd, res["error"] = None, 0.0, str(err)
         res["usd"] += usd
         return reply if isinstance(reply, dict) else None
@@ -627,8 +626,7 @@ def health(domain: str, ask=None) -> dict:
         if b.concepts and p.prompts.get("health"):
             prompt = config.voice(p.prompts["health"]).format(
                 concepts=health_listing(b), sparks="\n".join(f"{n}. {wiki.one_line(x.text)}" for n, x in enumerate(sparks, 1)) or "none")
-            reply, res["usd"] = (ask or _ask)(prompt)
-            reply = reply if isinstance(reply, dict) else {}
+            reply, res["usd"] = (ask or _ask)(prompt)  # one that doesn't read raises, so nothing is kept from it
             pages, removed, names = {}, [], {}
             for m in reply.get("merges") or []:
                 keep, gone = b.concept(str((m or {}).get("keep", ""))), b.concept(str((m or {}).get("merge", "")))

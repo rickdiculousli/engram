@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from conftest import git, make_repo
-from engram import landing, refine
+from engram import landing, llm, refine
+from test_refine import call
 
 
 @pytest.fixture
@@ -110,25 +111,23 @@ def test_a_reviewer_that_fails_or_times_out_doesnt_pass_and_costs_its_cap(repo):
     def hung(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, 1)
     assert not landing.review(w, runner=hung)[0]
-    assert refine.reviews()[-1]["verdict"] == "none" and refine.reviews()[-1]["cost_usd"] == landing.CAP
+    assert refine.reviews()[-1]["verdict"] == "none" and llm.calls(stage="review")[-1]["usd"] == landing.CAP
 
 
 def test_the_passs_reviews_count_toward_the_week_and_one_it_cant_pay_for_is_refused(repo, monkeypatch):
     monkeypatch.setenv("ENGRAM_REFINE", str(refine._dir()))
     landing.review(change(repo), runner=reviewer(PASS)[0])
-    assert refine.spent([], refine.week()) == 1.25
-    (refine._dir() / "ledger.jsonl").write_text(json.dumps({"week": refine.week(), "repo": "x", "dry_run": False, "ok": True,
-                                                            "started": "t", "cost_usd": 47.0}) + "\n")
+    assert refine.spent(refine.week()) == 1.25
+    call(47.0, job=refine.WEEKLY, run="t", area="x", stage="pass")
     with pytest.raises(SystemExit, match="can't pay"):
         landing.review(change(repo, "next", {"d.txt": "d\n"}), runner=reviewer(PASS)[0])
 
 
 def test_a_review_from_the_owners_session_isnt_stopped_by_the_weeks_cap_nor_spends_it(repo):
-    (refine._dir() / "ledger.jsonl").write_text(json.dumps({"week": refine.week(), "repo": "x", "dry_run": False, "ok": True,
-                                                            "started": "t", "cost_usd": 50.0}) + "\n")
+    call(50.0, job=refine.WEEKLY, run="t", area="x", stage="pass")
     w = change(repo)
     assert landing.review(w, runner=reviewer(PASS)[0])[0] and "landed" in landing.land(w)
-    assert refine.spent([], refine.week()) == 0
+    assert refine.spent(refine.week()) == 50.0 and llm.calls(stage="review")[-1]["usd"] == 1.25
 
 
 def test_a_branch_of_only_specs_lands_with_no_review(repo):
@@ -263,10 +262,15 @@ def test_a_reply_marked_an_error_doesnt_pass_though_it_says_pass(repo):
     assert not landing.review(w, runner=run)[0]
 
 
-def test_a_running_passs_held_cap_doesnt_block_its_reviews(repo):
-    (refine._dir() / "ledger.jsonl").write_text(json.dumps({"week": refine.week(), "repo": "x", "dry_run": False, "ok": False,
-                                                            "running": True, "started": "t", "cost_usd": 50.0}) + "\n")
-    assert landing.review(change(repo), runner=reviewer(PASS)[0])[0]
+def test_a_running_pass_counts_at_its_cap_so_the_week_never_passes_its_own(repo, monkeypatch):
+    monkeypatch.setenv("ENGRAM_REFINE", str(refine._dir()))  # the review is the running pass's
+    held = llm.reserve(46.0, model="opus", job=refine.WEEKLY, run="t", area="x", stage="pass")  # of the week's 50
+    with pytest.raises(SystemExit, match="can't pay"):  # its cap and a review's would pass the week's
+        landing.review(change(repo), runner=reviewer(PASS)[0])
+    llm.record({"total_cost_usd": 12.0}, model="opus", ok=True, began=0, row=held)  # it ended: its real spend replaces its cap
+    assert refine.spent(refine.week()) == 12.0
+    assert landing.review(change(repo, "next", {"d.txt": "d\n"}), runner=reviewer(PASS)[0])[0]
+    assert refine.spent(refine.week()) == 13.25
 
 
 def test_a_push_that_fails_leaves_it_landed_for_the_next_push(repo):

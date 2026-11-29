@@ -6,7 +6,6 @@ job that runs the week's passes."""
 import contextlib
 import fcntl
 import json
-import math
 import os
 import re
 import shlex
@@ -14,12 +13,13 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
 
-from engram import claude_env, config, frontmatter, pack, review, rewire
+from engram import claude_env, config, frontmatter, llm, pack, review, rewire
 from engram.paths import PAGE, SPECS, data_dir, data_path, record_conf
 from engram.sources import sessions
 
@@ -27,7 +27,8 @@ DEFAULTS = {"weekly_cap": 100.0, "pass_cap": 40.0, "hours": 4.0, "model": "opus"
 SKILL = "skills/engram-refine/SKILL.md"  # in engram's own repo, so an edit there steers the next pass
 TRAILER = "Refinement"
 REVERTS = "This reverts commit "  # git revert's line
-SWEEP = "sweep"  # the job of the evidence sweep's ledger rows: they count toward the week, never as a pass
+SWEEP = "sweep"  # the job of the evidence sweep's rows in the run log, never a pass
+WEEKLY = "weekly"  # the spend ledger's job for what the week's cap pays: passes, sweeps, the passes' reviews
 LABEL = "engram.refine"
 # Saturday 04:00, with catch-ups on Sunday and Monday for a box asleep then; a repo whose pass this week landed, is
 # running, or cost something is skipped, and one whose pass failed for under $1 is tried again
@@ -80,13 +81,12 @@ def _dir() -> Path:
 
 
 def ledger() -> list[dict]:
-    """The spend ledger; a row that isn't one (a hand edit) raises ValueError, so nothing is spent on a ledger misread."""
+    """The run log: each pass's and sweep's run, by week; a row that isn't one (a hand edit) raises ValueError, so no
+    pass runs on a misread. What each cost is in the spend ledger (`paid`)."""
     f = _dir() / "ledger.jsonl"
     rows = [json.loads(line) for line in f.read_text().splitlines() if line.strip()] if f.exists() else []
     for r in rows:
-        if not (isinstance(r, dict) and {"week", "repo", "dry_run", "ok", "started"} <= r.keys()
-                and isinstance(r.get("cost_usd"), (int, float)) and not isinstance(r.get("cost_usd"), bool)
-                and math.isfinite(r["cost_usd"])):
+        if not (isinstance(r, dict) and {"week", "repo", "dry_run", "ok", "started"} <= r.keys()):
             raise ValueError(f"a ledger row isn't one: {json.dumps(r)[:120]}")
     return rows
 
@@ -118,7 +118,7 @@ def status() -> list[str]:
     out = []
     for r in [r for r in rows if r.get("job") == SWEEP]:
         out.append(f"evidence sweep on {r['repo']}: " + ("running" if r.get("running") else f"FAILED ({r.get('error', '')})"
-                   if not r["ok"] else "stopped at its $10 cap" if r.get("stopped") else "ok") + f", ${r['cost_usd']:.2f}"
+                   if not r["ok"] else "stopped at its $10 cap" if r.get("stopped") else "ok") + f", ${paid(r):.2f}"
                    + ("; the next run picks up" if r["ok"] and r.get("stopped") else ""))
     rows = [r for r in rows if not r.get("job")]
     for name in repos():
@@ -130,7 +130,7 @@ def status() -> list[str]:
                        f"stopped mid-run, started {last[0]['started']} (its cap is counted spent)"))
         else:
             out.append(f"weekly pass on {name}: " + ("ok" if last[0]["ok"] else f"FAILED ({last[0].get('error', '')})")
-                       + f", ${last[0]['cost_usd']:.2f}")
+                       + f", ${paid(last[0]):.2f}")
     return out
 
 
@@ -140,9 +140,18 @@ def reviews() -> list[dict]:
     return [json.loads(line) for line in f.read_text().splitlines() if line.strip()] if f.exists() else []
 
 
-def spent(rows: list[dict], wk: str) -> float:
-    """What the week's cap has paid; a review run from a session is the owner's, on their subscription."""
-    return round(sum(r["cost_usd"] for r in [*rows, *reviews()] if r["week"] == wk and not r.get("session")), 4)
+def spent(wk: str) -> float:
+    """What the week's cap has paid, from the spend ledger: every pass, its wiki health check and its reviews, and every
+    sweep, a pass still running at its whole cap. A review run from a session is the owner's, on their subscription."""
+    return round(sum(r["usd"] for r in llm.calls(job=WEEKLY) if week(datetime.fromisoformat(r["at"])) == wk), 4)
+
+
+def paid(r: dict) -> float:
+    """What one pass (with its wiki health check) or one sweep in the run log cost, from the spend ledger; a sweep and a
+    pass on one repo may start in the same second, so its stage tells them apart."""
+    sweep = r.get("job") == SWEEP
+    return round(sum(c["usd"] for c in llm.calls(job=WEEKLY, run=r["started"], area=r["repo"])
+                     if (c["stage"] == SWEEP) == sweep), 4)
 
 
 def _work() -> Path:
@@ -180,7 +189,8 @@ def fenced(name: str, repo: Path, wk: str) -> dict:
     (at / "config.toml").write_text("".join(f"[domains.{n}]\nrepo = {json.dumps(str(repo) if n == name else '')}\n"
                                             for n in config.load()))
     return {"ENGRAM_DATA": str(at / "data"), "ENGRAM_CONFIG": str(at / "config.toml"),
-            "ENGRAM_GATE": str(data_path("gate")), "ENGRAM_REFINE": str(_dir()), "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+            "ENGRAM_GATE": str(data_path("gate")), "ENGRAM_REFINE": str(_dir()), "ENGRAM_SPEND": str(data_path("spend.sqlite")),
+            "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
             "BASH_DEFAULT_TIMEOUT_MS": str((REVIEW_TIMEOUT + 300) * 1000), "BASH_MAX_TIMEOUT_MS": str((REVIEW_TIMEOUT + 300) * 1000)}
 
 
@@ -221,7 +231,7 @@ def start(name: str) -> str:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit("engram refine: a pass is running now; nothing started, ask again when it's done")
-    if settings()["weekly_cap"] - spent(ledger(), week()) < 1:
+    if settings()["weekly_cap"] - spent(week()) < 1:
         sys.exit(f"engram refine: this week's ${settings()['weekly_cap']:.0f} is spent; nothing started")
     log = _dir() / "launchd.log"
     from engram import jobs
@@ -248,14 +258,14 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
         rows = ledger()
         out += _sweeps(rows, wk, s, only, bool(dry_run or show))
         for name, repo in targets.items():
-            left = s["weekly_cap"] - spent(rows, wk)
+            left = s["weekly_cap"] - spent(wk)
             if only and name != only:
                 continue
             if paused(repo):
                 out.append(f"{name}: paused in its rules; skipped")
                 continue
             done = [r for r in rows if r["week"] == wk and r["repo"] == name and not r["dry_run"] and not r.get("job")]
-            if not (only or dry_run) and done and (done[-1]["ok"] or done[-1].get("running") or done[-1]["cost_usd"] >= 1):
+            if not (only or dry_run) and done and (done[-1]["ok"] or done[-1].get("running") or paid(done[-1]) >= 1):
                 out.append(f"{name}: already ran this week" + ("" if done[-1]["ok"] else ", stopped mid-run"
                            if done[-1].get("running") else ", and failed"))  # --repo runs it again
                 continue
@@ -272,31 +282,37 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
                 dry_run.mkdir(parents=True, exist_ok=True)
             started = datetime.now().isoformat(timespec="seconds")
             settle, head = _approved(repo), _head(repo)
-            row = {"week": wk, "repo": name, "started": started, "dry_run": bool(dry_run), "cost_usd": cap, "ok": False,
-                   "running": True}  # a pass stopped mid-run keeps its cap spent, so it isn't rerun for free
-            rows.append(row)
+            rows.append({"week": wk, "repo": name, "started": started, "dry_run": bool(dry_run), "ok": False, "running": True})
             _write(rows)
+            # the pass's cap is held in the spend ledger while it runs, so a pass stopped mid-run keeps it spent and isn't
+            # rerun for free, and the reviews it asks for are checked against the week with it counted
+            held = llm.reserve(cap, model=s["model"], job=WEEKLY, run=started, area=name, stage="pass")
+            began, res = time.time(), None
             try:
                 proc = runner(cmd, cwd=_work(), capture_output=True, text=True,
                               env=claude_env.clean(**fenced(name, repo, wk)), timeout=s["hours"] * 3600)
             except subprocess.TimeoutExpired:  # an unknown cost is the whole cap
-                cost, error, said = cap, f"timed out after {s['hours']:g} hours", ""
+                unknown, error, said = cap, f"timed out after {s['hours']:g} hours", ""
             except (OSError, sqlite3.Error) as e:  # never started (its data copy failed, say): nothing spent
-                cost, error, said = 0.0, f"didn't start: {type(e).__name__}: {e}", ""
+                unknown, error, said = 0.0, f"didn't start: {type(e).__name__}: {e}", ""
             else:
+                unknown = cap
                 try:
                     res = json.loads(proc.stdout)
-                    cost, said = float(res.get("total_cost_usd", cap)), res.get("result", "")
+                    said = res.get("result", "")
                     why = str(res.get("subtype") or "").replace("_", " ")
                     error = (said or why if res.get("is_error") else "") or \
                         (f"exit {proc.returncode}" + (f", {why}" if why and why != "success" else "") if proc.returncode else "")
                 except (json.JSONDecodeError, TypeError, ValueError, AttributeError):
-                    cost, said = cap, (proc.stdout + proc.stderr)[-2000:]
+                    res, said = None, (proc.stdout + proc.stderr)[-2000:]
                     error = said.strip().splitlines()[-1] if said.strip() else f"exit {proc.returncode}, no output"
+            answered = isinstance(res, dict) and not res.get("is_error") and not proc.returncode
+            cost = llm.record(res if isinstance(res, dict) else None, model=s["model"], ok=answered, began=began,
+                              unknown=unknown, row=held)
             if not dry_run and (left_undone := _unfinished(repo, settle, head)):
                 error = "; ".join(filter(None, [error, *left_undone]))
-            rows[-1] = {"week": wk, "repo": name, "started": started, "dry_run": bool(dry_run), "cost_usd": round(cost, 4),
-                        "ok": not error} | ({"error": " ".join(error.split())[:400]} if error else {})
+            rows[-1] = {"week": wk, "repo": name, "started": started, "dry_run": bool(dry_run), "ok": not error} | \
+                ({"error": " ".join(error.split())[:400]} if error else {})
             row = rows[-1]
             _write(rows)
             (_dir() / "runs" / wk).mkdir(parents=True, exist_ok=True)
@@ -304,11 +320,11 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
             if not dry_run and name in config.load() and pack.load(name).prompts.get("compile"):
                 from engram import compile as compile_mod
                 try:  # the compiled wiki's health check runs with the pass, its cost the pass's
-                    row["cost_usd"] = round(row["cost_usd"] + compile_mod.health(name)["usd"], 4)
+                    with llm.on(job=WEEKLY, run=started, area=name, stage="wiki health"):
+                        compile_mod.health(name)
                 except Exception as e:
                     out.append(f"{name}: the wiki's health check failed: {type(e).__name__}: {e}")
-            _write(rows)
-            out.append(f"{name}: {'ok' if row['ok'] else 'failed'}, ${cost:.2f}; week ${spent(rows, wk):.2f} of "
+            out.append(f"{name}: {'ok' if row['ok'] else 'failed'}, ${cost:.2f}; week ${spent(wk):.2f} of "
                        f"${s['weekly_cap']:.0f}")
     return out
 
@@ -316,8 +332,8 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
 def _sweeps(rows: list[dict], wk: str, s: dict, only: str | None, dry: bool) -> list[str]:
     """The evidence sweep of each domain whose pack has `sweep` words, before the passes (docs/technical.md, "The
     evidence sweep"): once a week, by its own mark, so a `--repo` run or a catch-up doesn't repeat it; skipped when the
-    repo is paused; a dry run says what would run and runs nothing. Its rows count toward the week's spend, so the
-    passes' money left is recomputed after it; an unknown cost (a failure) is its whole cap."""
+    repo is paused; a dry run says what would run and runs nothing. Its calls count toward the week's spend as each
+    is made, a failed sweep's included, so the passes' money left is recomputed after it."""
     from engram import relink
     out = []
     for name, d in config.load().items():
@@ -328,7 +344,7 @@ def _sweeps(rows: list[dict], wk: str, s: dict, only: str | None, dry: bool) -> 
             continue
         if any(r["week"] == wk and r["repo"] == name and r.get("job") == SWEEP and not r["dry_run"] for r in rows):
             continue
-        left = s["weekly_cap"] - spent(rows, wk)
+        left = s["weekly_cap"] - spent(wk)
         if left < 1:
             out.append(f"{name}: the weekly cap of ${s['weekly_cap']:.0f} is reached; no evidence sweep")
             continue
@@ -337,16 +353,16 @@ def _sweeps(rows: list[dict], wk: str, s: dict, only: str | None, dry: bool) -> 
             out.append(f"{name}: would sweep the evidence, up to ${cap:.2f}")
             continue
         head = {"week": wk, "repo": name, "job": SWEEP, "started": datetime.now().isoformat(timespec="seconds"), "dry_run": False}
-        rows.append(head | {"cost_usd": cap, "ok": False, "running": True})
+        rows.append(head | {"ok": False, "running": True})
         _write(rows)
         try:
-            res = relink.sweep(d.repo, cap=cap)
-            rows[-1] = head | {"cost_usd": round(res["usd"], 4), "ok": True, "filed": len(res["confirmed"])} | \
-                ({"stopped": True} if res["stopped"] else {})
+            with llm.on(job=WEEKLY, run=head["started"], area=name, stage=SWEEP):  # each call's cost is in the ledger
+                res = relink.sweep(d.repo, cap=cap)
+            rows[-1] = head | {"ok": True, "filed": len(res["confirmed"])} | ({"stopped": True} if res["stopped"] else {})
             out.append(f"{name}: evidence sweep " + ("stopped at its cap" if res["stopped"] else "ok") +
-                       f", {len(res['confirmed'])} filed, ${res['usd']:.2f}" + ("; the next run picks up" if res["stopped"] else ""))
+                       f", {len(res['confirmed'])} filed, ${paid(rows[-1]):.2f}" + ("; the next run picks up" if res["stopped"] else ""))
         except Exception as e:
-            rows[-1] = head | {"cost_usd": cap, "ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
+            rows[-1] = head | {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
             out.append(f"{name}: evidence sweep failed: {rows[-1]['error']}")
         _write(rows)
     return out

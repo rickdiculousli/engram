@@ -1,5 +1,4 @@
 import json
-import subprocess
 from datetime import timedelta
 
 import pytest
@@ -63,10 +62,10 @@ def test_the_reviews_own_runs_are_never_captured_or_reviewed(rv, monkeypatch):
     assert review.review(own, "medical", "auto")["skipped"] and not rv["prompts"]
     seen = []
 
-    def run(cmd, **kw):
-        seen.append((cmd, kw))
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": '{"findings": []}', "total_cost_usd": 0.1}), "")
-    monkeypatch.setattr(subprocess, "run", run)
+    def run(cmd, stdin, cwd, env, timeout):
+        seen.append((cmd, {"env": env, "cwd": cwd}))
+        return 0, json.dumps({"result": '{"findings": []}', "total_cost_usd": 0.1}), ""
+    monkeypatch.setattr(llm, "_spawn", run)
     llm.ask_json("x", cache=None)
     cmd, kw = seen[0]  # no session file is kept, the env is clean, and nothing runs in his repo
     assert "--no-session-persistence" in cmd and not any(k.startswith("CLAUDE_CODE_") for k in kw["env"])

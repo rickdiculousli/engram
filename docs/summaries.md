@@ -61,7 +61,7 @@ They make what was said findable even when the owner's wording, the advisor's an
   - Items stay within size caps.
 - **The session form:** code turns the read's summary into the session's, its claims the chronology, and the same lint applies.
 - **Storage:** JSON in `~/.local/share/engram/summaries/<domain>/<session>.json`, recording the prompt version, the model ids and the lint results. A summary is indexed as `class summary` (ref `summary:<session>`) only if its session form (`stitch`) passes lint. It follows its session into another domain, and is deleted when its session stops being indexed.
-- **Versioning and cost:** the read's prompts and the session form are versioned in this repo. A new version re-summarizes only after QA shows it does better. `engram summarize --estimate` shows the usage before any backfill.
+- **Versioning and cost:** the read's prompts and the session form are versioned in this repo. A new version re-summarizes only after QA shows it does better. `engram summarize --estimate` prices a backfill before it runs, from what summary calls have cost in the spend ledger ([technical](technical.md#model-calls)).
 - **QA:** an independent reviewer grades a random sample of at least 30 sessions. The bar is zero unfaithful items, no intermediate steps, and the tenor captured. An error is what changes what a reader would believe and the quote beside it can't fix; everything else a reviewer finds is a quality note.
 
 ### A vault's sessions

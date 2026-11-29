@@ -9,7 +9,7 @@ from pathlib import Path
 
 from datetime import datetime
 
-from engram import archive, config, dates, evalset, ingest, labels, lint, search, store, summarize, usage
+from engram import archive, config, dates, evalset, ingest, labels, lint, llm, search, store, summarize, usage
 from engram.index import open_index
 from engram.paths import RECORD_TOML, data_path, index_path, record_toml, strays, vault_map
 from engram.scope import repo_domain, resolve
@@ -795,6 +795,7 @@ def cmd_summarize(a):
         print(json.dumps(summarize.estimate(a.domain), indent=1))
         return
     out = summarize.run(a.domain, stems, a.limit, a.workers, a.sample, a.seed)
+    out["usd"] = llm.spent(run=llm.where()["run"])
     out["indexed"] = summarize.index_all()
     print(json.dumps(out))
     if out["stopped"]:
@@ -1129,7 +1130,10 @@ def main(argv=None):
 
     a = p.parse_args(argv)
     config.use_zone()
-    a.fn(a)
+    domain = getattr(a, "domain", None)  # one area named, for the spend ledger; a job sets its own where it knows more
+    with llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),
+                area=domain if isinstance(domain, str) and "," not in domain else ""):
+        a.fn(a)
 
 
 if __name__ == "__main__":

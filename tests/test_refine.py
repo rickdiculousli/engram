@@ -5,12 +5,18 @@ import plistlib
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from conftest import git, make_repo
-from engram import refine
+from engram import llm, refine
+
+
+def call(usd: float, **where):
+    """A call's row in the spend ledger, as the gateway writes one."""
+    llm.record({"total_cost_usd": usd}, model="opus", ok=True, began=time.time(), **where)
 
 HOOKS = Path(__file__).resolve().parents[1] / ".githooks"
 
@@ -66,7 +72,7 @@ def test_a_run_keeps_the_ledger_under_the_weekly_cap_and_skips_a_repo_passed_thi
 
     assert refine.run(runner=runner)[:2] == ["engram: ok, $25.00; week $25.00 of $50", "med: ok, $20.00; week $45.00 of $50"]
     rows = refine.ledger()
-    assert [(r["repo"], r["cost_usd"], r["dry_run"]) for r in rows] == [("engram", 25.0, False), ("med", 20.0, False)]
+    assert [(r["repo"], refine.paid(r), r["dry_run"]) for r in rows] == [("engram", 25.0, False), ("med", 20.0, False)]
     assert (served["data"] / f"refine/runs/{refine.week()}/med.md").read_text() == "ok"
     assert refine.run(show=True)[:2] == ["engram: already ran this week", "med: already ran this week"]
     assert "--max-budget-usd 5.00" in refine.run("med", show=True)[0]  # what's left of the week
@@ -100,6 +106,7 @@ def test_a_pass_runs_engram_on_a_scratch_copy_and_a_config_fenced_to_its_repo(se
             seen[Path(name).name] = (copy, rows, env["ENGRAM_GATE"], repos, left.exists())
             assert all((copy / f).exists() for f in ("summaries/med/s.md", "record-summaries/med/r.json", "moved/med.json"))
             assert env["ENGRAM_REFINE"] == str(served["data"] / "refine")  # the pre-commit's mark, and the real ledger's folder
+            assert env["ENGRAM_SPEND"] == str(served["data"] / "spend.sqlite")  # its money is real: the real spend ledger
             assert env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"  # what it leaves running would die with its turn
         return type("P", (), {"returncode": 0, "stdout": json.dumps({"total_cost_usd": 1.0, "result": "ok"}), "stderr": ""})()
     refine.run(runner=runner)
@@ -253,7 +260,7 @@ def test_a_pass_stopped_mid_run_keeps_its_cap_spent_and_is_never_rerun_for_free(
     with pytest.raises(KeyboardInterrupt):
         refine.run(only="med", runner=runner)
     row = refine.ledger()[-1]
-    assert (row["repo"], row["running"], row["cost_usd"]) == ("med", True, 30.0)
+    assert (row["repo"], row["running"], refine.paid(row)) == ("med", True, 30.0)
     assert "med: already ran this week, stopped mid-run" in refine.run(show=True)
     assert "stopped mid-run" in refine.status()[1]  # no pass holds the lock
 
@@ -283,16 +290,16 @@ def test_a_pass_on_request_that_cant_run_says_why_and_starts_nothing(served, mon
     started = []
     monkeypatch.setattr(refine.subprocess, "Popen", lambda cmd, **kw: started.append(cmd))
     (served["data"] / "refine").mkdir(parents=True, exist_ok=True)
-    rows = [{"week": refine.week(), "repo": "engram", "dry_run": False, "ok": False, "running": True, "cost_usd": 50.0,
-             "started": "x"}]
+    rows = [{"week": refine.week(), "repo": "engram", "dry_run": False, "ok": False, "running": True, "started": "x"}]
     (served["data"] / "refine/ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     with open(served["data"] / "refine/lock", "w") as fh:
         refine.fcntl.flock(fh, refine.fcntl.LOCK_EX)
         with pytest.raises(SystemExit, match="a pass is running now"):  # not "spent": the running pass holds its cap
             refine.start("med")
         assert "running since" in refine.status()[0]
-    rows = [{"week": refine.week(), "repo": "engram", "dry_run": False, "ok": True, "cost_usd": 50.0, "started": "x"}]
+    rows = [{"week": refine.week(), "repo": "engram", "dry_run": False, "ok": True, "started": "x"}]
     (served["data"] / "refine/ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    call(50.0, job=refine.WEEKLY, run="x", area="engram", stage="pass")
     with pytest.raises(SystemExit, match="is spent"):
         refine.start("med")
     with pytest.raises(SystemExit, match="paused"):
@@ -349,6 +356,7 @@ def test_the_evidence_sweep_runs_before_the_passes_once_a_week_and_is_told_in_he
     def sweep(repo, cap):
         swept.append((repo, cap))
         order.append("sweep")
+        call(4.0)  # its calls, through the gateway
         return next(results)
     monkeypatch.setattr(relink, "sweep", sweep)
 
@@ -362,7 +370,7 @@ def test_the_evidence_sweep_runs_before_the_passes_once_a_week_and_is_told_in_he
     assert lines[0] == "med: evidence sweep stopped at its cap, 2 filed, $4.00; the next run picks up"
     assert lines[2] == "med: ok, $10.00; week $24.00 of $50"  # the money left counts the sweep; its row isn't the pass's
     rows = refine.ledger()
-    assert [(r["repo"], r.get("job"), r["cost_usd"]) for r in rows] == [("med", "sweep", 4.0), ("engram", None, 10.0), ("med", None, 10.0)]
+    assert [(r["repo"], r.get("job"), refine.paid(r)) for r in rows] == [("med", "sweep", 4.0), ("engram", None, 10.0), ("med", None, 10.0)]
     assert "evidence sweep on med: stopped at its $10 cap, $4.00; the next run picks up" in refine.status()
     assert "weekly pass on med: ok, $10.00" in refine.status()
     refine.run("med", show=True)
@@ -371,15 +379,17 @@ def test_the_evidence_sweep_runs_before_the_passes_once_a_week_and_is_told_in_he
     assert refine.run(show=True)[0] == "med: evidence sweep paused with the repo; skipped"
 
 
-def test_a_failed_sweep_is_told_in_health_and_counts_its_cap(served, monkeypatch):
+def test_a_failed_sweep_is_told_in_health_and_counts_what_its_calls_cost(served, monkeypatch):
     from engram import relink
     _sweeps_med(served)
 
     def sweep(repo, cap):
+        call(2.5)  # one call answered before the next failed
         raise RuntimeError("usage limit")
     monkeypatch.setattr(relink, "sweep", sweep)
     refine.run(runner=lambda cmd, **kw: type("P", (), {"returncode": 0, "stdout": json.dumps({"total_cost_usd": 1.0}), "stderr": ""})())
-    assert "evidence sweep on med: FAILED (RuntimeError: usage limit), $10.00" in refine.status()
+    assert "evidence sweep on med: FAILED (RuntimeError: usage limit), $2.50" in refine.status()
+    assert refine.spent(refine.week()) == 4.5  # the sweep's call and the two passes
 
 
 def test_a_pass_whose_data_copy_fails_is_a_pass_that_never_started(served, monkeypatch):
@@ -389,7 +399,7 @@ def test_a_pass_whose_data_copy_fails_is_a_pass_that_never_started(served, monke
         raise sqlite3.DatabaseError("file is not a database")
     monkeypatch.setattr(refine, "copy_data", broken)
     refine.run("med", runner=lambda cmd, **kw: None, attached=True)
-    assert [(r["repo"], r["ok"], r["cost_usd"], r.get("running")) for r in refine.ledger()] == [("med", False, 0.0, None)]
+    assert [(r["repo"], r["ok"], refine.paid(r), r.get("running")) for r in refine.ledger()] == [("med", False, 0.0, None)]
 
 
 def test_a_paused_box_runs_and_starts_no_pass(served):

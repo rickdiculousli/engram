@@ -92,8 +92,7 @@ def _asker(system: str, effort: str = "low"):
 
 
 def _ask(prompt: str, system: str, effort: str = "low") -> tuple[str, float]:
-    text, used = llm.ask(prompt, system, model=recsum.MODEL, effort=effort)
-    return text, used["usd"] or 0
+    return llm.ask(prompt, system, model=recsum.MODEL, effort=effort)
 
 
 def records(repo: Path, skip: tuple[str, ...] = (), kinds_: Kinds = EVIDENCE) -> list[tuple[str, str, str]]:
@@ -176,7 +175,7 @@ def run(change: str, ask=None, dry_run: bool = False, limit: int | None = None, 
     """Re-check one change; returns counts (and, for a dry run, the links it would file). Runs once per change; `force`
     restarts one left running by a crash."""
     with theorychange.db() as c:
-        row = c.execute("SELECT repo, summary, state FROM change WHERE id = ?", (change,)).fetchone()
+        row = c.execute("SELECT repo, summary, state, domain FROM change WHERE id = ?", (change,)).fetchone()
         if not row:
             raise SystemExit(f"engram: no theory change {change}")
         if (row[2] == "done" or (row[2] == "running" and not force)) and not dry_run:
@@ -189,7 +188,8 @@ def run(change: str, ask=None, dry_run: bool = False, limit: int | None = None, 
         raise SystemExit(f"engram: {repo}'s pack has no `relink` words; its evidence isn't re-checked")
     ask = ask or _asker(words.get("relink_system", ""))
     try:
-        return _run(change, repo, s, ask, dry_run, limit, confirm)
+        with llm.on(area=row[3] or ""):
+            return _run(change, repo, s, ask, dry_run, limit, confirm)
     except Exception as e:
         if not dry_run:
             with theorychange.db() as c:
@@ -243,7 +243,7 @@ def _run(change: str, repo: Path, s: dict, ask, dry_run: bool, limit: int | None
     _file(st, g, reg, out["links"], commitmsg.message("relink", change=change), f"re-check after theory change {change}",
           "engram-relink", k)
     with theorychange.db() as c:
-        c.execute("UPDATE change SET state = 'done', result = ?, usd = ? WHERE id = ?", (json.dumps(result), out["usd"], change))
+        c.execute("UPDATE change SET state = 'done', result = ? WHERE id = ?", (json.dumps(result), change))
     return out
 
 
@@ -271,9 +271,7 @@ def _check(reply: str, ids: dict[str, str], allowed: set[str], have: set, out: d
     re-reading against the target as it stands (`refused`), and it isn't held already (`have`, (record, target, rel),
     grows with each one kept)."""
     lines, inside = his
-    start = reply.find("{")
-    reply_ = json.JSONDecoder().raw_decode(reply[start:])[0] if start >= 0 else {}  # the first object: text may follow it
-    for ln in reply_.get("links", []):
+    for ln in llm.parse(reply).get("links", []):
         rec, to, rel = str(ln.get("record", "")), str(ln.get("to", "")), str(ln.get("rel", ""))
         why_ = " ".join(str(ln.get("passage" if texts is not None else "why", "")).split())
         moved = str(ln.get("moved_from") or "")

@@ -60,7 +60,7 @@ FILED = re.compile(r"\bengram (add|status|link)\b")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS filed (session TEXT PRIMARY KEY, domain TEXT, path TEXT, upto INTEGER NOT NULL DEFAULT 0,
   bytes INTEGER NOT NULL DEFAULT 0, entries TEXT NOT NULL DEFAULT '[]', at TEXT);
-CREATE TABLE IF NOT EXISTS run (at TEXT, ok INTEGER, sessions INTEGER, filed INTEGER, dropped INTEGER, usd REAL, error TEXT);
+CREATE TABLE IF NOT EXISTS run (at TEXT, ok INTEGER, sessions INTEGER, filed INTEGER, dropped INTEGER, error TEXT);
 CREATE TABLE IF NOT EXISTS repo (domain TEXT PRIMARY KEY, root TEXT NOT NULL, setup TEXT NOT NULL, at TEXT);
 CREATE TABLE IF NOT EXISTS narrow (domain TEXT PRIMARY KEY, mark TEXT NOT NULL, counts TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS note (session TEXT, start TEXT, refused INTEGER NOT NULL DEFAULT 0, at TEXT,
@@ -156,9 +156,8 @@ STRENGTHS = theory_mod.STRENGTHS
 
 
 def _ask(prompt: str, effort: str = recsum.EFFORT) -> tuple[str, float]:
-    text, used = llm.ask(prompt, "You file what a person said into their record, carefully and literally.",
-                         model=recsum.MODEL, effort=effort)
-    return text, used["usd"] or 0
+    return llm.ask(prompt, "You file what a person said into their record, carefully and literally.", model=recsum.MODEL,
+                   effort=effort)
 
 
 def prompt_only(prompt: str) -> tuple[str, float]:
@@ -997,34 +996,34 @@ def theory_entry(item: dict, said_on: str, stem: str, g) -> tuple[dict, str]:
 
 
 def _ask_structure(prompt: str) -> tuple[str, float]:
-    return _ask(prompt, effort="medium")  # a revision of the model takes more judgment than drawing out facts
+    with llm.on(stage="structure"):
+        return _ask(prompt, effort="medium")  # a revision of the model takes more judgment than drawing out facts
 
 
 def structure(domain: str, st: store.Store, s: sessions.Session, line: int, later: dict[int, str], turns: dict[int, str], th,
-              ask, words: str) -> tuple[dict | None, str | None, float]:
+              ask, words: str) -> tuple[dict | None, str | None]:
     """The backstop for a structural theory revision the owner agreed to but the conversation didn't make: one call at
     medium effort writes it as operations; his agreement is checked word for word and the change on the graph it would
-    make. Returns (item, why it can't be filed, cost)."""
+    make. Returns (item, why it can't be filed)."""
     from engram import theorychange
     ran = [r[:300] for x in s.exchanges for r in x.ran if "engram theory change" in r]
     g, rels, strengths = th[0], th[1], th[2]
     stories = sorted({a.split("/", 1)[1] for e in st.events() for a in e.about if a.startswith("story/")})
-    reply, usd = ask(config.voice(words).format(domain=domain, line=line, rels=", ".join(r for r in rels if r != "feeds"),
+    reply, _ = ask(config.voice(words).format(domain=domain, line=line, rels=", ".join(r for r in rels if r != "feeds"),
                                              strengths=", ".join(strengths), statuses=", ".join(THEORY_STATUSES),
                                              stories=", ".join(stories), graph=th[4].strip(),
                                              ran="\n".join(ran) or "none", conversation=conversation(s, 0)))
-    m = re.search(r"\{.*\}", reply, re.S)
-    item = json.loads(m.group(0)) if m else {}
+    item = llm.parse(reply)
     if not item.get("ops"):
-        return None, "on a closer read, no structural change was agreed", usd
+        return None, "on a closer read, no structural change was agreed"
     why = _his(item, later, turns)
     if why:
-        return None, why, usd
+        return None, why
     try:
         theorychange.plan(g, item["ops"], rels, strengths, str(item.get("why", "")))
     except theorychange.ChangeError as e:
-        return None, str(e), usd
-    return item, None, usd
+        return None, str(e)
+    return item, None
 
 
 def placement_shape(st: store.Store) -> tuple[list[str], dict[str, tuple[str, list[str]]]]:
@@ -1208,7 +1207,8 @@ VERIFY_HITS, VERIFY_CHARS = 8, 1500  # search hits shown per candidate, and each
 NOT_RECORD = ("said", "summary", "raw")  # index classes that are talk, not the record: the session itself would match
 
 def _ask_verify(prompt: str) -> tuple[str, float]:
-    return _ask(prompt, effort="low")
+    with llm.on(stage="verify"):
+        return _ask(prompt, effort="low")
 
 
 FULL_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
@@ -1313,9 +1313,9 @@ def forms(s: sessions.Session, root: Path) -> set[str]:
 
 
 def verify(domain: str, st: store.Store, entries: list[tuple[dict, str]], ask, p: pack.Pack = pack.NONE,
-           saved: set[str] = frozenset()) -> tuple[dict[int, str], dict[int, str], float]:
-    """Which checked candidates (fm, body) the record already holds, in one call: {index: the ref that states it}; the
-    ones the model called repeats that code keeps as new occurrences, {index: ref}; and the cost. A repeat must name a
+           saved: set[str] = frozenset()) -> tuple[dict[int, str], dict[int, str]]:
+    """Which checked candidates (fm, body) the record already holds, in one call: {index: the ref that states it}; and
+    the ones the model called repeats that code keeps as new occurrences, {index: ref}. A repeat must name a
     record that was shown under it, and for a dated occurrence kind a record about the same occurrence (same_occurrence);
     with no date to tell occurrences apart, the model's verdict stands. It also stands for a candidate he gave no date
     for (it's filed at the day he said it) against a form this same session saved (`saved`, from `forms`: a document
@@ -1323,14 +1323,14 @@ def verify(domain: str, st: store.Store, entries: list[tuple[dict, str]], ask, p
     saved page that carries a date anywhere (a visit brief), is judged as any other, so a new occurrence written into
     one is filed."""
     if not entries:
-        return {}, {}, 0.0
+        return {}, {}
     shown = [repeat_hits(domain, st, fm, body) for fm, body in entries]
     blocks = []
     for n, ((fm, body), recs) in enumerate(zip(entries, shown), 1):
         lines = "\n".join(f"  - [ref {ref}] {text}" for ref, text, _ in recs) or "  (nothing found)"
         blocks.append(f"Candidate {n} [{fm.get('date')}]: {fm.get('title')}\n{body.strip()}\nRecords:\n{lines}")
-    reply, usd = ask(config.voice(p.prompts["verify"]).format(domain=domain, candidates="\n\n".join(blocks)))
-    said = reply_json(reply).get("repeats", [])
+    reply, _ = ask(config.voice(p.prompts["verify"]).format(domain=domain, candidates="\n\n".join(blocks)))
+    said = llm.parse(reply).get("repeats", [])
     hit, kept = {}, {}
     for r in said if isinstance(said, list) else []:
         try:
@@ -1348,7 +1348,7 @@ def verify(domain: str, st: store.Store, entries: list[tuple[dict, str]], ask, p
         else:
             hit[n - 1] = ref
             kept.pop(n - 1, None)
-    return hit, kept, usd
+    return hit, kept
 
 
 def correction_target(fact: dict, st: store.Store) -> str | None:
@@ -1391,21 +1391,21 @@ def rewrite(st: store.Store, old: str, fm: dict, body: str) -> bool:
     return True
 
 
-def confirm_corrections(st: store.Store, entries: list[tuple[dict, str]], repeats: dict, ask, p: pack.Pack, stem: str = "") -> list[tuple[int, str | None, float]]:
+def confirm_corrections(st: store.Store, entries: list[tuple[dict, str]], repeats: dict, ask, p: pack.Pack, stem: str = "") -> list[tuple[int, str | None]]:
     """A second call, shown only the earlier entry and what was said, confirms each correction before it can push an
     entry down or rewrite one; anything else files the fact alone, as does a second correction of one entry. A slip in
-    an entry that's `editable` swaps `supersedes` for `edits`. Returns (index, the target it lost or None, cost) for
-    each it asked about or refused."""
+    an entry that's `editable` swaps `supersedes` for `edits`. Returns (index, the target it lost or None) for each it
+    asked about or refused."""
     out, taken = [], set()
     events = {e.id: e for e in st.events()}
     words = p.prompts.get("correct_confirm")
     for i, (fm, body) in enumerate(entries):
         if i in repeats or not (old := fm.get("supersedes")):
             continue
-        usd, yes = 0.0, False
+        yes = False
         if words and old not in taken:
             e = events[old]
-            reply, usd = ask(config.voice(words).format(entry=f"[{e.date}] {e.fm.get('title', '')}\n{e.body.strip()}", said=body.strip()))
+            reply, _ = ask(config.voice(words).format(entry=f"[{e.date}] {e.fm.get('title', '')}\n{e.body.strip()}", said=body.strip()))
             word = (re.match(r"\W*(\w+)", reply or "") or [None, ""])[1].lower()
             yes = word in ("slip", "learned")
             if word == "slip" and editable(e, fm, stem):
@@ -1414,26 +1414,7 @@ def confirm_corrections(st: store.Store, entries: list[tuple[dict, str]], repeat
             taken.add(old)
         else:
             del fm["supersedes"]
-        out.append((i, None if yes else old, usd))
-    return out
-
-
-class ReplyError(RuntimeError):
-    """The model's reply held no JSON object to read: an error, never "nothing to file"."""
-
-
-def reply_json(reply: str) -> dict:
-    """The JSON object in a reply. A reply with none, or one that doesn't parse, raises ReplyError, so the session's
-    mark stays and the run's error says why; only an explicit empty list means nothing new."""
-    found = re.search(r"\{.*\}", reply or "", re.S)
-    if not found:
-        raise ReplyError(f"the reply held no JSON: {' '.join(str(reply).split())[:120]!r}")
-    try:
-        out = json.loads(found.group(0))
-    except json.JSONDecodeError as e:
-        raise ReplyError(f"the reply's JSON didn't parse ({e})") from None
-    if not isinstance(out, dict):
-        raise ReplyError("the reply's JSON isn't an object")
+        out.append((i, None if yes else old))
     return out
 
 
@@ -1462,7 +1443,7 @@ def file_session(domain: str, root: Path, path: Path, ask=None, dry_run: bool = 
         upto = (c.execute("SELECT upto FROM filed WHERE session = ?", (path.stem,)).fetchone() or (0,))[0]
     size = path.stat().st_size
     s = sessions.from_start(_parse(path), root)
-    res = {"session": path.stem[:8], "filed": 0, "dropped": [], "kept": [], "would_file": [], "usd": 0.0}
+    res = {"session": path.stem[:8], "filed": 0, "dropped": [], "kept": [], "would_file": []}
     cfg, gap = notes.settings(root, p.prompts.get("note", "")), notes.pause(root)
     if not (cfg and gap):
         later = owners(s, upto)
@@ -1516,7 +1497,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
     record = record_context(domain, st, later, when, stands, p.prompts.get("record", ""), hits)
     if tt:
         abouts = thread_list(tt, st, "\n".join(later.values()), {when[l] for l in later if when.get(l)}, hits, abouts)
-    reply, usd = ask(config.voice(p.prompts["file"]).format(domain=domain, upto=upto, kinds=", ".join(kinds), abouts=", ".join(abouts),
+    reply, _ = ask(config.voice(p.prompts["file"]).format(domain=domain, upto=upto, kinds=", ".join(kinds), abouts=", ".join(abouts),
                                           stories=", ".join(stories) or "none",
                                           complaints="; ".join(f"{k} ({v[0]})" for k, v in complaints.items()) or "none",
                                           conversation=conversation(shown, upto), window=WINDOW,
@@ -1525,8 +1506,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
                                           already="\n".join(already) or "nothing",
                                           record=record)
                          + (f"\n\n{notes.prompt(cfg, part, notes.recent(root))}" if part else ""))
-    res["usd"] += usd
-    parsed = reply_json(reply)
+    parsed = llm.parse(reply)  # a reply with no JSON raises: the session's mark stays and the run's error says why
     turns, recent, his = turn_before(s), turn_before(s, RECENT), "\n".join(owners(s).values())
     entries, lines, places, fixable = [], [], [], notes.refs(root)
     made, threaded_writes, held, made_beliefs = {}, [], {e.id: e for e in st.events() if e.kind != "link"}, []
@@ -1615,8 +1595,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
         for fm, _ in entries:
             fm["note"] = note["fm"]["id"]
     occurs = dataclasses.replace(p, occurrence_kinds=p.occurrence_kinds | {bel.kind}) if bel else p  # each statement is one more time he said it
-    repeats, kept, usd = verify(domain, st, entries, ask_verify, occurs, forms(s, root))
-    res["usd"] += usd
+    repeats, kept = verify(domain, st, entries, ask_verify, occurs, forms(s, root))
     for i, ref in kept.items():
         if i not in repeats:
             res["kept"].append({"session": path.stem[:8], "line": lines[i],
@@ -1625,8 +1604,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
     for i, ref in repeats.items():
         res["dropped"].append({"session": path.stem[:8], "line": lines[i], "why": f"already in {ref}",
                                "text": entries[i][0]["title"]})
-    for i, target, usd in confirm_corrections(st, entries, repeats, ask_verify, p, path.stem):
-        res["usd"] += usd
+    for i, target in confirm_corrections(st, entries, repeats, ask_verify, p, path.stem):
         if target:
             res["kept"].append({"session": path.stem[:8], "line": lines[i], "why": f"filed, not as a correction of {target}",
                                 "text": entries[i][0]["title"]})
@@ -1683,8 +1661,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
     except (TypeError, ValueError):
         line = None
     if th and line in later and p.prompts.get("structure"):
-        revision, why, usd = structure(domain, st, s, line, later, turns, th, ask_structure, p.prompts.get("structure", ""))
-        res["usd"] += usd
+        revision, why = structure(domain, st, s, line, later, turns, th, ask_structure, p.prompts.get("structure", ""))
         if why:
             res["dropped"].append({"session": path.stem[:8], "line": line, "why": why, "text": "a structural theory change"})
     entries += threaded_writes
@@ -1815,7 +1792,7 @@ def renew(domain: str, root: Path, path: Path, upto: int, ask=None, dry_run: boo
     and none for a thing this session already renewed (a refile rereads it). The question he answered is kept only when
     it's word for word in Claude's message before his. A session naming no marked thing makes no call."""
     p = pack.load(domain)
-    res = {"session": path.stem[:8], "called": False, "renewed": 0, "would_renew": [], "dropped": [], "usd": 0.0}
+    res = {"session": path.stem[:8], "called": False, "renewed": 0, "would_renew": [], "dropped": []}
     if not p.prompts.get("renew"):
         return res
     s = sessions.from_start(_parse(path), root)
@@ -1842,10 +1819,10 @@ def renew(domain: str, root: Path, path: Path, upto: int, ask=None, dry_run: boo
     exchanges = "\n\n".join(f"[line {l}]\nClaude: {' '.join(before.get(l, '').split())[-RENEW_CONTEXT:] or '(nothing)'}\n{me}: {later[l]}"
                              for l in lines)
     things = "\n".join(f"- {t}: {marked[t].name} ({now_mod.mark(marked[t], day, cur)})" for t in named)
-    reply, res["usd"] = (ask or _ask)(config.voice(p.prompts["renew"]).format(domain=domain, things=things, exchanges=exchanges))
+    reply, _ = (ask or _ask)(config.voice(p.prompts["renew"]).format(domain=domain, things=things, exchanges=exchanges))
     res["called"] = True
     turns, out = turn_before(s), []
-    said = reply_json(reply).get("renewals", [])
+    said = llm.parse(reply).get("renewals", [])
     for r in said if isinstance(said, list) else []:
         t = str(r.get("thing")) if isinstance(r, dict) else ""
         try:

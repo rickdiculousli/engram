@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -113,9 +114,7 @@ def review(worktree: Path, spec: Path | None = None, runner=subprocess.run) -> t
                      and (frontmatter.split(spec.read_text())[0] or {}).get("status") == "approved"):
         sys.exit(f"engram refine: {spec} isn't a spec the owner approved, in {ch['repo'] / SPECS}")
     s, weekly = refine.settings(), bool(os.environ.get("ENGRAM_REFINE"))  # set only in the weekly pass's env
-    # a running pass's row holds its whole cap, which may be all the week has left: its real spend is known when it ends
-    settled = [r for r in refine.ledger() if not r.get("running")]
-    if weekly and s["weekly_cap"] - refine.spent(settled, refine.week()) < CAP:
+    if weekly and s["weekly_cap"] - refine.spent(refine.week()) < CAP:  # the running pass counted at its whole cap
         sys.exit("engram refine: the week's money can't pay for a review; write it as a spec")
     line = " / ".join(ch["told"]) or "(nothing: it carries no Refinement line, which is itself a fault)"
     objected = [f for r in past if r["verdict"] == "object" for f in r["findings"]]
@@ -127,21 +126,23 @@ def review(worktree: Path, spec: Path | None = None, runner=subprocess.run) -> t
            "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence",
            "--add-dir", str(worktree), "--add-dir", str((ch["repo"] / PAGE).parent)]
     refine._work().mkdir(parents=True, exist_ok=True)
-    verdict, findings, cost = "none", [], CAP
+    verdict, findings, res, began = "none", [], None, time.time()
     try:  # from outside every repo, as the pass runs, so no repo's hooks see it
         res = json.loads(runner(cmd, input=prompt, cwd=refine._work(), env=claude_env.clean(), capture_output=True, text=True,
                                 errors="replace", timeout=refine.REVIEW_TIMEOUT).stdout)
-        cost = float(res.get("total_cost_usd", CAP))
-        reply = llm.parse(res.get("result") or "") or {}
+        reply = llm.parse(res.get("result") or "")
         found = reply.get("findings")
         findings = [{"where": str(f.get("where", "")), "what": str(f.get("what", ""))} for f in found if isinstance(f, dict)] \
             if isinstance(found, list) else []
         if not res.get("is_error") and reply.get("verdict") in ("pass", "object"):
             verdict = reply["verdict"]
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
-        pass  # no verdict: its cost unknown, so its whole cap
-    _record({"repo": str(ch["repo"]), "branch": ch["branch"], "patch": ch["patch"], "verdict": verdict, "findings": findings,
-             "cost_usd": round(cost, 4)} | ({} if weekly else {"session": True}))
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError, llm.Unreadable):
+        pass  # no verdict
+    res = res if isinstance(res, dict) else None  # with no cost reported, it's counted at its whole cap
+    area = next((n for n, r in refine.repos().items() if r.resolve() == ch["repo"].resolve()), ch["repo"].name)
+    llm.record(res, model=s["model"], ok=bool(res) and not res.get("is_error"), began=began, unknown=CAP, area=area,
+               stage="review", **({"job": refine.WEEKLY} if weekly else {}))
+    _record({"repo": str(ch["repo"]), "branch": ch["branch"], "patch": ch["patch"], "verdict": verdict, "findings": findings})
     left = ROUNDS - len(past) - 1
     if verdict == "pass":
         return True, f"The review passed {ch['branch']}. Land it with: engram refine land {worktree}"
@@ -167,7 +168,7 @@ def land(worktree: Path) -> str:
         sys.exit(f"engram refine: {ch['branch']} won't fast-forward; rebase it once on {ch['target']}, run the checks and "
                  f"land again, or write it as a spec")
     _git(ch["repo"], "merge", "--ff-only", ch["branch"])
-    _record({"repo": str(ch["repo"]), "branch": ch["branch"], "landed": commits, "cost_usd": 0.0})
+    _record({"repo": str(ch["repo"]), "branch": ch["branch"], "landed": commits})
     _git(ch["repo"], "worktree", "remove", "--force", str(worktree))
     _git(ch["repo"], "branch", "-d", ch["branch"])
     r = subprocess.run(["git", "-C", str(ch["repo"]), "push", "origin", ch["target"]], capture_output=True, text=True)

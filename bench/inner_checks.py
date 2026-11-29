@@ -100,7 +100,7 @@ def one(check: str, case_id: str, work: Path) -> dict:
         BELIEFS[check](case, repo, held_before) if check in BELIEFS else \
         judge_m7(case, made) if check == "M7" else judge_m6(case, repo) if check == "M6" else JUDGES[check](case, first, kept)
     return {"id": case_id, "hard": case.get("hard"), "expect": case["expect"], **got,
-            "usd": round(sum(r["usd"] for r in runs), 4), "calls": len(calls),
+            "usd": round(sum(c["usd"] for c in calls), 4), "calls": len(calls),
             "dropped": [d for r in runs for d in r["dropped"]], "note": kept[-1]["body"] if kept else None,
             "replies": [c["reply"] for c in calls]}
 

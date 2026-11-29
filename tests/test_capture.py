@@ -1088,14 +1088,14 @@ def test_a_later_occurrence_is_kept_unless_this_session_saved_the_document_that_
     judged = lambda where, saved=frozenset(): capture.verify("medical", store.Store(repo), entries, lambda prompt: (
         json.dumps({"repeats": naming(where)(prompt)}), 0.0), p, saved)
     for where in ("complaints/", "reference/form"):  # a page that lists another day, or says no day: a new occurrence is always filed
-        hit, kept, _ = judged(where)
+        hit, kept = judged(where)
         assert not hit and list(kept) == [0], where
-    hit, kept, _ = judged("reference/form", {"reference/form.md"})  # the form this session filled in: the model's verdict stands
+    hit, kept = judged("reference/form", {"reference/form.md"})  # the form this session filled in: the model's verdict stands
     assert list(hit) == [0] and not kept
-    hit, kept, _ = judged("reference/form", {"reference/other.md"})  # it saved another file: this one is judged as any page
+    hit, kept = judged("reference/form", {"reference/other.md"})  # it saved another file: this one is judged as any page
     assert not hit and list(kept) == [0]
     entries[0][0].pop("date_note")  # a day he gave: a new occurrence is filed, even written into the form this session saved
-    hit, kept, _ = judged("reference/form", {"reference/form.md"})
+    hit, kept = judged("reference/form", {"reference/form.md"})
     assert not hit and list(kept) == [0]
     path = add_session(tension, "s5", ["fill in the clinic form"], "2026-11-05T21:00:00Z")
     tool = lambda name, **inp: turn("assistant", [{"type": "tool_use", "name": name, "input": inp}], "2026-11-05T21:00:00Z")
@@ -1251,10 +1251,10 @@ def test_a_summaries_run_that_stops_is_the_runs_error(world, monkeypatch):
 
 def test_the_hourly_run_summarizes_the_records_of_an_area_it_files_for(world, monkeypatch):
     got = []
-    monkeypatch.setattr(hourly.recsum, "run", lambda d: got.append(d) or {"usd": 0.5})
+    monkeypatch.setattr(hourly.recsum, "run", lambda d: got.append(d) or {})
     assert run([], dry_run=True)["error"] is None and got == []  # a dry run spends nothing
     out = run([])
-    assert got == ["medical"] and out["error"] is None and out["usd"] >= 0.5
+    assert got == ["medical"] and out["error"] is None
     monkeypatch.setattr(hourly.pack, "load", lambda d: pack.NONE)  # its pack has no `file` words: not filed for
     run([], now=LATER + timedelta(days=1))
     assert got == ["medical"]

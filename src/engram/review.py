@@ -27,7 +27,7 @@ MODEL = "claude-opus-5-5"
 MARK = "engram value review"  # every prompt of its own opens with it: a session that does is never reviewed
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS review (session TEXT, domain TEXT, at TEXT, how TEXT, findings INTEGER, usd REAL);
+CREATE TABLE IF NOT EXISTS review (session TEXT, domain TEXT, at TEXT, how TEXT, findings INTEGER);
 CREATE TABLE IF NOT EXISTS finding (id INTEGER PRIMARY KEY, session TEXT, domain TEXT, day TEXT, question TEXT,
   ref TEXT, call TEXT, cause TEXT, what TEXT, at TEXT);
 """
@@ -130,20 +130,19 @@ def prompt(domain: str, view: dict) -> str:
     return config_mod.voice(PROMPT).format(mark=MARK, domain=domain, day=view["day"], body="\n".join(body))
 
 
-def parse(reply: dict | None) -> list[dict]:
+def parse(reply: dict) -> list[dict]:
     """The findings a reply holds, each checked: a question and a cause it names, a ref. Others are left out."""
     out = []
-    for f in (reply or {}).get("findings") or []:
+    for f in reply.get("findings") or []:
         if isinstance(f, dict) and f.get("question") in QUESTIONS and f.get("cause") in CAUSES and f.get("ref"):
             out.append({"question": f["question"], "cause": f["cause"], "ref": str(f["ref"]), "call": str(f.get("call") or ""),
                         "what": str(f.get("what") or "")})
     return out
 
 
-def _ask(text: str) -> tuple[dict | None, float]:
+def _ask(text: str) -> tuple[dict, float]:
     """The review's one model call: no tools, a clean env, no session kept (so it's never captured)."""
-    out, cost = llm.ask_json(text, MODEL, "high", state_dir() / "cache")
-    return out, cost.get("usd", 0.0)
+    return llm.ask_json(text, MODEL, "high", state_dir() / "cache")
 
 
 # --- the review -----------------------------------------------------------------------------------------------------
@@ -158,7 +157,8 @@ def review(path: Path, domain: str, how: str, now: datetime | None = None) -> di
     calls = {c["n"]: f"engram {shlex.join(c['args'])}" for t in view["turns"] for c in t["calls"]}
     at = (now or _now()).isoformat(timespec="seconds")
     with contextlib.closing(db()) as c, c:
-        c.execute("INSERT INTO review VALUES (?, ?, ?, ?, ?, ?)", (view["stem"], domain, at, how, len(found), usd))
+        c.execute("INSERT INTO review (session, domain, at, how, findings) VALUES (?, ?, ?, ?, ?)",
+                  (view["stem"], domain, at, how, len(found)))
         c.executemany("INSERT INTO finding (session, domain, day, question, ref, call, cause, what, at) "
                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [(view["stem"], domain, view["day"], f["question"], f["ref"],
                       calls.get(f["call"], f["call"]), f["cause"], f["what"], at) for f in found])

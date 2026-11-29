@@ -154,11 +154,11 @@ def test_a_daily_job_an_older_engram_wrote_is_rewritten_at_the_next_session_star
     job = plistlib.loads(p.read_bytes())
     args = job["ProgramArguments"][2:]
     env_was = {k: v for k, v in job["EnvironmentVariables"].items() if k != "ENGRAM_CONFIG"}
-    p.write_bytes(plistlib.dumps(job | {"ProgramArguments": args, "EnvironmentVariables": env_was}))  # as it writes now
+    p.write_bytes(plistlib.dumps(job | {"ProgramArguments": args, "EnvironmentVariables": env_was}))  # as the release before writes it
     assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
     job = plistlib.loads(p.read_bytes())
     assert job["ProgramArguments"] == ["/usr/bin/caffeinate", "-i", *args]  # kept awake
-    assert job["EnvironmentVariables"]["ENGRAM_CONFIG"] == str(env["tmp"] / "config.toml")  # the config path carried
+    assert job["EnvironmentVariables"] == env_was  # carrying what it did: a repair fixes only its shape
     p.write_bytes(plistlib.dumps(job | {"ProgramArguments": args}))
     from engram.cli import main
     main(["capture", "repair"])  # what a release runs, with the code it moved to
@@ -192,3 +192,26 @@ def capture_db():
     import contextlib
     from engram import capture
     return contextlib.closing(capture.db())
+
+
+def test_a_session_start_from_another_environment_neither_rewrites_nor_reloads_a_job(world, monkeypatch):
+    import os
+    import plistlib
+    from engram import hourly
+    plist = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist"
+    installs, install = [], setup.jobs.install
+    monkeypatch.setattr(setup.jobs, "install", lambda *a, **k: installs.append(a[1]) or install(*a, **k))
+    was = plist.read_bytes()
+    for claude in ("a", None, "b", None):  # a terminal's session, then T3 Code's, and so on
+        if claude:
+            monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world["tmp"] / claude))
+        else:
+            monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+        assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    assert installs == [] and plist.read_bytes() == was
+    job = plistlib.loads(was)
+    plist.write_bytes(plistlib.dumps(job | {"ProgramArguments": job["ProgramArguments"][2:]}))  # its shape stale
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world["tmp"] / "c"))
+    monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep + "/elsewhere")
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    assert installs == [setup.LABEL] and plistlib.loads(plist.read_bytes()) == job  # put right, carrying what it did

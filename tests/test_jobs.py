@@ -47,8 +47,7 @@ def test_a_mac_job_stays_awake_and_carries_where_engrams_config_and_claudes_sign
     assert env["ENGRAM_CONFIG"] == str(tmp_path / "my config.toml") and env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "claude")
     assert "ANTHROPIC_API_KEY" not in env and "sk-not-a-real-key" not in p.read_text()
     monkeypatch.setenv("ENGRAM_CONFIG", str(tmp_path / "moved.toml"))
-    assert not current()  # it doesn't carry where the config is now
-    monkeypatch.setenv("ENGRAM_CONFIG", str(tmp_path / "my config.toml"))
+    assert current()  # nor another process's config: what a job carries is set when it's installed
     job["ProgramArguments"] = args  # as an engram that didn't keep it awake wrote it
     p.write_bytes(plistlib.dumps(job))
     assert jobs.written(tmp_path, "engram.daily")[0] == args and not current()  # not install's: a repair rewrites it

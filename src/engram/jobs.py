@@ -90,12 +90,12 @@ def _files(d: Path, label: str, args: list[str], log: Path, hourly: bool, at: li
 
 
 def install(d: Path, label: str, args: list[str], log: Path, load: bool, hourly: bool = False,
-            at: list[dict] | None = None) -> Path:
-    """Write the job, kept awake, with this PATH, HOME and what it carries (CARRIED), and (re)load it; running it again
-    changes nothing. On a Mac the reload stops a run of the job that's going, so a job is never rewritten from its own
-    run."""
+            at: list[dict] | None = None, env: dict | None = None) -> Path:
+    """Write the job, kept awake, with `env` (by default this PATH, HOME and what it carries of CARRIED), and (re)load
+    it; running it again changes nothing. On a Mac the reload stops a run of the job that's going, so a job is never
+    rewritten from its own run."""
     d.mkdir(parents=True, exist_ok=True)
-    for f, text in _files(d, label, args, log, hourly, at, _env()).items():
+    for f, text in _files(d, label, args, log, hourly, at, env or _env()).items():
         f.write_bytes(text)
     p = path(d, label)
     if load and KIND == "launchd":
@@ -131,12 +131,11 @@ def written(d: Path, label: str) -> tuple[list[str], dict[str, str]] | None:
 
 
 def current(d: Path, label: str, args: list[str], log: Path, hourly: bool = False, at: list[dict] | None = None) -> bool:
-    """Whether the job's files are what `install` writes from here, but for the PATH and HOME of the shell that wrote
-    them: on a Mac kept awake, on Linux with its timer on the clock, carrying CARRIED as this process has it."""
+    """Whether the job's files are what `install` writes, with the environment the job already carries: on a Mac kept
+    awake, on Linux with its timer on the clock. What it carries is never compared: it's set when the job is installed."""
     if not (had := written(d, label)) or not had[0]:
         return False
-    env = _env() | {k: had[1][k] for k in ("PATH", "HOME") if k in had[1]}
-    return all(f.exists() and f.read_bytes() == text for f, text in _files(d, label, args, log, hourly, at, env).items())
+    return all(f.exists() and f.read_bytes() == text for f, text in _files(d, label, args, log, hourly, at, had[1]).items())
 
 
 def running(label: str) -> bool:

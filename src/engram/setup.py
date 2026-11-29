@@ -250,10 +250,12 @@ def timed_jobs() -> dict[str, tuple[str, list[str], Path, dict]]:
             refine.LABEL: ("weekly", ["refine", "run"], refine.job_log(), {"at": refine.SCHEDULE})}
 
 
-def _install(d: Path, label: str, load: bool) -> Path:
+def _install(d: Path, label: str, load: bool, keep: bool = False) -> Path:
+    """The job installed as this engram writes it; with `keep`, carrying what its file already carries (`repair_jobs`)."""
     _, run, log, when = timed_jobs()[label]
     log.parent.mkdir(parents=True, exist_ok=True)
-    return jobs.install(d, label, [*engram_cmd(), *run], log, load, **when)
+    env = had[1] if keep and (had := jobs.written(d, label)) else None
+    return jobs.install(d, label, [*engram_cmd(), *run], log, load, env=env, **when)
 
 
 def install_job(man: dict) -> Path:
@@ -331,7 +333,10 @@ def timed_job(agents: Path | None, label: str, load: bool) -> Path:
 def repair_jobs() -> list[dict]:
     """Re-install each of the box's timed jobs that's stale (`job_problem`): the hourly one while it serves anything,
     the daily and weekly ones where they're installed. Never one whose run is going, which a Mac's reload would stop,
-    and none `refused()` leaves alone. Each attempt is recorded under the job's label."""
+    and none `refused()` leaves alone. A repair keeps what the job carries (PATH, HOME and `jobs.CARRIED`), set when it
+    was installed, and puts only the rest right: a session start's environment depends on what started it, and a job
+    that followed it would be rewritten and reloaded each time two of them alternate. Each attempt is recorded under
+    the job's label."""
     from engram import capture
     if not (at := jobs_at()) or "job" in refused():
         return []
@@ -343,7 +348,7 @@ def repair_jobs() -> list[dict]:
         if load and jobs.running(label):  # its run ends first; the next session start repairs it
             continue
         try:
-            _install(d, label, load)
+            _install(d, label, load, keep=True)
             err = f"still: {still}" if (still := job_problem(d, load, label)) else None
         except Exception as e:
             err = f"{type(e).__name__}: {e}"[:300]
@@ -391,7 +396,7 @@ def missing(root: Path, man: dict) -> dict[str, str]:
 
 def job_problem(agents: Path, load: bool, label: str = LABEL) -> str | None:
     """What's wrong with one of the box's timed jobs (`timed_jobs`), or None: it's current when it runs this engram,
-    from any launcher, and its file is otherwise what `jobs.install` writes now."""
+    from any launcher, and its file is otherwise what `jobs.install` writes now, with what it already carries."""
     name, run, log, when = timed_jobs()[label]
     if (had := jobs.written(agents, label)) is None:
         return f"the {name} job is missing"

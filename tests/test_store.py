@@ -597,6 +597,16 @@ def test_a_not_sure_entry_its_title_dates_is_marked_by_the_date_it_prints(tmp_pa
 
 
 @pytest.mark.fast
+def test_an_entry_ending_on_its_closing_dashes_keeps_its_hedges_on_the_timeline(tmp_path, env):
+    from engram import timeline
+    ref = "20260710-090000-report-b2b2"
+    _searchable(tmp_path, env, "", {f"events/2026/07/{ref}.md": f"---\nid: {ref}\ntitle: Ankle gave way\ndate: 2026-06-28\n"
+                                    "approx: true\nreported: 2026-07-10\nkind: report\nabout: [story/ankle]\n---"})
+    header, rows = timeline.chain("medical", ["ankle"], "how was my ankle in june 2026")
+    assert [(r["_ref"], r.get("period")) for r in rows] == [(ref, "probably")]  # about the 28th: some of it in July
+
+
+@pytest.mark.fast
 def test_a_record_as_it_stood_comes_from_git(tmp_path):
     import os
     from engram import asof

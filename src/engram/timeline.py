@@ -269,7 +269,7 @@ def _range(r: dict):
     if not is_event_ref(r["ref"]) or "#" in r["ref"]:
         return periods.span(r["date"])
     try:
-        fm = frontmatter.split(Path(r["pointer"]).read_text())[0] or {}
+        fm = frontmatter.split(Path(r["pointer"]).read_text(), entry=True)[0] or {}
     except (OSError, ValueError, yaml.YAMLError):
         fm = {}
     return periods.of({**fm, "date": r["date"]}, units.said_on(r["ref"], None))

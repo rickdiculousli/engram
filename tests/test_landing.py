@@ -117,7 +117,7 @@ def test_a_reviewer_that_fails_or_times_out_doesnt_pass_and_costs_its_cap(repo):
     w = change(repo)
 
     def hung(cmd, **kw):
-        raise subprocess.TimeoutExpired(cmd, 1)
+        raise llm.TimedOut("timed out after 1 seconds")
     assert not landing.review(w, runner=hung)[0]
     assert refine.reviews()[-1]["verdict"] == "none" and llm.calls(stage="review")[-1]["usd"] == landing.CAP
 

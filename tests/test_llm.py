@@ -69,11 +69,12 @@ def test_a_failed_call_fails_as_its_kind_with_what_it_said_and_its_row(fake, mod
     assert issubclass(kind, llm.Outage) == (mode in ("limit", "status", "login"))  # these stop a run for every area
 
 
-def test_a_call_past_its_timeout_times_out_and_writes_its_row(fake):
+def test_a_call_past_its_timeout_times_out_and_writes_its_row(fake, monkeypatch):
     fake("hang")
+    monkeypatch.setattr(llm, "TIMEOUT", 2)
     began = time.time()
     with pytest.raises(llm.TimedOut):
-        llm.ask("p", model="m", effort="low", timeout=2)
+        llm.ask("p", model="m", effort="low")
     assert time.time() - began < 20
     assert [(r["ok"], r["usd"]) for r in llm.calls()] == [(0, llm.CAP)]  # its cost unknown: counted at its cap
 

@@ -324,8 +324,25 @@ def test_a_page_a_mac_couldnt_open_is_told_in_health_and_opened_on_the_next_run(
     assert refine.page({"med": med}, run) == ""
 
 
+def test_a_mac_run_opens_the_weeks_page_after_its_pass(served, monkeypatch):
+    monkeypatch.setattr(refine.sys, "platform", "darwin")
+    bin_, opened = served["tmp"] / "bin", served["tmp"] / "opened"
+    bin_.mkdir()
+    for name, does in (("claude", """echo '{"total_cost_usd": 1.0, "result": "ok"}'"""), ("open", f'echo "$@" >> {opened}')):
+        (bin_ / name).write_text(f"#!/bin/sh\n{does}\n")  # the pass, and the Mac's opener
+        (bin_ / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    (served["med"] / ".engram/specs").mkdir()
+    (served["med"] / ".engram/specs/a.md").write_text(SPEC.format(status="open", name="a"))
+    path = f"{served['data']}/refine/pages/{refine.week()}.html"
+    assert refine.run(only="med") == ["med: ok, $1.00; week $1.00 of $50", f"the week's page: {path}"]
+    assert opened.read_text().split() == [path]
+    state = json.loads((served["data"] / "refine/page.json").read_text())
+    assert "seen" in state and "unseen" not in state and not any("page" in line for line in refine.status())
+
+
 def test_a_run_leaves_the_weeks_page_with_no_model_call_and_a_dry_run_none(served, monkeypatch):
-    monkeypatch.setattr(refine.sys, "platform", "linux")  # no opener: every call the runner sees is a pass
+    monkeypatch.setattr(refine.sys, "platform", "linux")  # no opener: the page is only written
     (served["med"] / ".engram/specs").mkdir()
     (served["med"] / ".engram/specs/a.md").write_text(SPEC.format(status="open", name="a"))
     calls = []
@@ -356,7 +373,7 @@ def test_a_reverted_refinement_is_never_announced(served):
 def test_a_failed_pass_is_told_in_health_and_only_a_free_failure_is_retried(served):
     def runner(cmd, **kw):
         if "repo=" + str(served["own"]) in cmd[2]:
-            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+            raise llm.TimedOut(f"timed out after {kw['timeout']:g} seconds")
         raise FileNotFoundError(2, "No such file or directory", "claude")
 
     assert refine.run(runner=runner)[:2] == ["engram: failed, $30.00; week $30.00 of $50",

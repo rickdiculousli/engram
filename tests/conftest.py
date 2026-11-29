@@ -64,7 +64,7 @@ def no_model(tmp_path_factory, monkeypatch):
     """No test reaches the model. A call engram makes in the test's own process fails the test at the gateway's spawn,
     naming the code that made it; any other `claude` (an engram run as a subprocess, one started past the gateway) finds
     a stand-in first on PATH that writes down what ran it and exits 127, and the test fails as it ends. A test fakes a
-    reply above the spawn, with its own `llm._spawn`, or with a `claude` of its own in its folder ahead on PATH. Yields
+    reply above the spawn, with its own `llm.spawn`, or with a `claude` of its own in its folder ahead on PATH. Yields
     the stand-in's log, which a test of this guard takes back."""
     bin_ = tmp_path_factory.mktemp("no-model")  # beside the test's folder, which a test may make a repo of
     log = bin_ / "ran.log"
@@ -73,16 +73,17 @@ def no_model(tmp_path_factory, monkeypatch):
     (bin_ / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
     from engram import llm
-    spawn, base = llm._spawn, tmp_path_factory.getbasetemp().resolve()
+    spawn, base = llm.spawn, tmp_path_factory.getbasetemp().resolve()
 
-    def guard(cmd, stdin, cwd, env, timeout):
+    def guard(cmd, input=None, *, cwd, env, timeout):
         found = shutil.which(cmd[0], path=env.get("PATH"))
-        if found and Path(found).parent != bin_ and Path(found).resolve().is_relative_to(base):
-            return spawn(cmd, stdin, cwd, env, timeout)  # the test's own stand-in
+        real = Path(found).resolve() if found else None
+        if real and real.parent != bin_ and real.is_relative_to(base):  # the test's own stand-in, run as the file checked
+            return spawn([str(real), *cmd[1:]], input, cwd=cwd, env=env, timeout=timeout)
         by = next((f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(traceback.extract_stack()[:-1])
                    if "/src/engram/" in f.filename and not f.filename.endswith("/llm.py")), "llm")
         pytest.fail(f"{NO_MODEL}: {by} ran {' '.join(cmd[:2])} (as {llm.where()}); fake the reply", pytrace=False)
-    monkeypatch.setattr(llm, "_spawn", guard)
+    monkeypatch.setattr(llm, "spawn", guard)
     yield log
     if log.exists() and (ran := log.read_text().splitlines()):
         pytest.fail(f"{NO_MODEL} through a `claude` on PATH: {'; '.join(ran)}", pytrace=False)

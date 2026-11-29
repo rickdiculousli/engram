@@ -1,14 +1,17 @@
 """Every model call engram makes goes through here: `ask` (no tools, a fresh empty folder) and `agent` (a question set's
-run with tools). Each call has a timeout, fails as a kind its caller can act on, and writes its row in the spend ledger
-as it ends, whatever happened (docs/technical.md, "Model calls")."""
+run with tools), and the weekly pass and its reviewer start `claude` through `spawn`. Each call has a timeout, ends
+everything it started when it's ended, fails as a kind its caller can act on, and writes its row in the spend ledger as
+it ends, whatever happened (docs/technical.md, "Model calls")."""
 import contextlib
 import contextvars
 import hashlib
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -20,6 +23,8 @@ from engram.paths import data_path
 
 SYSTEM = "You turn records into strict JSON. Reply with JSON only."
 TIMEOUT = 600  # seconds: the longest call measured, a session's read, took under 6 (docs/technical.md, "Model calls")
+GRACE = 2  # seconds what an ended call started has to end on SIGTERM (git taking back its lock) before SIGKILL
+PROC = Path("/proc")  # the process table, where it's a folder (Linux)
 CAP = 5.0  # dollars one call may spend (`--max-budget-usd`), and what one that ends with no cost reported is counted at
 
 
@@ -151,15 +156,88 @@ def _stamp(t: float) -> str:
 
 # --- one call --------------------------------------------------------------------------------------------------------
 
-def _spawn(cmd: list[str], stdin: str | None, cwd: str, env: dict, timeout: float) -> tuple[int, str, str]:
-    """Run `cmd` as `subprocess.run` does: past `timeout` it's killed, and the call times out. Its exit code, stdout and
-    stderr."""
+def spawn(cmd: list[str], input: str | None = None, *, cwd, env: dict, timeout: float) -> subprocess.CompletedProcess:
+    """Run one `claude` in the caller's process group, so whatever stops the job reaches it too. Past `timeout` it and
+    everything it started are ended (`_end`) and it's TimedOut; whatever else ends the wait ends them too, and goes on
+    up."""
+    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, cwd=cwd, env=env, text=True, errors="replace") as p:
+        try:
+            out, err = p.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _end(p)
+            raise TimedOut(f"timed out after {timeout:g} seconds") from None
+        except BaseException:
+            _end(p)
+            raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def _end(*calls: subprocess.Popen):
+    """End each `claude` still running and everything below it, in whatever process group (the CLI runs each Bash
+    command in a session of its own): each is frozen, so it starts nothing more, while the process table is read for
+    what's below it, since an orphan loses its link; then killed. What was below gets SIGTERM, to its group (never the
+    job's own) and itself, and SIGKILL once it has ended or GRACE seconds have passed."""
+    live = [p for p in calls if p.poll() is None]
+    for p in live:
+        p.send_signal(signal.SIGSTOP)
     try:
-        r = subprocess.run(cmd, input=stdin, cwd=cwd, env=env, capture_output=True, text=True, errors="replace",
-                           timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise TimedOut(f"timed out after {timeout:g} seconds") from None
-    return r.returncode, r.stdout, r.stderr
+        below = _below({p.pid for p in live}) if live else []
+    finally:
+        for p in live:
+            p.kill()
+    groups, pids = {g for _, g in below} - {os.getpgrp()}, [pid for pid, _ in below]
+
+    def send(sig):
+        for kill, n in [*((os.killpg, g) for g in groups), *((os.kill, pid) for pid in pids)]:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                kill(n, sig)
+    send(signal.SIGTERM)
+    until = time.monotonic() + GRACE
+    while _running(pids) and time.monotonic() < until:
+        time.sleep(0.05)
+    send(signal.SIGKILL)
+
+
+def _below(roots: set[int]) -> list[tuple[int, int]]:
+    """Every process below `roots`, from one read of the process table: its pid and its process group."""
+    try:
+        table = _table()
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"engram: the process table didn't read ({e}); what a call started may outlive it", file=sys.stderr)
+        return []
+    kids: dict[int, list[tuple[int, int]]] = {}
+    for pid, ppid, pgid in table:
+        kids.setdefault(ppid, []).append((pid, pgid))
+    found, todo = [], list(roots)
+    while todo:
+        for kid in kids.pop(todo.pop(), []):
+            found.append(kid)
+            todo.append(kid[0])
+    return found
+
+
+def _table() -> list[tuple[int, int, int]]:
+    """Every process's pid, parent and process group: from /proc where there is one (Linux), starting no process; else
+    ps."""
+    if PROC.is_dir():
+        rows = []
+        for d in (d for d in PROC.iterdir() if d.name.isdigit()):
+            with contextlib.suppress(OSError):  # it ended while the table was read
+                ppid, pgid = (d / "stat").read_text().rsplit(")", 1)[1].split()[1:3]  # after its name, which may hold anything
+                rows.append((int(d.name), int(ppid), int(pgid)))
+        return rows
+    r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True, timeout=10, check=True)
+    return [tuple(map(int, line.split())) for line in r.stdout.splitlines()]
+
+
+def _running(pids: list[int]) -> bool:
+    """Whether any of `pids` is still a process; one not yet reaped counts."""
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError):  # gone, or its pid another user's now
+            os.kill(pid, 0)
+            return True
+    return False
 
 
 def _kind(said: str, status) -> type[Failure]:
@@ -177,13 +255,14 @@ def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd:
     began, events, result = time.time(), [], None
     try:
         with tempfile.TemporaryDirectory(prefix="engram-llm-") as tmp:
-            code, out, err = _spawn(cmd, stdin, cwd or tmp, claude_env.clean() if env is None else env, timeout)
+            r = spawn(cmd, stdin, cwd=cwd or tmp, env=claude_env.clean() if env is None else env, timeout=timeout)
     except OSError as e:  # it never started: nothing spent
         record(None, model=model, ok=False, began=began)
         raise Failed(f"didn't start: {e}") from None
     except BaseException:  # timed out or interrupted, its cost unknown: counted at its cap
         record(None, model=model, ok=False, began=began, unknown=CAP)
         raise
+    code, out, err = r.returncode, r.stdout, r.stderr
     if stream:
         for line in out.splitlines():
             with contextlib.suppress(json.JSONDecodeError):
@@ -208,14 +287,14 @@ def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd:
     return result.get("result") or "", usd, events
 
 
-def ask(prompt: str, system: str | None = None, *, model: str, effort: str, timeout: float = TIMEOUT) -> tuple[str, float]:
+def ask(prompt: str, system: str | None = None, *, model: str, effort: str) -> tuple[str, float]:
     """One call from a fresh empty folder, with no tools and the caller's environment less a session's own: the reply's
     text and its dollars. A system prompt that is given is passed, even an empty one."""
     cmd = ["claude", "-p", "--model", model, "--effort", effort, "--output-format", "json", "--setting-sources", "project",
            "--strict-mcp-config", "--no-session-persistence", "--max-budget-usd", f"{CAP:.2f}", "--tools", ""]
     if system is not None:
         cmd += ["--system-prompt", system]
-    text, usd, _ = _call(cmd, prompt, model=model, timeout=timeout)
+    text, usd, _ = _call(cmd, prompt, model=model, timeout=TIMEOUT)
     return text, usd
 
 

@@ -157,7 +157,7 @@ def _record(row: dict) -> None:
         f.write(json.dumps(row) + "\n")
 
 
-def review(worktree: Path, spec: Path | None = None, runner=subprocess.run) -> tuple[bool, str]:
+def review(worktree: Path, spec: Path | None = None, runner=None) -> tuple[bool, str]:
     """A fresh reviewer's verdict on what the worktree has committed, kept for `land`: (passed, what to tell the pass).
     Anything but a clear pass, a reply that doesn't read included, doesn't pass."""
     ch = _change(worktree)
@@ -183,15 +183,15 @@ def review(worktree: Path, spec: Path | None = None, runner=subprocess.run) -> t
     verdict, findings, res, began = "none", [], None, time.time()
     try:
         try:  # from outside every repo, as the pass runs, so no repo's hooks see it
-            res = json.loads(runner(cmd, input=prompt, cwd=refine._work(), env=claude_env.clean(), capture_output=True,
-                                    text=True, errors="replace", timeout=refine.REVIEW_TIMEOUT).stdout)
+            res = json.loads((runner or llm.spawn)(cmd, input=prompt, cwd=refine._work(), env=claude_env.clean(),
+                                                   timeout=refine.REVIEW_TIMEOUT).stdout)
             reply = llm.parse(res.get("result") or "")
             found = reply.get("findings")
             findings = [{"where": str(f.get("where", "")), "what": str(f.get("what", ""))} for f in found
                         if isinstance(f, dict)] if isinstance(found, list) else []
             if not res.get("is_error") and reply.get("verdict") in ("pass", "object"):
                 verdict = reply["verdict"]
-        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError, llm.Unreadable):
+        except (OSError, ValueError, TypeError, AttributeError, llm.TimedOut, llm.Unreadable):
             pass  # no verdict
     finally:  # one that reported no cost (it failed, timed out or was interrupted) is counted at its whole cap
         res = res if isinstance(res, dict) else None

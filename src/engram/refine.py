@@ -245,7 +245,7 @@ def start(name: str) -> str:
     return f"engram refine: the pass on {name} started on its own; what it changes comes on the next weekly page"
 
 
-def run(only: str | None = None, dry_run: Path | None = None, show: bool = False, runner=subprocess.run,
+def run(only: str | None = None, dry_run: Path | None = None, show: bool = False, runner=None,
         attached: bool = False) -> list[str]:
     """One pass per repo under the weekly cap, each pass's line for the log. `show` prints each pass's command instead
     of running it; `dry_run` has each pass write its plan to that folder and land nothing."""
@@ -300,9 +300,9 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
             held = llm.reserve(cap, model=s.model, job=WEEKLY, run=started, area=name, stage="pass")
             began, res = time.time(), None
             try:
-                proc = runner(cmd, cwd=_work(), capture_output=True, text=True,
-                              env=claude_env.clean(**fenced(name, repo, wk)), timeout=s.hours * 3600)
-            except subprocess.TimeoutExpired:  # an unknown cost is the whole cap
+                proc = (runner or llm.spawn)(cmd, cwd=_work(), env=claude_env.clean(**fenced(name, repo, wk)),
+                                             timeout=s.hours * 3600)
+            except llm.TimedOut:  # an unknown cost is the whole cap
                 unknown, error, said = cap, f"timed out after {s.hours:g} hours", ""
             except (OSError, sqlite3.Error) as e:  # never started (its data copy failed, say): nothing spent
                 unknown, error, said = 0.0, f"didn't start: {type(e).__name__}: {e}", ""
@@ -340,7 +340,7 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
                     out.append(f"{name}: the wiki's health check failed: {type(e).__name__}: {e}")
             out.append(f"{name}: {'ok' if row['ok'] else 'failed'}, ${cost:.2f}; week ${spent(wk):.2f} of "
                        f"${s.weekly_cap:.0f}")
-        if ran and (written := page(targets, runner)):
+        if ran and (written := page(targets)):  # opened by its own opener: `runner` starts a pass
             out.append(f"the week's page: {written}")
     return out
 
@@ -704,7 +704,7 @@ def _page_state() -> dict:
         return {}
 
 
-def page(targets: dict[str, Path], runner=subprocess.run) -> str:
+def page(targets: dict[str, Path], opener=subprocess.run) -> str:
     """The week's one page for the owner across the repos, from a template with no model call, when something there
     needs them or changes what they see: their jobs while still proposed, each spec waiting on them, and each change
     landed since the last page (a first page, only this week's). A later run that week rewrites it, the week's changes
@@ -739,7 +739,7 @@ def page(targets: dict[str, Path], runner=subprocess.run) -> str:
             out = _dir() / "pages" / f"{wk}.html"
             out.parent.mkdir(exist_ok=True)
             out.write_text(text)
-            if sys.platform != "darwin" or runner(["open", str(out)]).returncode == 0:
+            if sys.platform != "darwin" or opener(["open", str(out)]).returncode == 0:
                 st |= {"seen": key, "shown": shown | {sha: wk for sha in new}}
             else:  # its changes wait, and `engram health` says where it is
                 st["unseen"] = str(out)

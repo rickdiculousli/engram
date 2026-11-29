@@ -635,10 +635,10 @@ def cmd_capture(a):
         missing = []
         for pre, hits in capture.refile(a.sessions).items():
             for h in hits:
-                print(f"cleared the filed mark of {h}; the next run reads it again")
+                print(f"{h}: the next run reads it again")
             missing += [] if hits else [pre]
         if missing:
-            sys.exit(f"no filed session starts with: {', '.join(missing)}")
+            sys.exit(f"no filed or set-aside session starts with: {', '.join(missing)}")
     elif a.action == "repair":
         from engram import setup
         if why := setup.refused().get("job"):

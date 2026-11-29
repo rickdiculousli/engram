@@ -90,6 +90,17 @@ def test_a_filed_session_set_aside_after_it_grew_is_read_again_after_engram_capt
     assert len(llm.calls(stage="file")) == 4  # the owner asked for it: read again at the same size
 
 
+def test_a_session_set_aside_on_its_first_read_is_read_again_after_engram_capture_refile(world, model, monkeypatch, capsys):
+    model(lambda prompt, system: json.dumps({"facts": []}))
+    monkeypatch.setattr(capture, "turn_before", lambda *a, **k: 1 / 0)  # the filer breaks after its call
+    runs(summaries=False)
+    assert len(llm.calls(stage="file")) == 2 and "filing s1" in status()  # never filed: no mark to clear
+    cli.main(["capture", "refile", "s"])
+    assert "s1" in capsys.readouterr().out and "filing s1" not in status()
+    runs(1, summaries=False)
+    assert len(llm.calls(stage="file")) == 3  # the owner asked for it: read again at the same size
+
+
 def test_a_failure_before_any_paid_call_never_sets_a_session_aside(world, model, monkeypatch):
     model(lambda prompt, system: json.dumps({"facts": []}))
     monkeypatch.setattr(capture, "record_context", lambda *a, **k: 1 / 0)  # before the filer's call

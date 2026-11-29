@@ -227,7 +227,11 @@ def _unfiled(d: str, root: Path | None, now: datetime | None) -> set[str]:
 
 def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | None):
     """One repo's part of the run: its due sessions filed and renewed, then its own jobs after filing. A session that
-    failed twice as it is, past a paid call, is set aside (`parking`) until it grows."""
+    failed twice as it is, past a paid call, is set aside (`parking`) until it grows. A repo with HEAD on no branch (a
+    rebase under way) waits, every session still due, with no call made for what couldn't be committed."""
+    if why := store.Store(root).off_branch():
+        _error(out, f"filing {d}: {why}")
+        return
     idle, held = due(d, now, root), set()
     aside, none, down = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()}), [], []
     for p, size in idle.items():

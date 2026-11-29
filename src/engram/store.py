@@ -224,11 +224,9 @@ class Store:
     def _commit(self, paths: list[str], msg: str):
         """Commit exactly `paths` as they are on disk (`git commit --only`), whatever else is staged left as it is. A path
         git doesn't know yet is first marked to be added (`git add -N`), and unmarked again if the commit fails, so the
-        index gets no content of engram's until the commit holds it. With HEAD on no branch (a rebase under way, say),
-        nothing is committed: the commit would sit on no branch, and the rebase's abort would drop it."""
-        if self._detached():
-            why = "a rebase is under way here" if self._underway() == "rebase" else "HEAD is on no branch here"
-            raise RuntimeError(f"commit refused: {why}, so nothing is filed until HEAD is back on a branch")
+        index gets no content of engram's until the commit holds it; none at all while it's `off_branch`."""
+        if why := self.off_branch():
+            raise RuntimeError(f"commit refused: {why}")
         known = set(self._index("ls-files", "-z", "--with-tree=HEAD", "--", *paths).stdout.split("\0"))
         new = [x for x in paths if x not in known and (self.root / x).exists()]
         if not (paths := [x for x in paths if x in known or x in new]):  # only removed what git never knew
@@ -370,6 +368,15 @@ class Store:
         if what == "rebase or am":
             return "rebase" if self._detached() else "am"
         return what
+
+    def off_branch(self) -> str | None:
+        """Why nothing can be committed now, while HEAD is on no branch (a rebase under way, say): the commit would sit on
+        no branch, and the rebase's abort would drop it after the session's mark had moved. None in a repo engram
+        doesn't commit to."""
+        if self.config.domain.commit == "none" or not self._detached():
+            return None
+        why = "a rebase is under way here" if self._underway() == "rebase" else "HEAD is on no branch here"
+        return f"{why}, so nothing is filed until HEAD is back on a branch"
 
     def _detached(self) -> bool:
         return self._git("symbolic-ref", "-q", "HEAD").returncode == 1  # 1: not a branch; 128: git can't read HEAD

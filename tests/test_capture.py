@@ -1582,6 +1582,18 @@ def test_a_failed_commit_takes_back_its_entry_files(world):
     assert any("1 entry files aren't committed: events/2026/stray.md" in l for l in setup.status(repo))
 
 
+def test_an_area_whose_head_is_on_no_branch_waits_with_no_call_and_files_once_it_is_back(world):
+    """Mid-rebase nothing could be committed, so the hourly run asks nothing there: no call paid for twice, no session
+    set aside, and the run says why."""
+    repo, calls = world["repo"], []
+    git(repo, "checkout", "-q", "--detach")  # as a rebase under way leaves it
+    out = run(calls, ACHE)
+    assert not calls and out["filed"] == 0
+    assert "filing medical: HEAD is on no branch here, so nothing is filed until HEAD is back on a branch" in out["error"]
+    git(repo, "checkout", "-q", "main")
+    assert run(calls, ACHE)["filed"] == 1 and len(calls) == 1
+
+
 def test_a_failed_push_is_recorded_shown_and_retried(world):
     repo, bare = world["repo"], world["tmp"] / "hub.git"
     (repo / ".engram/engram.toml").write_text(TOML.replace('events_dir = "events"', 'events_dir = "events"\npush = true'))

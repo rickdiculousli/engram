@@ -1,3 +1,4 @@
+import importlib.util
 import shutil
 import stat
 import subprocess
@@ -166,4 +167,109 @@ def test_the_example_shop_is_read_through_its_pack_and_never_filed_for(env, tmp_
     assert hits and hits[0]["ref"] == "jobs.jsonl#oak-table"
     with pytest.raises(SystemExit, match="can't file"):
         setup.setup(shop)
+
+
+def _bench(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).parent.parent / f"bench/{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+MEDICAL = r'''import re
+
+from engram.pack import Current, Pack
+
+STRENGTH = re.compile(r"\b\d[\d.,/]*\s*(?:%|mg|mcg|ml)?(?=\s|$|[),;])|%", re.I)
+FORMS = {"cream", "drops", "eye", "tablet", "the"}
+STOPPED = {"stopped", "paused"}
+
+
+def _norm(s):
+    return " ".join(str(s).lower().replace("’", "'").replace("®", "").replace("™", "").split())
+
+
+def name_forms(name):
+    name = _norm(name)
+    parts = {name, name.split("(")[0].strip(), *re.findall(r"\(([^)]*)\)", name)}
+    parts = {p.strip(" ,;-") for p in parts if p.strip(" ,;-")}
+    bare = {" ".join(STRENGTH.sub(" ", p).split()) for p in parts}
+    core = {" ".join(w for w in b.split() if w not in FORMS) for b in bare}
+    return [parts, bare - {""}, core - {""}]
+
+
+THEORY = """How it works for {owner}, after line {upto}:
+{graph}
+"""
+
+pack = Pack(prompts={"theory": THEORY, "verify": "Which does a record state? {candidates}"},
+            current=Current(entity_kind="med-change", entity_prefix="med", names=["brand", "generic"], detail="dose",
+                            statuses=("taking", "paused", "stopped"), repeats={"taking": {"taking"}, "stopped": STOPPED | {"done"}},
+                            starts={"series": ("visit", ("call", "visit"))}, team=("clinician", "care team"), name_forms=name_forms),
+            occurrence_kinds=frozenset({"flare"}), relink_skip=("journal/", r"notes/\d{4}"))
+'''
+BOOK = r'''"""A made-up book of rows."""
+import json
+from pathlib import Path
+
+from engram.pack import Doc, Pack, Source
+
+ROWS = "rows.jsonl"
+RULES = """Keep {owner}'s own calls — “as said”.
+"""
+AUDIT = "Check it, {owner}.\n"
+
+
+def _rows(repo):
+    p = repo / ROWS
+    return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+
+
+def read_rows(repo: Path) -> Source:
+    return Source([Doc(ref=f"{ROWS}#{r['id']}", source="rows", cls="row", kind="row", title=r["id"], body=r["text"],
+                       pointer=str(repo / ROWS)) for r in _rows(repo)])
+
+
+def read_more(repo: Path) -> Source:
+    return Source([])
+
+
+def health(repo):
+    return None if (repo / ROWS).exists() else f"no {ROWS}"
+
+
+pack = Pack(read={"rows": read_rows, "more": read_more}, on_request=frozenset({"more"}), summary_rules=("b1", RULES, AUDIT),
+            health=health)
+'''
+BLOG = '''from engram.pack import Pack
+
+COMMON = "Concepts: {concepts}. Pillars: {pillars}.\\n"
+pack = Pack(prompts={"compile": COMMON + "Source {title}: {text}", "compile_post": COMMON + "Post {title}: {text}"}, kinds=("spark",))
+'''
+
+
+def test_the_converter_writes_each_live_packs_shape_in_the_new_form_and_proves_it_the_same(tmp_path, capsys):
+    """A pack of words, a Current and its name forms; one of readers, a health check and the summarizer's rules; one of
+    words sharing a head: each written beside its old form and proved the same, prompt by prompt and field by field."""
+    convert = _bench("convert_pack")
+    for name, source in (("medical", MEDICAL), ("book", BOOK), ("blog", BLOG)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "__init__.py").write_text(source)
+        assert convert.convert(tmp_path / name) == [], name
+    out = capsys.readouterr().out
+    theory = "How it works for {owner}, after line {upto}:\n{graph}\n"
+    assert f"theory {convert.sha(theory)}" in out and (tmp_path / "medical/prompts/theory.txt").read_bytes() == theory.encode()
+    assert (tmp_path / "blog/prompts/compile.txt").read_text().startswith("Concepts: {concepts}. Pillars: {pillars}.\nSource")
+    book = pack.load_dir("book", tmp_path / "book")
+    assert book.summary_rules[1] == "Keep {owner}'s own calls — “as said”.\n" and book.health(tmp_path) == "no rows.jsonl"
+    readers = (tmp_path / "book/readers.py").read_text()
+    assert "def _rows" in readers and "RULES" not in readers and "Pack(" not in readers
+    (tmp_path / "skew").mkdir()
+    (tmp_path / "skew/__init__.py").write_text(MEDICAL.replace("name = _norm(name)", "name = name.lower()"))
+    assert convert.convert(tmp_path / "skew") == ["current.name_forms"]  # the rule in core reads its names otherwise
+    (tmp_path / "two").mkdir()
+    (tmp_path / "two/__init__.py").write_text(MEDICAL.replace("w not in FORMS", "w not in FORMS and not OTHER.match(w)")
+                                             .replace("STOPPED = ", "OTHER = re.compile('x')\nSTOPPED = "))
+    with pytest.raises(SystemExit, match="config can't say it"):
+        convert.convert(tmp_path / "two")
 

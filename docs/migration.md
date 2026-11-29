@@ -31,6 +31,13 @@ Two rules hold in every phase:
 
 A record repo's instruction files (`AGENTS.md`, `CLAUDE.md`, its skills) quote engram commands, and a spelling engram no longer takes fails the advisor mid-session. When engram's command line changes, each repo's instruction files are read for the commands it refuses (`engram.cli.refused`), in a scratch clone, and each is rewritten to the new spelling, in one commit; the owner sees the diff before it lands, as any instruction rewrite. `refused` reads a command, or an old option on its own, quoted in backticks; the repo is also searched for each old option by name (`git grep -n -e <the option>`), which finds it in a fenced block and in a pack's tests. The rewrites, as the command line now is, are `engram.cli.RENAMED`: each option engram stopped taking, with the one that replaced it. Today that is one: the option that named a domain is `--repo <name>`, on every command that took it.
 
+## A pack in the old form
+
+A pack kept as one `.engram/__init__.py` setting `pack = Pack(...)` moves to the form engram reads ([shape](shape.md#a-pack)) once, in a scratch clone of its record repo, as one commit:
+
+1. **Convert:** `uv run python bench/convert_pack.py <clone>/.engram` writes `pack.toml`, `prompts/` and, for a pack with readers, `readers.py` (the module cut to what its readers need) beside `__init__.py`. It prints each prompt with the first 16 hex of its SHA-256, loads both forms and says "the same pack" when every prompt's bytes and every field are equal, a thing's name forms over a fixed set of names; it stops, saying what, at anything config can't say, and writes only inside the folder it's given.
+2. **The commit keeps `__init__.py`:** the release before this form reads only that file and leaves the new ones alone, and engram from this form on reads only the new ones, so either code runs from the same pin. The pin moves to that commit before the flip. Once every box runs code that reads the new form, a later commit deletes `__init__.py`, through this page like any record-repo change.
+
 ## What gets deleted
 
 Each deletion lands in the same phase as its replacement, and only after a check shows engram holds all of it: hand-kept state, rendered logs and joins, staging pages, the old capture machinery and the repo's own shape checks give way to entries, threads with status entries, the theory graph, `engram now` and `engram lint`. `engram callers --deleted <paths>` must return zero hits. The repo's skills keep their judgment and read through engram.

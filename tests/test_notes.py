@@ -280,6 +280,45 @@ def test_a_return_to_a_chat_whose_note_doesnt_read_makes_no_call_of_any_kind_and
     assert len(filer.of("file")) == 1 and len(filer.of("renew")) == 1  # with the filing, its linking after it
 
 
+def test_a_session_that_files_beside_a_later_one_held_in_the_same_run_is_renewed_that_run(inner):
+    """The renewal reads up to the filer's mark: the earlier session's word on a practice is renewed with its filing,
+    though the later session's note is refused and that one is read again next run."""
+    from engram import now
+    from inner_work import add, chat_id
+    w = inner(record=False, pack_tail='pack.prompts["renew"] = "Did {owner} say he\'s still on these?\\n{things}\\n{exchanges}"')
+    add(w, {"title": "Started saying the sentence", "date": "2026-07-01", "kind": "practice", "entity": "the sentence",
+            "status": "started", "about": ["practice/the-sentence"], "by": "sam"}, "- Sam: “I'll say the sentence”\n")
+    still, work = "I'm still saying the sentence at dinner.", "today I want to talk about work."
+    rows8 = [json.loads(r) for r in made(8, "2026-11-04T03:00:00", [("O", still), ("G", "Good. What do you notice?"),
+                                                                       ("O", work), ("G", "What happened at work?")])]
+    for k, r in enumerate(rows8[2:]):  # two days later: the chat's second session
+        r["timestamp"] = f"2026-11-06T03:0{k}:00Z"
+    w.chat(8, lines=[json.dumps(r) for r in rows8])
+    first = note(what_you_brought=[{"line": 1, "quote": still, "by": "owner"}],
+                 what_was_done=[{"line": 2, "quote": "Good. What do you notice?", "by": "guide"}],
+                 what_you_found=[], what_changed=[], where_you_stopped=[])
+    second, refused = (note(what_you_brought=[{"line": 3, "quote": work, "by": "owner"}],
+                            what_was_done=[{"line": 4, "quote": "What happened at work?", "by": "guide"}],
+                            what_you_found=[], what_changed=changed, where_you_stopped=[])
+                       for changed in ([], [{"line": 3, "quote": "work is fine now", "by": "owner"}]))  # never typed
+
+    class Renewing(Model):
+        def __call__(self, prompt):
+            if self._kind(prompt) != "renew":
+                return super().__call__(prompt)
+            self.calls.append(("renew", prompt))
+            return json.dumps({"renewals": [{"thing": "practice/the-sentence", "line": 1, "quote": still}]}), 0.0
+    model = Renewing(first, refused, second)
+    w.run(model, now=LATER)
+    assert [k for k, _ in model.calls if k in ("file", "renew")] == ["file", "file", "renew"]
+    assert "[line 1]" in model.of("renew")[0] and "[line 3]" not in model.of("renew")[0]  # the first session's only
+    w.run(model, now=LATER + timedelta(hours=1))  # the later session, read again: its note this time
+    assert len(model.of("file")) == 3 and len(model.of("renew")) == 1 and len(w.notes_of(8)) == 2
+    [kept] = w.events(kind=now.RENEWAL)
+    assert kept.fm["thing"] == "practice/the-sentence" and still in kept.body
+    assert str(kept.fm["source"]).startswith(f"said in session {chat_id(8)[:8]} ")
+
+
 def test_25_a_check_in_gets_no_note_and_its_one_fact_is_an_entry(inner):
     """True today in full: notes aren't written yet, and the fact is filed as it always was."""
     w = inner(3)

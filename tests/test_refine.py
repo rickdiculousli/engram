@@ -153,103 +153,6 @@ def test_engrams_pre_commit_refuses_the_pass_its_off_limits_paths(tmp_path):
     assert commit("bench/gate.py", False) == 0
 
 
-def writer(html="<!DOCTYPE html><html>page</html>", cost=1.5):
-    """A stand-in `claude -p` for the digest: records each call and answers with the page."""
-    calls = []
-
-    def run(cmd, **kw):
-        calls.append((cmd, kw.get("input")))
-        return type("P", (), {"returncode": 0, "stdout": json.dumps({"total_cost_usd": cost, "result": f"```html\n{html}\n```"}),
-                              "stderr": ""})()
-    return run, calls
-
-
-def test_a_digest_brings_waiting_specs_and_each_change_once_then_nothing_when_nothing_waits(served, monkeypatch):
-    monkeypatch.setattr(refine.sys, "platform", "darwin")  # a page that opens is marked shown
-    med = served["med"]
-    (med / ".engram/specs").mkdir()
-    for f, status in (("a", "open"), ("b", "approved"), ("c", "deferred"), ("d", "approved\nblocked: it would rewrite the record")):
-        (med / f".engram/specs/{f}.md").write_text(f"---\nstatus: {status}\n---\n# Spec {f}\n")
-    git(med, "add", "-A")
-    git(med, "commit", "-qm", "Shorter rules\n\nRefinement: the advisor's rules are shorter\n\nCo-Authored-By: Claude <noreply@anthropic.com>")  # not git's trailer block
-    git(med, "commit", "-q", "--allow-empty", "-m", "not the pass's")
-    run, calls = writer()
-    cost, line = refine.digest({"med": med}, 3.0, run)
-    page = served["data"] / f"refine/digests/{refine.week()}.html"
-    assert cost == 1.5 and line == str(page) and page.read_text() == "<!DOCTYPE html><html>page</html>"
-    cmd, prompt = calls[0]
-    assert cmd[:2] == ["claude", "-p"] and cmd[cmd.index("--tools") + 1] == "" and "3.00" in cmd
-    assert "# Spec a" in prompt and "# Spec d" in prompt and "# Spec b" in prompt and "# Spec c" not in prompt  # approved and unbuilt shows, blocked or not
-    day = git(med, "log", "-1", "--format=%as").strip()
-    assert f"- {day}: the advisor's rules are shorter" in prompt and f"# In {med.name}" in prompt
-    assert calls[1:] == [(["open", str(page)], None)]
-    refine.digest({"med": med}, 3.0, run)
-    assert "# Spec a" in calls[-2][1] and "rules are shorter" not in calls[-2][1]  # a change shows once, a spec until answered
-    for f in "abd":
-        (med / f".engram/specs/{f}.md").write_text("---\nstatus: built\n---\n")
-    n = len(calls)
-    assert refine.digest({"med": med}, 3.0, run) == (0.0, "") and len(calls) == n  # nothing to discuss: no page
-
-
-def test_a_digest_that_fails_marks_nothing_shown_and_one_past_the_cap_waits(served):
-    med = served["med"]
-    git(med, "commit", "-q", "--allow-empty", "-m", "Fold\n\nRefinement: two docs are one")
-    run, calls = writer(html="no page here")
-    assert refine.digest({"med": med}, 3.0, run) == (1.5, "none, the writer's answer wasn't one; its items wait for the next")
-    assert refine.digest({"med": med}, 0.2, run)[1].startswith("none, the week's cap is spent") and len(calls) == 1
-    run, calls = writer()
-    refine.digest({"med": med}, 3.0, run)
-    assert "two docs are one" in calls[0][1]
-
-
-def test_a_pass_leaves_its_page_and_pays_for_it_from_the_week(served):
-    med = served["med"]
-    (med / ".engram/specs").mkdir()
-    (med / ".engram/specs/a.md").write_text("---\nstatus: open\n---\n# Fewer docs\n")
-    run, calls = writer()
-    runner = passes_then(run)
-    lines = refine.run("med", runner=runner, attached=True)
-    assert lines == ["med: ok, $10.00; week $10.00 of $50", f"the week's page: {served['data']}/refine/digests/{refine.week()}.html"]
-    assert refine.spent(refine.ledger(), refine.week()) == 11.5 and "Fewer docs" in calls[0][1]
-    assert refine.run("med", runner=runner, dry_run=served["tmp"] / "dry", attached=True)[0].endswith("of $50")  # a dry run: no page
-
-
-def passes_then(run):
-    """A stand-in runner: each pass costs $10; anything else (the page's writer, `open`) goes to `run`."""
-    def runner(cmd, **kw):
-        if "repo=" in " ".join(cmd):
-            return type("P", (), {"returncode": 0, "stdout": json.dumps({"total_cost_usd": 10.0, "result": "ok"}), "stderr": ""})()
-        return run(cmd, **kw)
-    return runner
-
-
-def test_a_week_with_only_changes_the_owner_wont_see_opens_nothing(served):
-    for repo in (served["own"], served["med"]):
-        git(repo, "commit", "-q", "--allow-empty", "-m", "Tidy the helpers\n\nRefinement: none: the helpers are tidier")
-    run, calls = writer()
-    lines = refine.run(runner=passes_then(run))
-    assert calls == [] and not (served["data"] / "refine/digests").exists()
-    assert not any("page" in line for line in lines)
-
-
-def test_two_repos_with_items_open_one_page_for_the_week(served):
-    med, own = served["med"], served["own"]
-    (own / ".engram/specs").mkdir()
-    (own / ".engram/specs/a.md").write_text("---\nstatus: open\n---\n# Fewer docs\n")
-    git(med, "commit", "-q", "--allow-empty", "-m", "Fold\n\nRefinement: two docs are one")
-    run, calls = writer()
-    lines = refine.run(runner=passes_then(run))
-    page = served["data"] / f"refine/digests/{refine.week()}.html"
-    writes = [c for c in calls if c[1]]
-    assert len(writes) == 1 and "Fewer docs" in writes[0][1] and "two docs are one" in writes[0][1]
-    assert f"# In {own.name}" in writes[0][1] and f"# In {med.name}" in writes[0][1]
-    assert page.exists() and [c for c in calls if not c[1]] == ([(["open", str(page)], None)] if refine.sys.platform == "darwin" else [])
-    assert lines[-1] == f"the week's page: {page}"
-    assert refine.ledger()[-1]["job"] == "page" and refine.spent(refine.ledger(), refine.week()) == 21.5
-    lines = refine.run("med", runner=passes_then(run), attached=True)  # a later pass this week: its items wait
-    assert len([c for c in calls if c[1]]) == 1 and lines[-1].startswith(f"the week's page is already {page}")
-
-
 def test_install_writes_the_weekly_job(served, tmp_path):
     plist = plistlib.loads(refine.install(tmp_path / "agents", load=False).read_bytes())
     assert plist["Label"] == "engram.refine" and plist["ProgramArguments"][:2] == ["/usr/bin/caffeinate", "-i"]
@@ -297,22 +200,7 @@ def test_the_cli_takes_a_repo_by_name_and_never_runs_every_repo_for_a_positional
         main(["refine", "conversations", "medical"])
 
 
-
-def test_a_digest_carries_the_portrait_of_proposed_jobs_until_they_are_confirmed(served, monkeypatch):
-    monkeypatch.setattr(refine.sys, "platform", "darwin")  # a page that opens is marked shown
-    med = served["med"]
-    page = med / ".engram/README.md"
-    portrait = 'You come here for two things: "keep what I tell you" and the plan. #weekly. Is that it?'
-    page.write_text(f"---\njobs: proposed\nportrait: >-\n  {portrait}\n---\n# Notes\n\n## Jobs\n")
-    run, calls = writer()
-    refine.digest({"med": med}, 3.0, run)
-    refine.digest({"med": med}, 3.0, run)
-    assert [portrait in c[1] for c in calls if c[1]] == [True, True]  # every page until answered
-    page.write_text(page.read_text().replace("jobs: proposed", "jobs: confirmed"))
-    assert refine.digest({"med": med}, 3.0, run) == (0.0, "")
-
-
-def test_session_start_shows_only_files_that_wont_parse_and_the_digest_keeps_the_rest(served):
+def test_session_start_shows_only_files_that_wont_parse(served):
     med, own = served["med"], served["own"]
     (med / ".engram/specs").mkdir(parents=True, exist_ok=True)
     (med / ".engram/specs/a.md").write_text("---\nstatus: approved\nblocked: `engram.toml`: the record\n---\n# A\n")
@@ -322,29 +210,17 @@ def test_session_start_shows_only_files_that_wont_parse_and_the_digest_keeps_the
     out = refine.surface(med)
     assert out.startswith("For you, not the owner") and "specs/a.md:" in out and "README.md:" in out
     assert "B" not in out.replace(str(served["tmp"]), "") and "two docs" not in out
-    run, calls = writer()
-    refine.digest({"med": med}, 3.0, run)
-    assert "it would touch: the record" in calls[0][1] and "`engram.toml`" not in calls[0][1]
     (med / ".engram/README.md").write_text("---\njobs: confirmed\n---\n")
     (med / ".engram/specs/a.md").unlink()
     assert refine.surface(med) == ""
-
-
-def test_a_half_written_seen_file_shows_changes_again_instead_of_none(served):
-    med = served["med"]
-    git(med, "commit", "-q", "--allow-empty", "-m", "Fold\n\nRefinement: two docs are one")
-    (served["data"] / "refine").mkdir(parents=True, exist_ok=True)
-    (served["data"] / "refine/seen.json").write_text('["abc", ')
-    run, calls = writer()
-    refine.digest({"med": med}, 3.0, run)
-    assert "two docs are one" in calls[0][1]
 
 
 def test_a_reverted_refinement_is_never_announced(served):
     med = served["med"]
     (med / "x.md").write_text("x\n")
     git(med, "add", "-A")
-    git(med, "commit", "-qm", "Shorter rules\n\nRefinement: the advisor's rules are shorter")
+    git(med, "commit", "-qm", "Shorter rules\n\nRefinement: the advisor's rules are shorter\n\n"
+        "Co-Authored-By: Claude <noreply@anthropic.com>")  # the line read outside git's trailer block
     git(med, "revert", "--no-edit", "HEAD")
     assert refine._landed(med) == []
     git(med, "revert", "--no-edit", "HEAD")  # reapplied: the change is back
@@ -388,7 +264,6 @@ def test_a_pass_cut_by_its_budget_says_so(served):
         stdout = json.dumps({"is_error": True, "subtype": "error_max_budget_usd", "total_cost_usd": 30.0, "result": ""})
     refine.run(only="med", runner=lambda cmd, **kw: Proc())
     assert [r for r in refine.ledger() if r["repo"]][-1]["error"] == "error max budget usd"
-
 
 
 def test_a_pass_on_request_starts_on_its_own_and_health_survives_a_hand_edited_ledger(served, monkeypatch):
@@ -445,7 +320,6 @@ def test_a_commit_that_reverts_a_change_and_its_revert_settles_both(served):
     c3 = git(med, "commit-tree", tree, "-p", c2, "-m", f"D\n\nRefinement: d\n\nThis reverts commit {c2}.\nThis reverts commit {c0}.").strip()
     git(med, "reset", "-q", "--hard", c3)
     assert [line for _, _, line in refine._landed(med)] == ["b", "d"]  # d stands, so c2 is undone, so b stands, and a is undone
-
 
 
 def test_the_detached_pass_inherits_the_lock_and_runs_without_taking_it(served, monkeypatch):
@@ -517,45 +391,3 @@ def test_a_pass_whose_data_copy_fails_is_a_pass_that_never_started(served, monke
     assert [(r["repo"], r["ok"], r["cost_usd"], r.get("running")) for r in refine.ledger()] == [("med", False, 0.0, None)]
 
 
-def _waiting(served):
-    git(served["med"], "commit", "-q", "--allow-empty", "-m", "Fold\n\nRefinement: two docs are one")
-    return served["data"] / f"refine/digests/{refine.week()}.html"
-
-
-def test_a_page_a_box_with_no_screen_cant_open_is_not_marked_shown_and_health_says_where_it_is(served, monkeypatch, capsys):  # test 90
-    monkeypatch.setattr(refine.sys, "platform", "linux")
-    page = _waiting(served)
-    run, calls = writer()
-    assert refine.digest({"med": served["med"]}, 3.0, run) == (1.5, str(page)) and page.exists()
-    assert [c for c in calls if not c[1]] == [] and not (served["data"] / "refine/seen.json").exists()
-    from engram import cli
-    cli.main(["health"])
-    assert str(page) in capsys.readouterr().out
-    assert refine.digest({}, 3.0, run) == (0.0, "")  # no item waits any more: health stops naming the page
-    cli.main(["health"])
-    assert str(page) not in capsys.readouterr().out
-
-
-def test_no_second_page_is_written_for_the_items_of_one_that_wasnt_shown(served, monkeypatch):  # test 91
-    monkeypatch.setattr(refine.sys, "platform", "linux")
-    page = _waiting(served)
-    run, calls = writer()
-    refine.digest({"med": served["med"]}, 3.0, run)
-    monkeypatch.setattr(refine, "week", lambda now=None: "2099-W01")  # the following week, nothing new
-    cost, line = refine.digest({"med": served["med"]}, 3.0, run)
-    assert cost == 0.0 and str(page) in line and len(calls) == 1
-    assert not (served["data"] / "refine/digests/2099-W01.html").exists()
-    git(served["med"], "commit", "-q", "--allow-empty", "-m", "Trim\n\nRefinement: the log is shorter")  # something new: a page
-    refine.digest({"med": served["med"]}, 3.0, run)
-    assert len(calls) == 2 and "two docs are one" in calls[1][1] and "the log is shorter" in calls[1][1]
-
-
-def test_on_a_mac_the_page_opens_and_is_marked_shown(served, monkeypatch):  # test 92, true today
-    monkeypatch.setattr(refine.sys, "platform", "darwin")
-    page = _waiting(served)
-    run, calls = writer()
-    refine.digest({"med": served["med"]}, 3.0, run)
-    assert calls[1:] == [(["open", str(page)], None)]
-    assert len(json.loads((served["data"] / "refine/seen.json").read_text())) == 1
-    refine.digest({"med": served["med"]}, 3.0, run)
-    assert len(calls) == 2  # shown: nothing left for a page

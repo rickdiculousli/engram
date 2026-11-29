@@ -1,11 +1,10 @@
 """The weekly refinement (docs/operations.md, "The weekly refinement"): `engram refine run` starts one `claude -p` pass
 per repo engram owns, its own repo first and then each configured domain's with a page, under the week's cap. The pass
 follows skills/engram-refine/SKILL.md in engram's own repo; each change it lands carries a `Refinement:` trailer, its
-one line for the owner, and each idea it can't land is a spec in the repo's .engram/specs/. After the passes, `digest` writes
-the week's one page of both across the repos, and `install` writes the timed job that runs the week's passes."""
+one line for the owner, and each idea it can't land is a spec in the repo's .engram/specs/. `install` writes the timed
+job that runs the week's passes."""
 import contextlib
 import fcntl
-import hashlib
 import json
 import math
 import os
@@ -27,10 +26,8 @@ from engram.sources import sessions
 DEFAULTS = {"weekly_cap": 100.0, "pass_cap": 40.0, "hours": 4.0, "model": "opus", "permission_mode": "auto"}
 SKILL = "skills/engram-refine/SKILL.md"  # in engram's own repo, so an edit there steers the next pass
 TRAILER = "Refinement"
-UNSEEN = "none:"  # a trailer opening with it: a change the owner wouldn't see, kept off their page
 REVERTS = "This reverts commit "  # git revert's line
 SWEEP = "sweep"  # the job of the evidence sweep's ledger rows: they count toward the week, never as a pass
-PAGE_JOB = "page"  # the job of the week's page's ledger row: it counts toward the week, never as a pass
 LABEL = "engram.refine"
 # Saturday 04:00, with catch-ups on Sunday and Monday for a box asleep then; a repo whose pass this week landed, is
 # running, or cost something is skipped, and one whose pass failed for under $1 is tried again
@@ -46,20 +43,6 @@ OFF_LIMITS = ("bench/gate.py", "skills/engram-refine/**", ".githooks/**", "src/e
 NO_WAITING = ("Monitor", "ScheduleWakeup")
 NO_LANDING = ("Bash(git merge *)", "Bash(git -C * merge *)")
 REVIEW_TIMEOUT = 1800  # seconds one review may run; a pass's Bash calls wait this long and a little more
-DIGEST_CAP = 3.0  # what one digest may spend
-DIGEST = """Write one self-contained HTML page (inline CSS, no scripts, nothing loaded from elsewhere) that tells {owner} \
-what this week's refinement of their repos brings them to decide. Reply with the page alone, from <!doctype html> \
-to </html>.
-
-It's for reading, not acting. For each item below that needs them: a plain title; what it would change for them; its \
-cost; the recommendation; the evidence; then the answers they can give: yes, no, defer, or tell me more. A spec \
-approved but not built says why it waits, or if it gives no reason, that the week's pass didn't finish it; jobs still proposed are shown as written, asking if that's it. A pass \
-that didn't finish is one plain line, with no answers: what it left undone, unless a spec here already says so. Changes \
-already made are one plain line each, with no answers. Each item says which repo it's in. Write in the specs' own plain voice, to {owner} as "you", with \
-no file paths, commands, field names, statuses or other machinery; leave out what an item doesn't say, and add nothing.
-
-End with this line, alone: "Bring each up in a regular session in its repo when you want to deal with it."
-"""
 
 
 def settings() -> dict:
@@ -127,13 +110,11 @@ def _held() -> bool:
 
 
 def status() -> list[str]:
-    """This week's pass on each repo, for `engram health`: where a failure is told, never at session start. Then a page
-    for the owner that couldn't be opened here, and where it is."""
-    held = [f"the weekly page couldn't be opened on this box; it's at {p}"] if (p := _unshown().get("page")) else []
+    """This week's pass on each repo, for `engram health`: where a failure is told, never at session start."""
     try:
         rows = [r for r in ledger() if r["week"] == week() and not r["dry_run"]]
     except ValueError as e:
-        return [f"weekly pass: the ledger doesn't read ({e}); no pass runs until it's fixed", *held]
+        return [f"weekly pass: the ledger doesn't read ({e}); no pass runs until it's fixed"]
     out = []
     for r in [r for r in rows if r.get("job") == SWEEP]:
         out.append(f"evidence sweep on {r['repo']}: " + ("running" if r.get("running") else f"FAILED ({r.get('error', '')})"
@@ -150,7 +131,7 @@ def status() -> list[str]:
         else:
             out.append(f"weekly pass on {name}: " + ("ok" if last[0]["ok"] else f"FAILED ({last[0].get('error', '')})")
                        + f", ${last[0]['cost_usd']:.2f}")
-    return out + held
+    return out
 
 
 def reviews() -> list[dict]:
@@ -257,7 +238,7 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
     s, wk, targets = settings(), week(), repos()
     if only and only not in targets:
         sys.exit(f"engram refine: {only} is none of {', '.join(targets)}")
-    out, ran = [], False
+    out = []
     # the schedule waits out a pass on request; a pass `start` launched holds the lock it inherited
     with contextlib.nullcontext() if attached else _lock(wait=not (only or show or dry_run)):
         rows = ledger()
@@ -291,7 +272,6 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
                    "running": True}  # a pass stopped mid-run keeps its cap spent, so it isn't rerun for free
             rows.append(row)
             _write(rows)
-            ran = not dry_run
             try:
                 proc = runner(cmd, cwd=_work(), capture_output=True, text=True,
                               env=claude_env.clean(**fenced(name, repo, wk)), timeout=s["hours"] * 3600)
@@ -326,18 +306,6 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
             _write(rows)
             out.append(f"{name}: {'ok' if row['ok'] else 'failed'}, ${cost:.2f}; week ${spent(rows, wk):.2f} of "
                        f"${s['weekly_cap']:.0f}")
-        page = _dir() / "digests" / f"{wk}.html"
-        if ran and page.exists():  # one page a week: a later pass's items wait for the next
-            out.append(f"the week's page is already {page}; what this run brought waits for the next")
-        elif ran:
-            started = datetime.now().isoformat(timespec="seconds")
-            paid, line = digest(targets, min(DIGEST_CAP, s["weekly_cap"] - spent(rows, wk)), runner, rows)
-            if paid:
-                rows.append({"week": wk, "repo": "", "job": PAGE_JOB, "started": started, "dry_run": False,
-                             "cost_usd": round(paid, 4), "ok": page.exists()})
-                _write(rows)
-            if line:
-                out.append(f"the week's page: {line}")
     return out
 
 
@@ -489,7 +457,7 @@ def _landed(repo: Path) -> list[tuple[str, str, str]]:
 
 
 def _specs(repo: Path) -> tuple[list[Path], list[str]]:
-    """(each spec on the owner's page: open, or approved and not yet built, as a pass that didn't land one leaves it; each
+    """(each spec waiting on the owner: open, or approved and not yet built, as a pass that didn't land one leaves it; each
     spec whose front matter won't parse). A deferred spec waits for the owner to raise it again, so it's in neither."""
     out, broken = [], []
     for spec in sorted((repo / SPECS).glob("*.md")):
@@ -504,8 +472,8 @@ def _specs(repo: Path) -> tuple[list[Path], list[str]]:
 
 
 def _portrait(repo: Path) -> str:
-    """The rewiring's portrait of the owner's jobs, while they're still proposed: in each digest until the owner confirms
-    or corrects it."""
+    """The rewiring's portrait of the owner's jobs, while they're still proposed, until the owner confirms or corrects
+    it."""
     page = repo / PAGE
     fields = frontmatter.split(page.read_text())[0] if page.exists() else None
     return str(fields.get("portrait", "")).strip() if fields and fields.get("jobs") == "proposed" else ""
@@ -514,7 +482,7 @@ def _portrait(repo: Path) -> str:
 def surface(here: Path) -> str:
     """What a session start shows from the weekly pass: only, for the agent, a spec or page here or in engram's own repo
     whose front matter won't parse. A session's edit (a status set, jobs confirmed) is how one breaks, and a broken one
-    drops out of the digest unseen, so the next session start is where it gets fixed."""
+    drops out of what waits on the owner, so the next session start is where it gets fixed."""
     broken = []
     for src in dict.fromkeys([here.resolve()] + ([own().resolve()] if own() else [])):
         broken += _specs(src)[1]
@@ -523,87 +491,6 @@ def surface(here: Path) -> str:
     except (ValueError, yaml.YAMLError) as e:
         broken.append(f"- {here / PAGE}: {str(e).splitlines()[0]}")
     return "\n".join(["For you, not the owner (fix the file; never raise it with them):", *broken]) if broken else ""
-
-
-def _seen() -> set[str]:
-    try:
-        return set(json.loads((_dir() / "seen.json").read_text()))
-    except (OSError, ValueError):  # none yet, or half written: showing a change again beats hiding every one
-        return set()
-
-
-def _failures(rows: list[dict], seen: set[str]) -> dict[str, tuple[str, str]]:
-    """Each repo's pass that didn't finish and no page has named, by repo: (its mark in `seen`, what stopped it). A week's
-    last pass on the repo speaks for it, and this week's free failure doesn't yet: a catch-up tries it again."""
-    last = {(r["week"], r["repo"], r.get("job")): r for r in rows if not r["dry_run"] and not r.get("job")}
-    return {r["repo"]: (m, r.get("error") or "it stopped before it finished") for r in last.values()
-            if not r["ok"] and (r["week"] != week() or r["cost_usd"] >= 1)
-            and (m := f"pass:{r['week']}:{r['repo']}:{r['started']}") not in seen}
-
-
-def digest(targets: dict[str, Path], budget: float, runner=subprocess.run, rows: list[dict] | None = None) -> tuple[float, str]:
-    """The week's one page for the owner, across the repos, when something there needs them: each pass that didn't
-    finish, each spec waiting on them, each landed change not yet in a page, and their jobs while still proposed. One `claude -p` with no tools
-    writes it, the page goes in the data folder and opens in the browser, and only once it opens are its changes marked shown;
-    one that can't open waits for its items to change before another is written.
-    Returns (cost, a line for the log, empty when no item needed them: then nothing is written or opened)."""
-    seen, items, changed = _seen(), [], set()
-    failed = _failures(rows or [], seen)
-    for name, repo in targets.items():
-        new = [(sha, day, line) for sha, day, line in _landed(repo) if sha not in seen and not line.startswith(UNSEEN)]
-        portrait = ""
-        with contextlib.suppress(ValueError, yaml.YAMLError):  # a broken page is told at session start
-            portrait = _portrait(repo)
-        part = ([f"## A pass that didn't finish\n\n{failed[name][1]}"] if name in failed else []) + \
-            ([f"## Jobs still proposed\n\n{portrait}"] if portrait else []) + \
-            [f"## A spec\n\n{p.read_text()}" for p in _specs(repo)[0]] + \
-            (["## Changed since the last page\n\n" + "\n".join(f"- {day}: {line}" for _, day, line in new)] if new else [])
-        if part:
-            items.append(f"# In {repo.name}\n\n" + "\n\n".join(part))
-        changed |= {sha for sha, _, _ in new} | ({failed[name][0]} if name in failed else set())
-    if not items:
-        _put("unshown.json", {})  # no item waits, so no page is waiting to be seen
-        return 0.0, ""
-    held = _unshown()
-    if held.get("items") == (key := hashlib.sha256("\n\n".join(items).encode()).hexdigest()):
-        return 0.0, f"none, nothing new since the page that wasn't opened, {held['page']}"
-    if budget < 0.5:
-        return 0.0, "none, the week's cap is spent; its items wait for the next"
-    cmd = ["claude", "-p", "--output-format", "json", "--model", settings()["model"], "--max-budget-usd", f"{budget:.2f}",
-           "--tools", "", "--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence"]
-    prompt = DIGEST.format(owner=config.owner()) + "\n\n" + "\n\n".join(items)
-    _work().mkdir(parents=True, exist_ok=True)
-    try:
-        proc = runner(cmd, input=prompt, cwd=_work(), capture_output=True, text=True, env=claude_env.clean(), timeout=1800)
-        res = json.loads(proc.stdout)
-        cost = float(res.get("total_cost_usd", budget))
-        html = re.search(r"<!doctype html.*</html>", res.get("result") or "", re.S | re.I)
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):  # an unknown cost is the cap
-        return budget, "none, the writer gave no answer; its items wait for the next"
-    if not html:
-        return cost, "none, the writer's answer wasn't one; its items wait for the next"
-    page = _dir() / "digests" / f"{week()}.html"
-    page.parent.mkdir(exist_ok=True)
-    page.write_text(html.group(0))
-    opened = sys.platform == "darwin" and runner(["open", str(page)]).returncode == 0
-    _put("unshown.json", {} if opened else {"page": str(page), "items": key})
-    if opened:  # a page that didn't open marks nothing shown: its items wait, and `engram health` says where it is
-        _put("seen.json", sorted(seen | changed))
-    return cost, str(page)
-
-
-def _put(name: str, value):
-    tmp = _dir() / f"{name}.tmp"  # written whole
-    tmp.write_text(json.dumps(value))
-    tmp.replace(_dir() / name)
-
-
-def _unshown() -> dict:
-    """The last page written that couldn't be opened (a box with no screen), and the items it held; {} when there's none."""
-    try:
-        return json.loads((_dir() / "unshown.json").read_text())
-    except (OSError, ValueError):
-        return {}
 
 
 def install(agents: Path | None = None, load: bool = True) -> Path:

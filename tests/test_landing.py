@@ -166,18 +166,6 @@ def test_a_pass_that_reports_fine_with_an_approved_spec_unsettled_is_failed_and_
     assert any("FAILED" in line and "The idea" in line for line in refine.status())
 
 
-def test_a_page_names_the_pass_that_didnt_finish(repo):
-    calls = []
-
-    def run(cmd, **kw):
-        calls.append(kw.get("input"))
-        return type("P", (), {"returncode": 0, "stdout": json.dumps({"total_cost_usd": 2.0, "result": "<!doctype html><html>p</html>"}), "stderr": ""})()
-    spec(repo)
-    refine.run("engram", runner=run, attached=True)
-    page = next(c for c in calls if c)
-    assert "A pass that didn't finish" in page and "The idea in plain words" in page
-
-
 def test_a_settled_spec_and_a_clean_end_leave_the_pass_ok(repo):
     spec(repo, "approved", "blocked: >-\n  it needs something\n")
     refine.run("engram", runner=passing(), attached=True)
@@ -304,28 +292,6 @@ def test_under_a_pass_the_ledger_and_reviews_are_the_real_folders(repo, monkeypa
     assert (real / "reviews.jsonl").exists()
     monkeypatch.delenv("ENGRAM_REFINE")
     assert not refine.reviews()
-
-
-def test_a_failure_with_no_page_this_week_reaches_the_next_page_once(repo, monkeypatch):
-    monkeypatch.setattr(refine.sys, "platform", "darwin")  # a page that opens is marked shown
-    wk = refine.week()
-    rows = [{"week": "2026-01-03", "repo": "engram", "started": "t", "dry_run": False, "ok": False, "error": "it left a spec", "cost_usd": 0.1},
-            {"week": wk, "repo": "engram", "started": "u", "dry_run": False, "ok": False, "error": "free", "cost_usd": 0.1}]
-    asked = []
-
-    def run(cmd, **kw):
-        asked.append(kw.get("input"))
-        return type("P", (), {"returncode": 0, "stdout": json.dumps({"total_cost_usd": 0.1, "result": "<!doctype html><html>p</html>"})})()
-    refine.digest({"engram": repo}, 2.0, run, rows)
-    assert "it left a spec" in asked[0] and "free" not in asked[0].split("# In ")[1]
-    (refine._dir() / "digests" / f"{wk}.html").unlink()
-    asked.clear()
-    assert refine.digest({"engram": repo}, 2.0, run, rows[:1]) == (0.0, "") and not asked
-
-
-def test_a_pass_stopped_mid_run_is_named_though_it_gave_no_reason(repo):
-    rows = [{"week": refine.week(), "repo": "engram", "started": "t", "dry_run": False, "ok": False, "running": True, "cost_usd": 20.0}]
-    assert refine._failures(rows, set())["engram"][1] == "it stopped before it finished"
 
 
 def test_a_merge_that_cant_apply_leaves_nothing_done(repo):

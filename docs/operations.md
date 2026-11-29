@@ -67,7 +67,7 @@ How the pass behaves is each repo's rules section of `.engram/README.md` and `sk
 - `engram refine run --print` prints each pass's command and spends nothing; `--repo <name>` runs one repo even if it passed this week; `--dry-run <dir>` has each pass write its plan there and land nothing.
 - `engram refine install` writes and loads `engram.refine`; running it again changes nothing.
 - `engram refine review <worktree>` and `engram refine land <worktree>` are the only way a change lands, from the pass or from a session building a spec the owner said "apply" to: a fresh reviewer's verdict, and landing what it passed.
-- The ledger, each pass's report (`refine/runs/<week>/`), each week's page for the owner (`refine/digests/<week>.html`, written and opened only when something needs them), each review and landing (`refine/reviews.jsonl`) and the job's log are in the data folder's `refine/`.
+- The ledger, each pass's report (`refine/runs/<week>/`), each review and landing (`refine/reviews.jsonl`) and the job's log are in the data folder's `refine/`.
 
 ## Health
 
@@ -78,7 +78,6 @@ How the pass behaves is each repo's rules section of `.engram/README.md` and `sk
 - re-ingests caused by changed file prefixes
 - while `[daily]` is set, the daily copy's last run, or that it has never run; a failed run, none in two days or none yet is also a line at session start, apart from capture's
 - this week's weekly pass on each repo: landed, running or stopped, or failed and why; a failure is told here and never at session start
-- the weekly page, when this box couldn't open it, and where it is
 - any push left failing, or a rebase left for the owner
 - each entry at the top of the data folder that `paths.DATA` doesn't list: a leftover to clear, or a writer missing from the table
 

@@ -1070,6 +1070,23 @@ def test_a_branch_left_on_github_while_its_pull_request_read_open_goes_with_a_la
     assert "refinement/2026-01-01-more" not in branches() and {sessions, HEAD} <= set(branches())
 
 
+def test_a_branch_pushed_again_while_the_cleanup_reads_it_stays(hosted, monkeypatch):
+    repo, remote = hosted["repo"], hosted["remote"]
+    monkeypatch.setenv("FAKE_GH_LAG", "1")  # the first landing's pull request reads merged only at the next landing
+    assert landing.review(w := change(repo), runner=reviewer(PASS)[0])[0] and "pull/1" in landing.land(w)
+    reused = git(repo, "commit-tree", "-p", "main", "-m", "another change", "main^{tree}").strip()
+    real = landing._gh
+
+    def pushed_meanwhile(*a):  # the name pushed again between the cleanup's read of the branch and its delete
+        if a[:2] == ("pr", "list") and HEAD in a and "headRefOid" in a:
+            git(repo, "push", "-q", "--force", "origin", f"{reused}:refs/heads/{HEAD}")
+        return real(*a)
+    monkeypatch.setattr(landing, "_gh", pushed_meanwhile)
+    assert landing.review(w := change(repo, "more", {"c.txt": "c\n"}), runner=reviewer(PASS)[0])[0]
+    assert "pull/2" in landing.land(w)
+    assert git(remote, "rev-parse", HEAD).strip() == reused
+
+
 def a_tested_change(repo, monkeypatch, then="exit 0"):
     """A worktree whose repo has a test set, run by a stand-in `uv` that does `then`, as the tests take minutes."""
     bin_ = repo.parent / "uv-bin"

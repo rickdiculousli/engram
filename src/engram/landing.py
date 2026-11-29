@@ -304,13 +304,14 @@ def _merged(ch: dict, slug: str) -> tuple[str, str] | None:
 
 def _tidy(repo: Path, slug: str) -> None:
     """Each `refinement/` branch a landing here left on GitHub, deleted once a pull request with the very commit it holds
-    reads merged: GitHub marks one merged, sometimes a while after the push that lands it, and deleting it while it still
-    reads open would close it unmerged."""
+    reads merged, and only while it holds that commit: GitHub marks one merged, sometimes a while after the push that
+    lands it, and deleting it while it still reads open, or once it's pushed again, would close one unmerged."""
     landed = {r["branch"] for r in refine.reviews() if r["repo"] == str(repo) and "landed" in r}
     for sha, ref in (l.split("\t") for l in _git(repo, "ls-remote", "--heads", "origin", "refinement/*").splitlines()):
         if (b := ref.removeprefix("refs/heads/")) in landed and sha in {p.get("headRefOid") for p in json.loads(_gh(
                 "pr", "list", "-R", slug, "--head", b, "--state", "merged", "--json", "headRefOid") or "[]")}:
-            subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "--delete", b], capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "push", "-q", f"--force-with-lease={b}:{sha}", "origin", "--delete", b],
+                           capture_output=True)
 
 
 def _catch_up(repo: Path, target: str) -> str:

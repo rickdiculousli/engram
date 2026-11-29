@@ -103,3 +103,23 @@ def test_a_log_another_start_rotates_meanwhile_is_skipped_not_an_error(tmp_path,
     monkeypatch.setattr(Path, "replace", raced)
     jobs.rotate(log)
     assert not log.exists() and (tmp_path / "capture.log.1").read_text() == "x" * 200
+
+
+# `launchctl print gui/<uid>/<label>` as a Mac prints it (macOS 26): the job's own state on the line with one tab, and
+# `state = active` lines, two tabs in, inside its coalition blocks whatever the job does
+IDLE = "gui/501/engram.daily = {\n\tactive count = 0\n\tpath = /Users/sam/Library/LaunchAgents/engram.daily.plist\n" \
+       "\ttype = LaunchAgent\n\tstate = not running\n\n\tresource coalition = {\n\t\tID = 1234\n\t\tstate = active\n\t}\n" \
+       "\tjetsam coalition = {\n\t\tID = 1235\n\t\tstate = active\n\t}\n}\n"
+GOING = IDLE.replace("\tstate = not running\n", "\tstate = running\n")
+
+
+@pytest.mark.fast
+def test_a_mac_jobs_run_is_read_from_launchctls_own_state_line(monkeypatch):
+    monkeypatch.setattr(jobs, "KIND", "launchd")
+    said = {}
+    monkeypatch.setattr(jobs, "_run", lambda *a: jobs.subprocess.CompletedProcess(
+        a, 0 if a[0] == "/bin/launchctl" else 127, said["out"] if a[0] == "/bin/launchctl" else "", ""))
+    said["out"] = IDLE
+    assert not jobs.running("engram.daily")
+    said["out"] = GOING
+    assert jobs.running("engram.daily")

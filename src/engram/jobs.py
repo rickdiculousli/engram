@@ -7,6 +7,7 @@ enable-linger` keeps them going logged out."""
 import contextlib
 import os
 import plistlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -30,6 +31,7 @@ def path(d: Path, label: str) -> Path:
 
 
 AWAKE = ["/usr/bin/caffeinate", "-i"]
+LAUNCHCTL = "/bin/launchctl"  # by its path, as caffeinate is: a job's or a session's PATH may not reach it
 # What a job carries from the shell that installs it, beside PATH and HOME: where engram's data and config are and where
 # Claude Code keeps its sign-in, each only when set. Never a secret: a unit file is readable, so a job signs in as Claude
 # Code's own stored login does.
@@ -112,8 +114,8 @@ def install(d: Path, label: str, args: list[str], log: Path, load: bool, hourly:
     p = path(d, label)
     if load and KIND == "launchd":
         uid = os.getuid()
-        _run("launchctl", "bootout", f"gui/{uid}/{label}")
-        r = _run("launchctl", "bootstrap", f"gui/{uid}", str(p))
+        _run(LAUNCHCTL, "bootout", f"gui/{uid}/{label}")
+        r = _run(LAUNCHCTL, "bootstrap", f"gui/{uid}", str(p))
         if r.returncode:
             raise RuntimeError(f"launchctl bootstrap: {r.stderr.strip()[:200]}")
     elif load:
@@ -153,19 +155,20 @@ def current(d: Path, label: str, args: list[str], log: Path, hourly: bool = Fals
 def running(label: str) -> bool:
     """Whether launchd or systemd has a run of the job going now."""
     if KIND == "launchd":
-        return "state = running" in _run("launchctl", "print", f"gui/{os.getuid()}/{label}").stdout
+        said = _run(LAUNCHCTL, "print", f"gui/{os.getuid()}/{label}").stdout  # the job's own state, one tab in
+        return bool(re.search(r"^\tstate = running$", said, re.M))
     return _run("systemctl", "--user", "is-active", f"{label}.service").stdout.strip() in ("activating", "deactivating")
 
 
 def loaded(label: str) -> bool:
     if KIND == "launchd":
-        return not _run("launchctl", "print", f"gui/{os.getuid()}/{label}").returncode
+        return not _run(LAUNCHCTL, "print", f"gui/{os.getuid()}/{label}").returncode
     return not _run("systemctl", "--user", "is-active", "--quiet", f"{label}.timer").returncode
 
 
 def remove(d: Path, label: str, load: bool):
     if load and KIND == "launchd":
-        _run("launchctl", "bootout", f"gui/{os.getuid()}/{label}")
+        _run(LAUNCHCTL, "bootout", f"gui/{os.getuid()}/{label}")
     elif load and shutil.which("systemctl"):
         _run("systemctl", "--user", "disable", "--now", f"{label}.timer")
     p = path(d, label)

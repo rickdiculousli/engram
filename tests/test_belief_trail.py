@@ -163,11 +163,11 @@ def test_a_new_belief_named_with_his_statement_is_his_and_the_statement_links_to
     assert e.fm["said"] == AROUND  # his words the fact quotes, as he typed them
 
 
-def test_a_new_belief_where_a_page_that_doesnt_read_already_is_is_dropped_and_the_statement_still_files(inner):
+def test_a_new_belief_where_a_page_the_theory_doesnt_take_already_is_is_dropped_and_the_statement_still_files(inner):
     w = inner()
     page = w.repo / "theory/beliefs/better-off-without-me-around.md"
     page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text("---\nid: belief/better-off-without-me-around\nsay: [x\n---\n# Better off\n")  # broken by hand
+    page.write_text("---\nsay: [x]\n---\n# Better off\n")  # it reads, but has no id
     w.chat(5)
     out = w.run(Model(filed(AROUND, new_belief={"name": "better off without me around"})))
     assert [d for d in out["dropped"] if "already in the record" in d["why"]]

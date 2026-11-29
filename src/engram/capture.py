@@ -859,7 +859,7 @@ def check_theory(item: dict, later: dict[int, str], turns: dict[int, str], g, re
 
 def _new_id(kind: str, tid: str, g) -> str | None:
     """Why a new thing can't take this kind and id, or None: one of the record's own kinds, an id like <kind>/<name>
-    in lower-case words and dashes, not one the theory holds."""
+    in lower-case words and dashes, not one the theory holds, and no file already on disk where its page would go."""
     if kind not in g.kinds:
         return f"{kind or 'no kind'} isn't one of the theory's own kinds ({', '.join(g.kinds) or 'it has none'})"
     if not re.fullmatch(rf"{re.escape(kind)}/[a-z0-9]+(?:-[a-z0-9]+)*", tid):
@@ -1441,7 +1441,7 @@ def file_session(domain: str, root: Path, path: Path, ask=None, dry_run: bool = 
     (`mark`), which the caller writes once all its steps on the session have succeeded, and, for a dry run, what it
     would file. The domain's pack says what's worth writing down; with no `file` words in it, nothing is filed. In a
     repo with notes, each session of the chat (`notes.parts`) is its own call, in order, and one whose note is refused
-    the first time holds the mark before it."""
+    the first time holds the mark before it, as does any while the theory has a page that doesn't read."""
     p = pack.load(domain)
     if not p.prompts.get("file"):
         raise RuntimeError(f"engram files only for an area whose pack says what to write down; {domain}'s has no `file` words")
@@ -1457,8 +1457,8 @@ def file_session(domain: str, root: Path, path: Path, ask=None, dry_run: bool = 
     if not (cfg and gap):
         later = owners(s, upto)
         res["mark"] = (domain, path, max([upto, *later]), size)
-        if later:
-            _file(domain, root, path, p, s, s, upto, later, res, ask, ask_structure, ask_verify, dry_run)
+        if later and _file(domain, root, path, p, s, s, upto, later, res, ask, ask_structure, ask_verify, dry_run):
+            res["mark"] = (domain, path, upto, 0)
         return res
     again = not upto  # a refile cleared the mark: a session with a note is read again beside it, for what was missed
     for part in notes.parts(s, gap):  # each session its own call, its note written once
@@ -1480,8 +1480,8 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
           later: dict[int, str], res: dict, ask, ask_structure, ask_verify, dry_run: bool,
           part: "notes.Part | None" = None, cfg: "notes.Settings | None" = None, have: dict | None = None) -> bool:
     """One call over `shown` (the chat, or one session of it), filing what the owner said past `upto` (`later`) into
-    `res`; for a session in a repo with notes, its note too. True when its note was refused for the first time: then
-    nothing is filed and the session waits to be asked again."""
+    `res`; for a session in a repo with notes, its note too. True when its note was refused for the first time, or the
+    theory has a page it passed over (before any call): then nothing is filed and the session waits to be asked again."""
     cur = p.current
     st = store.Store(root)
     kinds, abouts, home = shape(st, p.kinds)
@@ -1492,6 +1492,12 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
     th = theory_shape(st, p.prompts.get("theory", ""), p.prompts.get("suggest", ""))
     bel = beliefs.settings(root) if p.prompts.get("stated") else None  # what he says about himself, kept as a trail
     g = th[0] if th else theory_mod.load(root) if cur.origin or bel else None  # read again only for what needs it
+    read = g if g is not None else theory_mod.load(root) if p.prompts.get("theory") else None  # even one it read none of
+    if read and read.unread:
+        for rel, why in read.unread.items():  # what he says of that thing would be dropped as unknown: no call until it reads
+            res["dropped"].append({"session": path.stem[:8], "line": None, "text": "the session",
+                                   "why": f"the theory's page {rel} doesn't read ({why[:80]}): the session waits until it's mended"})
+        return True
     stating = config.voice(p.prompts["stated"]).format(kind=bel.kind, beliefs=beliefs.block(st, g, bel)) if bel else ""
     asked = bool(p.prompts.get("suggest") or bel)  # where the guide's suggestions or his beliefs are kept, a short yes is
     # kept as the question and the yes, whatever the theory holds yet

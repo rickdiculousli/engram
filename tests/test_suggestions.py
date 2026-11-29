@@ -56,12 +56,12 @@ def test_a_hunch_in_the_first_session_of_an_empty_record_is_kept(inner):
     assert '"suggestions"' in filer.of("file")[0]  # the filer was asked for them
 
 
-def test_a_suggestion_where_a_page_that_doesnt_read_already_is_is_dropped_and_the_rest_of_the_session_files(inner):
+def test_a_suggestion_where_a_page_the_theory_doesnt_take_already_is_is_dropped_and_the_rest_of_the_session_files(inner):
     from inner_work import fact
     w = inner()
     page = w.repo / theory.file_for(theory.load(w.repo), "part", KEEPS["id"])
     page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text(f"---\nid: {KEEPS['id']}\nby: claude-suggestion\nstories: [x\n---\n# Keeps score\n")  # broken by hand
+    page.write_text("---\nby: claude-suggestion\n---\n# Keeps score\n")  # it reads, but has no id
     w.chat(1, upto=40)
     filer = Model({"suggestions": [KEEPS], "facts": [fact(1, "chest. tight.", "His chest is tight.")]})
     out = w.run(filer)
@@ -69,6 +69,28 @@ def test_a_suggestion_where_a_page_that_doesnt_read_already_is_is_dropped_and_th
     assert ["chest. tight." in e.body for e in w.mine()] == [True]
     w.run(filer, now=LATER + timedelta(hours=1))
     assert len(filer.of("file")) == 1  # filed the first time: the call is never paid again
+
+
+def test_his_word_on_a_suggestion_whose_page_doesnt_read_waits_with_no_call_and_files_once_its_mended(inner, capsys):
+    from engram.cli import main
+    w = inner()
+    suggested(w)
+    page = w.repo / theory.file_for(theory.load(w.repo), "part", KEEPS["id"])
+    rel, good = page.relative_to(w.repo).as_posix(), page.read_text()
+    page.write_text(good.replace("\n---\n", "\nstories: [x\n---\n", 1))  # one bracket, by hand
+    w.chat(5)
+    words = "that scorekeeper part was loud today"
+    filer = Model({"theory": [{"line": line_of(5, words), "quote": words, "status": {"id": "part/keeps-score", "to": "provisional"}}]})
+    for hour in (1, 2):
+        out = w.run(filer, now=LATER + timedelta(hours=hour))
+        assert filer.of("file") == [] and [d for d in out["dropped"] if rel in d["why"] and "waits" in d["why"]]
+    capsys.readouterr()
+    main(["health"])
+    assert rel in capsys.readouterr().out
+    page.write_text(good)
+    w.run(filer, now=LATER + timedelta(hours=3))
+    assert len(filer.of("file")) == 1
+    assert theory.load(w.repo).status["part/keeps-score"][0] == "provisional"  # filed as he said it
 
 
 def test_44_of_two_suggestions_a_word_apart_only_the_guides_exact_words_are_kept(inner):

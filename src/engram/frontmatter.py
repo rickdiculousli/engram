@@ -15,8 +15,8 @@ def split(text: str) -> tuple[dict | None, str]:
 
 
 def page(text: str) -> tuple[dict | None, str, str | None]:
-    """A page as every reader of the record's pages takes it: (fields, body, None), or (None, text, why) when its front
-    matter doesn't parse. Such a page is passed over by them all, and the index's read names it once in health
+    """A page as the index, the theory and ways in take it: (fields, body, None), or (None, text, why) when its front
+    matter doesn't parse. Such a page is passed over by them, and the index's read names it once in health
     (sources.sections.docs_for), so one hand edit gone wrong never stops the rest."""
     try:
         fields, body = split(text)

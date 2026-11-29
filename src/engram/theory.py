@@ -87,6 +87,7 @@ class Graph:
     stage: dict[str, tuple[str, str, str]] = field(default_factory=dict)  # thing -> (stage, date, event id), apart from status
     word: dict[str, dict] = field(default_factory=dict)  # thing -> the front matter of the event its status is from
     root: Path | None = None  # the record it was read from
+    unread: dict[str, str] = field(default_factory=dict)  # a page passed over, its front matter not read -> why
 
     def label(self, thing: str) -> str:
         t = self.things.get(thing)
@@ -164,10 +165,13 @@ def load(repo: Path, asof: str | None = None) -> Graph:
     def later(day: str) -> bool:
         return bool(asof and day and str(day)[:10] > asof)
     things: dict[str, Thing] = {}
+    unread: dict[str, str] = {}
     own = kinds(repo)
     for folder, kind in [("theory", ""), *((k.folder, name) for name, k in own.items())]:
         for p in sorted((repo / folder).glob("*.md")) if (repo / folder).exists() else []:
-            fm, body, _ = frontmatter.page(p.read_text())
+            fm, body, bad = frontmatter.page(p.read_text())
+            if bad:
+                unread[p.relative_to(repo).as_posix()] = bad
             if not fm or not fm.get("id"):
                 continue
             head = next((l.lstrip("# ").strip() for l in body.splitlines() if l.startswith("# ")), fm["id"])
@@ -179,6 +183,7 @@ def load(repo: Path, asof: str | None = None) -> Graph:
     for p in sorted((repo / "evidence").glob("D[0-9]*-*.md")) if (repo / "evidence").exists() else []:
         fm, _, bad = frontmatter.page(p.read_text())
         if bad:
+            unread[p.relative_to(repo).as_posix()] = bad
             continue
         did = str((fm or {}).get("id") or p.name.split("-", 1)[0])
         things[f"discovery/{did}"] = Thing(f"discovery/{did}", "discovery", did, p.relative_to(repo).as_posix(),
@@ -187,6 +192,7 @@ def load(repo: Path, asof: str | None = None) -> Graph:
         for p in sorted((repo / folder).glob("*.md")) if (repo / folder).exists() else []:
             fm, body, bad = frontmatter.page(p.read_text())
             if bad:
+                unread[p.relative_to(repo).as_posix()] = bad
                 continue
             head = next((l.lstrip("# ").strip() for l in (body or p.read_text()).splitlines() if l.startswith("# ")), p.stem)
             things[f"{kind}/{p.stem}"] = Thing(f"{kind}/{p.stem}", kind, p.stem, p.relative_to(repo).as_posix(), head)
@@ -211,7 +217,7 @@ def load(repo: Path, asof: str | None = None) -> Graph:
                     stage[a] = (str(e.fm["stage"]), str(e.date), e.id)
     gone = [Retired(x, str(retired[x.id].date), str(retired[x.id].fm.get("replaced_by", "")), str(retired[x.id].fm.get("why", "")),
                     retired[x.id].id) for x in edges if x.id in retired]
-    return Graph(things, [x for x in edges if x.id not in retired], status, gone, own, stage, word, Path(repo))
+    return Graph(things, [x for x in edges if x.id not in retired], status, gone, own, stage, word, Path(repo), unread)
 
 
 def file_for(g: Graph, kind: str, tid: str) -> str:
@@ -222,7 +228,8 @@ def file_for(g: Graph, kind: str, tid: str) -> str:
 
 def taken(g: Graph, kind: str, tid: str) -> str | None:
     """Why a new thing can't have its file: one is already there that the graph doesn't hold (its front matter doesn't
-    read, which health names, or it has no id), and a new one is never written over it. None when it's free."""
+    read, which holds the filer and is named in health, or it has no id), and a new one is never written over it. None
+    when it's free."""
     f = file_for(g, kind, tid)
     if g.root and (g.root / f).exists():
         return f"{f} is already in the record, as a page the theory doesn't read or doesn't take"

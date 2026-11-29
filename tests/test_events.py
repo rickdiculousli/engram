@@ -299,3 +299,15 @@ def test_one_theory_page_with_bad_front_matter_is_named_once_and_the_area_goes_o
     main(["theory"])
     main(["timeline", "cramp"])
     assert "cramp" in capsys.readouterr().out
+
+
+def test_an_evidence_staging_or_question_page_that_doesnt_read_is_passed_over_and_kept_as_unread(rec):
+    repo = rec["repo"]
+    (repo / "evidence/D02-y.md").write_text("---\nid: D02\ntitle: [x\n---\n# D02\n")  # each a hand edit gone wrong
+    (repo / "evidence/staging").mkdir()
+    (repo / "evidence/staging/warm.md").write_text("---\nseen: [x\n---\n# Warmth helps\n")
+    (repo / "questions").mkdir()
+    (repo / "questions/Q-why.md").write_text("---\nid: question/Q-why\nsay: [x\n---\n# Why\n")
+    g = theory.load(repo)
+    assert not {"discovery/D02", "pattern/warm", "question/Q-why"} & set(g.things) and "discovery/D01" in g.things
+    assert sorted(g.unread) == ["evidence/D02-y.md", "evidence/staging/warm.md", "questions/Q-why.md"]

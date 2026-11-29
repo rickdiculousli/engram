@@ -14,7 +14,7 @@ How a record repo engram files for stores its record. A repo engram only reads k
 
 ## Entry files
 
-Each entry's path and id come from the recording time, which is always exact: `events/YYYY/MM/YYYYMMDD-HHMMSS-<kind>-<hash4>.md`. The id is the file stem. `hash4` comes from the content hash, so concurrent writers don't collide. There's no slug, so paths and commit lists can't carry a headline with private detail in it.
+Each entry's path and id come from the recording time, which is always exact: `events/YYYY/MM/YYYYMMDD-HHMMSS-<kind>-<hash4>.md`. The id is the file stem. `hash4` comes from the content hash, so concurrent writers don't collide. There's no slug, so paths and commit lists can't carry a headline with private detail in it. Every `.md` under `events/` but `events/files/` is an entry: one whose front matter is missing or doesn't parse stops the read, naming its path, rather than drop out of the record.
 
 ```markdown
 ---

@@ -15,7 +15,6 @@ from engram import config, store
 
 MAX_PAGE, TIMEOUT = 5_000_000, 30  # bytes and seconds: a web page's text is a small part of either
 FORMS = ("page", "video", "image", "note", "quote")  # a source's form; `spark` is the owner's own
-FILES = "files"
 SKIP = {"script", "style", "noscript", "template", "svg", "head", "nav", "footer", "form"}
 BLOCK = {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "blockquote", "pre", "section",
          "article", "header", "figcaption", "dd", "dt", "hr", "table"}
@@ -89,7 +88,7 @@ def fetch(url: str) -> tuple[str, str]:
 def keep(st: store.Store, path: Path) -> str:
     """Copy a handed-over file into `events/files/`, named by its content, and return its path in the repo."""
     data = Path(path).expanduser().read_bytes()
-    rel = f"{st.events_dir}/{FILES}/{hashlib.sha256(data).hexdigest()}{Path(path).suffix.lower()}"
+    rel = f"{st.events_dir}/{store.FILES}/{hashlib.sha256(data).hexdigest()}{Path(path).suffix.lower()}"
     dest = st.root / rel
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)

@@ -17,6 +17,7 @@ from engram import commitmsg, config, frontmatter
 from engram.paths import data_path
 
 LINKS = "links.jsonl"  # every link, one per line (the owner: one file, not ~2,200 one-line files)
+FILES = "files"  # files handed over, kept beside their entries (engram.intake)
 DOCS = "docs.jsonl"  # documents' stable ids and their linked headings' anchors (engram.docreg), appended to only
 ORDER = ["id", "title", "heading", "date", "date_note", "reported", "approx", "recorded", "domain", "kind", "about", "by",
          "confidence", "section", "source", "author", "supersedes"]
@@ -85,12 +86,14 @@ class Store:
             out = []
             for p in sorted((self.root / self.events_dir).rglob("*.md")):
                 rel = p.relative_to(self.root).as_posix()
+                if rel.startswith(f"{self.events_dir}/{FILES}/"):  # a file handed over, kept beside its entry
+                    continue
                 try:  # a malformed entry stops the read, naming itself, rather than vanish from the record
                     fm, body = frontmatter.split(p.read_text())
+                    if fm is None:
+                        raise ValueError("no front matter")
                 except (ValueError, yaml.YAMLError) as e:
                     raise ValueError(f"{rel}: {e}") from e
-                if fm is None:
-                    continue
                 out.append(Event(fm.get("id", p.stem), rel, fm, body))
             links = self.root / self.events_dir / LINKS
             for n, line in enumerate(links.read_text().splitlines() if links.exists() else [], 1):

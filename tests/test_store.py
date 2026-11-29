@@ -122,7 +122,14 @@ def test_a_malformed_entry_or_link_line_names_itself(repo):
         bad.write_bytes(text.encode("latin-1"))
         with pytest.raises(ValueError, match="events/2026/03/20260301-000000-symptom-0000.md: "):
             Store(repo).events()
+    for text in ("no front matter\n", "---\ntitle: never closed\n"):  # a file under events/ that isn't an entry never vanishes
+        bad.write_text(text)
+        with pytest.raises(ValueError, match="events/2026/03/20260301-000000-symptom-0000.md: "):
+            Store(repo).events()
     bad.unlink()
+    (repo / "events/files").mkdir()
+    (repo / "events/files/0a1b.md").write_text("# a handed-over page, kept beside its source entry\n")
+    assert [e.fm["title"] for e in Store(repo).events()] == ["fine"]
     for line in ("{not json", '{"kind": "link"}', "[1]"):  # not JSON, no id, not an object
         (repo / "events/links.jsonl").write_text('{"id": "a", "kind": "link"}\n' + line + "\n")
         with pytest.raises(ValueError, match="events/links.jsonl:2: "):

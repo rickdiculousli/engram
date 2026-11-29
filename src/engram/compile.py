@@ -77,7 +77,7 @@ def items(root: Path) -> dict[str, Item]:
     for e in st.events():
         if e.kind in ENTRIES:
             out[e.id] = Item(e.id, e.kind, str(e.fm.get("title", "")), e.body, fm=dict(e.fm))
-    reg = docreg.load(root)
+    reg = docreg.Registry(root)
     for folder, what in sorted(posts(st).items()):
         for rel in sorted(_git(root, "ls-tree", "-r", "--name-only", "HEAD", "--", folder).splitlines()):
             if not rel.endswith(".md"):
@@ -375,7 +375,7 @@ def write(root: Path, pages: dict[str, str], message: str, register: str = "", r
     st = store.Store(root)
     with _compiler_commit(), st.transaction(message=message) as tx:
         if register:
-            docreg.load(root).doc_id(register)
+            docreg.Registry(root).doc_id(register)
         for rel, text in pages.items():
             p = Path(root) / rel
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -471,7 +471,7 @@ def compile_item(domain: str, ref: str, ask=None) -> dict:
 
 def docreg_owner(root: Path, path: str) -> str:
     from engram import docreg
-    return docreg.load(root).owner(path) or path
+    return docreg.Registry(root).owner(path) or path
 
 
 def run(domain: str, ask=None, only: list[str] | None = None) -> dict:
@@ -589,7 +589,7 @@ def follow_moves(domain: str) -> list[str]:
     from engram import docreg
     root = Path(config.load()[domain].repo)
     b = book(root)
-    reg = docreg.load(root)
+    reg = docreg.Registry(root)
     targets = {}
     for c in b.concepts.values():
         for t in [u.target for u in c.writing] + [s.answer.target for s in c.against if s.answer]:

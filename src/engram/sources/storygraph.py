@@ -50,7 +50,7 @@ def links(d: Domain, refs: list[str] = (), first: dict[str, str] | None = None) 
         return []
     from engram.docreg import Registry
     st = Store(d.repo)
-    reg = Registry(Path(d.repo), events_dir=st.events_dir)
+    reg = Registry(Path(d.repo))
     patterns = st.config.nodes
     by_id = {e.id: e for e in st.events()}
     noted = notes.refs(d.repo)

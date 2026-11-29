@@ -1091,7 +1091,7 @@ def links_for(eid: str, fm: dict, where: dict, quote: str, source: str, st: stor
     if where["led_from"]:
         out.append(({**base, "title": "led to", "about": stories, "from": where["led_from"], "to": eid, "rel": "led-to"}, ""))
     from engram import docreg
-    reg = docreg.load(st.root)
+    reg = docreg.Registry(st.root)
     if reg:
         def ided(lfm):
             try:

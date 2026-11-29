@@ -255,7 +255,7 @@ def _registered(domain: str, ref: str) -> str:
     if not repo or not record_toml(repo).exists() or not ("#" in ref or ref.startswith("doc-")):
         return ref
     from engram import docreg
-    w = docreg.load(Path(repo)).resolve(ref)
+    w = docreg.Registry(Path(repo)).resolve(ref)
     return (w.ref if "#" in ref else w.path) if w else ref
 
 
@@ -544,7 +544,7 @@ def cmd_status(a):
 def cmd_link(a):
     from engram import docreg
     st = _repo(a)
-    reg = docreg.load(st.root)
+    reg = docreg.Registry(st.root)
     _write(st, _link(st, a.source, a.rel, a.target, reg, a.date, a.weight, a.author), a.why,
            ends=reg if reg else None)  # ids once the record keeps a registry (engram docs sync)
 

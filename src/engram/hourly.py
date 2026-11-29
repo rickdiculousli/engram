@@ -144,7 +144,7 @@ def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
     from engram import docreg  # what calls no model goes on, so the index stays current
     for d, root in repos.items():
         try:  # a document gets its stable id when first indexed; a new link's heading its anchor
-            if docreg.load(root):
+            if docreg.Registry(root):
                 docreg.sync(root)
         except FAILED as e:
             _error(out, f"docs sync {d}: {type(e).__name__}: {e}")

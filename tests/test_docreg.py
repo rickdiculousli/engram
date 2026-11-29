@@ -59,7 +59,7 @@ def _index_links(entry):
 
 
 def test_old_path_heading_ends_resolve_through_the_registry(rec):
-    reg = docreg.load(rec["repo"])
+    reg = docreg.Registry(rec["repo"])
     w = reg.resolve("plans/rehab.md#Phase 1 — Isometrics")
     assert w.ref == "plans/rehab.md#Phase 1 — Isometrics" and w.doc.startswith("doc-")
     assert reg.resolve(f"{w.doc}#{reg.current(w.doc, 'Phase 1 — Isometrics')}").ref == w.ref
@@ -88,7 +88,7 @@ def test_a_moved_file_keeps_its_links(rec, capsys):
     assert code == 0 and err.count("a pure move") == 2
     git(repo, "commit", "-qm", "rename files")
     assert _index_links(rec["entry"]) == ["notes/visit-2026-09-30.txt#", "plans/forearm-rehab.md#Phase 1 — Isometrics"]
-    reg = docreg.load(repo)
+    reg = docreg.Registry(repo)
     assert reg.resolve("plans/rehab.md#Phase 1 — Isometrics").ref == "plans/forearm-rehab.md#Phase 1 — Isometrics"
 
 
@@ -163,14 +163,14 @@ def test_capture_places_an_occurrence_on_the_complaint_pages_stable_id(rec):
         tx.add(lfm, "")
     assert docreg.ID.match(lfm["from"]) and lfm["from_hint"] == "complaints/elbow-ache.md#Occurrences"
     assert git(repo, "status", "--porcelain").strip() == ""
-    assert docreg.load(repo).resolve(lfm["from"]).ref == "complaints/elbow-ache.md#Occurrences"
+    assert docreg.Registry(repo).resolve(lfm["from"]).ref == "complaints/elbow-ache.md#Occurrences"
 
 
 def test_a_document_by_id_opens_whole(rec, capsys):
     from engram import ingest
     from engram.cli import main
     ingest.record("medical")
-    doc = docreg.load(rec["repo"]).owner("plans/rehab.md")
+    doc = docreg.Registry(rec["repo"]).owner("plans/rehab.md")
     capsys.readouterr()
     main(["show", doc, "--domain", "medical"])
     out = capsys.readouterr().out

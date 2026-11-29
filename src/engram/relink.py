@@ -207,7 +207,7 @@ def _run(change: str, repo: Path, s: dict, ask, dry_run: bool, limit: int | None
     g = theory.load(repo)
     tgts, gone = targets(s, g)
     allowed = set(tgts) | set(gone)
-    reg = docreg.load(repo)
+    reg = docreg.Registry(repo)
     rec_of = _rec_of(reg)
     k = kinds(repo)
     have = {(rec_of(e.fm.get("from")), e.fm.get("to"), e.fm.get("rel")) for e in st.events(kind="link") if e.fm.get("family") == k.family}
@@ -421,7 +421,7 @@ def recheck(repo: Path, targets: list[str], confirm=None, cap: float = 10.0, dry
     out = {"read": 0, "kept": 0, "dropped": 0, "usd": 0.0, "stopped": False}
     if not p.prompts.get("sweep_confirm"):
         return out
-    st, g, reg, k = Store(repo), theory.load(repo), docreg.load(repo), kinds(repo)
+    st, g, reg, k = Store(repo), theory.load(repo), docreg.Registry(repo), kinds(repo)
     rec_of = _rec_of(reg)
     tg, thing_of = _targets(g, reg, k)
     links = [(e, t) for e in st.events(kind="link") if e.fm.get("family") == k.family and e.fm.get("by") == "claude"
@@ -517,7 +517,7 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
         raise SystemExit(f"engram: {repo}'s pack has no `sweep` and `sweep_confirm` words; its evidence isn't swept")
     confirm = confirm or _asker(p.prompts.get("relink_system", ""))
     ask = ask or _asker(p.prompts.get("relink_system", ""), SWEEP_EFFORT)
-    st, g, reg, k = Store(repo), theory.load(repo), docreg.load(repo), kinds(repo)
+    st, g, reg, k = Store(repo), theory.load(repo), docreg.Registry(repo), kinds(repo)
     tg, _ = _targets(g, reg, k)
     if items and (off := [t for t in items if t not in tg]):
         raise SystemExit(f"engram: {', '.join(off)} isn't a theory thing the record's links point at")
@@ -528,7 +528,7 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
     changed = [t for t, v in seen.items() if t in versions and versions[t] != v]
     recheck_out = recheck(repo, changed, confirm, cap, dry_run, why="its text changed") if changed else None
     if recheck_out and recheck_out["dropped"] and not dry_run:
-        st, g, reg = Store(repo), theory.load(repo), docreg.load(repo)
+        st, g, reg = Store(repo), theory.load(repo), docreg.Registry(repo)
     rec_of = _rec_of(reg)
     tg, thing_of = _targets(g, reg, k)
     if items:

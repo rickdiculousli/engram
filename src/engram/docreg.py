@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from engram import commitmsg
+from engram import commitmsg, config
 
 REG = "docs.jsonl"
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0, o, 1, l or i, as short names
@@ -68,10 +68,10 @@ class Where:
 
 
 class Registry:
-    def __init__(self, root: Path, text: str | None = None, events_dir: str = "events"):
+    def __init__(self, root: Path, text: str | None = None):
         self.root = Path(root)
-        self.file = self.root / events_dir / REG
-        self.rel = f"{events_dir}/{REG}"
+        self.rel = f"{config.record(self.root).domain.events_dir}/{REG}"
+        self.file = self.root / self.rel
         if text is None:
             text = self.file.read_text() if self.file.exists() else ""
         self.rows = [json.loads(l) for l in text.splitlines() if l.strip()]
@@ -80,7 +80,7 @@ class Registry:
     @classmethod
     def at(cls, root: Path, rev: str) -> "Registry":
         """The registry as a git revision holds it: `HEAD`, or `` (empty) for what is staged."""
-        r = subprocess.run(["git", "-C", str(root), "show", f"{rev}:events/{REG}"], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{config.record(root).domain.events_dir}/{REG}"], capture_output=True, text=True)
         return cls(root, r.stdout if r.returncode == 0 else "")
 
     def __bool__(self) -> bool:
@@ -211,11 +211,6 @@ class Registry:
         self._append({"doc": doc, "path": path})
 
 
-def load(root: Path) -> Registry:
-    from engram.store import Store
-    return Registry(root, events_dir=Store(root).events_dir)
-
-
 def thing_of(path: str, patterns: dict[str, tuple[str, ...]]) -> str | None:
     """The theory thing a file is, from engram.toml's [nodes] patterns (`discovery = "evidence/{id}-*"`)."""
     for kind, pats in patterns.items():
@@ -326,7 +321,7 @@ def check(root: Path) -> dict:
     the file no longer has, a document or thing whose file is gone."""
     from engram.store import Store
     st = Store(root)
-    reg = Registry(root, events_dir=st.events_dir)
+    reg = Registry(root)
     patterns = st.config.nodes
     entries = {p.stem for p in (Path(root) / st.events_dir).rglob("*.md")}
     _FILES.clear()
@@ -356,7 +351,7 @@ def sync(root: Path, dry_run: bool = False) -> dict:
     record pushes). Run at migration and by the hourly job, so a document gets its id when first indexed."""
     from engram.store import Store
     st = Store(root)
-    reg = Registry(root, events_dir=st.events_dir)
+    reg = Registry(root)
     patterns = st.config.nodes
     entries = {p.stem for p in (Path(root) / st.events_dir).rglob("*.md")}
     docs = [p for p in documents(root) if not p.startswith(st.events_dir + "/")]
@@ -464,7 +459,7 @@ def moved(root: Path, old: str, new: str) -> str:
     from engram.store import Store
     st = Store(root)
     staged = subprocess.run(["git", "-C", str(root), "diff", "--cached", "--quiet"]).returncode != 0
-    reg = Registry(root, events_dir=st.events_dir)
+    reg = Registry(root)
     if staged:
         rows = record_move(reg, root, old, new, st.config.nodes)
         if rows:
@@ -520,7 +515,7 @@ def staged_problems(root: Path) -> tuple[list[str], list[str]]:
         if t[1]:
             secs[(t[0], t[1])] = secs.get((t[0], t[1]), 0) + 1
     can_fix = Path(os.environ.get("GIT_INDEX_FILE", "index")).name in ("index", "index.lock")
-    work = Registry(root, events_dir=st.events_dir)
+    work = Registry(root)
     problems, fixed = [], []
 
     def lands(reg: Registry, end: str) -> bool:

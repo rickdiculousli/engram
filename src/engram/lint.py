@@ -5,6 +5,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from engram import config
+
 LINKS = "links.jsonl"
 DOCS = "docs.jsonl"  # the document registry (engram.docreg): appended to only, like the links
 NODES = "_nodes.jsonl"  # attributes of record sections that aren't events, written at migration: rows may only be dropped
@@ -12,12 +14,13 @@ WIKI, WIKI_ENV = "wiki/", "ENGRAM_WIKI"  # the compiled wiki, which only the com
 OBSIDIAN = ("[[", "> [!")  # wiki syntax, refused in the owner's commits to the folders `[wiki] plain` names
 
 
-def staged_event_violations(repo: Path, events_dir: str = "events") -> list[str]:
+def staged_event_violations(repo: Path) -> list[str]:
     """Staged changes that modify, delete, rename or retype an existing event file or note, change any line of the
     links file or the document registry other than by appending, or change the node list other than by dropping rows.
     An `engram fix` commit (engram.fix) names the paths it may edit or delete in ENGRAM_FIX, and only those pass."""
     from engram import notes
     fixing = set(json.loads(os.environ.get("ENGRAM_FIX") or "[]"))
+    events_dir = config.record(repo).domain.events_dir
     kept = [events_dir, *filter(None, [notes.folder(repo)])]  # a note, once committed, is never rewritten
     out = subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-status", "-M", "--diff-filter=MDRT",
                           "--", *kept], capture_output=True, text=True, check=True).stdout

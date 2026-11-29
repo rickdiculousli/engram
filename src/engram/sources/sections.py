@@ -4,6 +4,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import yaml
+
 from engram import commitmsg, config, dates, frontmatter, notes, theory
 from engram.config import Domain
 from engram.index import Doc
@@ -162,8 +164,11 @@ def _noted(d: Domain) -> dict[str, dict]:
     return out
 
 
-def docs_for(d: Domain) -> list[Doc]:
+def docs_for(d: Domain) -> tuple[list[Doc], list[str]]:
+    """The record's files as rows, and a line for each page left out because its front matter doesn't parse (the
+    rest is read all the same)."""
     out: list[Doc] = []
+    skipped: list[str] = []
     attrs = nodes(d.repo)
     folders = config.record(d.repo).index.spines
     whole = f"{notes.folder(d.repo)}/" if notes.folder(d.repo) else ""  # a note is one record, read whole
@@ -171,6 +176,12 @@ def docs_for(d: Domain) -> list[Doc]:
     bare = vault.is_vault(d.repo)
     for rel in files(d):
         text = (d.repo / rel).read_text(errors="replace")
+        try:
+            fm = frontmatter.split(text)[0] if rel.suffix == ".md" else None
+        except (ValueError, yaml.YAMLError) as e:
+            at = getattr(e, "problem_mark", None)  # the YAML's line, the file's second being its first
+            skipped.append(f"{rel.as_posix()} ({f'line {at.line + 2}: {e.problem}' if at else e})")
+            continue
         if bare and rel.suffix == ".md" and vault.is_page(text):  # engram's own session page is never a note
             continue
         kind = rel.parts[0] if len(rel.parts) > 1 else rel.stem
@@ -193,7 +204,7 @@ def docs_for(d: Domain) -> list[Doc]:
                                stories=a.get("stories", "")))
             continue
         secs = md_sections(text) if rel.suffix == ".md" and not (whole and r.startswith(whole)) else [([], text)]
-        guide = rel.suffix == ".md" and text.startswith("---") and (frontmatter.split(text)[0] or {}).get("by") == theory.SUGGESTION
+        guide = (fm or {}).get("by") == theory.SUGGESTION
         used: dict[str, int] = {}
         page = next((v for k, v in PAGES.items() if r.startswith(k)), "")
         for path, body in secs:
@@ -216,4 +227,4 @@ def docs_for(d: Domain) -> list[Doc]:
                                pointer=f"{d.repo}/{r}", date=dt, date_key=dates.key(dt), author=a.get("by") or "repo",
                                parent=base if len(parts) > 1 else None, node=a.get("node", ""), milestone=a.get("milestone", 0),
                                stories=a.get("stories", ""), nid=nid(a["id"]) if a.get("id") else ""))
-    return out
+    return out, skipped

@@ -17,6 +17,7 @@ from engram.paths import data_dir, data_path, index_path
 from engram.sources import events, said, sections, sessions, storygraph, vault, waysin
 
 STALE = timedelta(minutes=15)  # how long a pack's own sources, which git doesn't show changing, go between reads
+UNREAD = "front matter"  # the source name health shows the pages a read skipped under
 PATIENCE = 5  # seconds a question waits for a read of its domain already under way
 
 
@@ -108,10 +109,15 @@ def _record(domain: str, derived: bool) -> str:
     seen = state(d)  # before the read, so a change that lands during it is read next time
     idx = open_index(index_path(domain))
     try:
-        docs = sections.docs_for(d)
+        docs, skipped = sections.docs_for(d)
         is_vault = vault.is_vault(d.repo)
         docs, vlinks, vways, vstats = vault.read(d.repo, docs, vault.Reading(vault.load_map(domain)[0])) if is_vault else (docs, [], [], None)
         out = f"{domain}: {sections.SOURCE} {idx.sync_source(sections.SOURCE, docs)}"
+        with idx.db:  # the pages left out, as one row health names them by; gone once none is
+            idx.db.execute("DELETE FROM ingest_state WHERE source = ?", (UNREAD,))
+        if skipped:
+            idx.record_error(UNREAD, "skipped " + "; ".join(skipped))
+            out += f"; {len(skipped)} pages skipped, their front matter unreadable"
         conf = search.repo_conf(domain)
         if conf.index.events:  # a record without rendered log pages: its entries straight from their events
             out += f"; entries {idx.sync_source(events.SOURCE, events.docs_for(d))['rows']}"

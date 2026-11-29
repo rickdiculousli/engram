@@ -48,6 +48,7 @@ Every source is a `pull(state) -> Iterable[Row]` with a declared freshness. Each
 - **Incremental.** Watermarks live in `ingest_state`.
 - **Watchful.** If an append-only file's earlier bytes change, it's re-ingested as a new version, and `engram health` counts it.
 - **Isolated.** A failing source records its error, and the others continue.
+- **One bad page is one page.** A page whose front matter doesn't parse is left out of the read and the rest of its record is read; `engram health` names it, with the line at fault, under `front matter` until it parses again.
 - **Quoted.** Results come back as quoted data. Text is indexed as written: secrets aren't masked.
 - **Loud when failing.** Every search header gives each domain's last ingest and names a source whose last read failed ("errors in <source>"); `engram health` gives its error.
 

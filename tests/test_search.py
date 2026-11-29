@@ -138,7 +138,7 @@ def test_jsonl_rows_are_records(medical):
 @pytest.mark.fast
 def test_ingest_twice_changes_nothing(medical, env):
     idx = open_index(index_path("medical"))
-    again = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"]))
+    again = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"])[0])
     idx.close()
     assert again["added"] == again["changed"] == again["removed"] == 0
 
@@ -148,7 +148,7 @@ def test_ingest_tracks_edits_and_removals(medical):
     (medical / "log.md").write_text(RECORD.replace("HbA1c 5.4%", "HbA1c 5.6%"))
     (medical / "notes/plan.md").unlink()
     idx = open_index(index_path("medical"))
-    s = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"]))
+    s = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"])[0])
     idx.close()
     assert (s["changed"], s["removed"]) == (1, 1)
     assert "5.6%" in search.search("HbA1c", ["medical"])[0]["snip"]
@@ -164,6 +164,28 @@ def test_a_folder_outside_git_is_searched_and_its_hidden_files_skipped(env, tmp_
     main(["ingest", "--domain", "notes"])
     assert [r["ref"] for r in search.search("basil", ["notes"])] == ["beds.md#South bed"]
     assert resolve(notes, config.load()) == ["notes"]
+
+
+@pytest.mark.fast
+def test_one_page_with_bad_front_matter_is_skipped_by_name_and_the_rest_still_refreshes(env, tmp_path, capsys):
+    notes = tmp_path / "vault"
+    (notes / ".obsidian").mkdir(parents=True)  # a vault, whose own reading of front matter comes after
+    (notes / "beds.md").write_text("---\ntags: [garden]\n---\n# Beds\n\n## South bed\nThe basil bolted.\n")
+    (notes / "broken.md").write_text("---\ntitle: [unclosed\n---\n# Broken\n\nbasil here too\n")
+    env["set_repo"]("notes", notes, pack=None)
+    main(["ingest", "--domain", "notes"])
+    assert [r["ref"] for r in search.search("basil", ["notes"])] == ["beds.md#South bed"]
+    (notes / "beds.md").write_text("# Beds\n\n## North bed\nThe basil thrived.\n")  # an edit after it is still read
+    main(["ingest", "--domain", "notes"])
+    assert [r["ref"] for r in search.search("basil", ["notes"])] == ["beds.md#North bed"]
+    capsys.readouterr()
+    main(["health"])
+    named = [l for l in capsys.readouterr().out.splitlines() if "broken.md" in l]
+    assert len(named) == 1 and "skipped" in named[0]
+    (notes / "broken.md").write_text("---\ntitle: mended\n---\n# Broken\n\nbasil here too\n")
+    main(["ingest", "--domain", "notes"])
+    main(["health"])
+    assert "broken.md" not in capsys.readouterr().out and len(search.search("basil", ["notes"])) == 2
 
 
 @pytest.mark.fast

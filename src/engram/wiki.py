@@ -24,6 +24,8 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 
+import yaml
+
 from engram import recsum, verbatim
 
 DIR = "wiki"
@@ -223,10 +225,12 @@ def _split(text: str) -> tuple[dict, str, dict[str, list[list[str]]]]:
     if not lines or lines[0] != "---" or "---" not in lines[1:]:
         raise Unreadable("no properties")
     end = lines.index("---", 1)
-    props = {}
-    for l in lines[1:end]:
-        k, _, v = l.partition(": ")
-        props[k] = json.loads(v)
+    try:  # YAML, as Obsidian's property editor writes it: block lists and bare strings as well as the JSON rendered
+        props = yaml.load("\n".join(lines[1:end]), Loader=yaml.BaseLoader) or {}
+    except yaml.YAMLError as e:
+        raise Unreadable(f"properties that don't read: {e}") from e
+    if not isinstance(props, dict):
+        raise Unreadable("properties that aren't a mapping")
     body = lines[end + 1:]
     heads = [i for i, l in enumerate(body) if l.startswith("## ")]
     top = body[:heads[0]] if heads else body

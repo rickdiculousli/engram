@@ -55,6 +55,16 @@ def test_a_concept_and_a_source_page_read_back_byte_for_byte(cues):
 
 
 @pytest.mark.fast
+def test_properties_obsidian_rewrote_as_block_lists_and_bare_strings_read_the_same(cues):
+    text = wiki.render_concept(cues)
+    edited = text.replace('aliases: ["Triggers"]\ntags: ["concept", "habits"]\npillar: "habits"\n',
+                          "aliases:\n  - Triggers\ntags:\n  - concept\n  - habits\npillar: habits\n")
+    assert edited != text and wiki.parse_concept("Cues", edited) == cues
+    with pytest.raises(wiki.Unreadable):
+        wiki.parse_concept("Cues", text.replace('pillar: "habits"', "pillar: [habits"))
+
+
+@pytest.mark.fast
 def test_a_good_page_passes(cues, vault):
     assert wiki.check_concept(cues, vault) == []
 

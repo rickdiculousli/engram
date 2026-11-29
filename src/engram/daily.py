@@ -66,7 +66,8 @@ def run() -> dict:
         print(f"== {name}", flush=True)
         try:
             failed = subprocess.run(cmd, timeout=STEP_TIMEOUT).returncode
-        except (subprocess.TimeoutExpired, OSError):  # a box that answers but never finishes, or a step that can't start
+        except (subprocess.TimeoutExpired, OSError) as e:  # a box that answers but never finishes, or a step that can't start
+            print(f"{type(e).__name__}: {e}", flush=True)
             failed = True
         if failed:
             state |= {"ok": False, "failed_step": name}

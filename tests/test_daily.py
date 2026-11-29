@@ -71,6 +71,14 @@ def test_a_step_that_never_finishes_is_stopped_as_failed(env, monkeypatch):
 
 
 @pytest.mark.fast
+def test_a_step_that_cant_start_says_why_in_the_daily_log(env, monkeypatch, capsys):
+    (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
+    gone = env["tmp"] / "no-such-program"
+    monkeypatch.setattr(daily, "steps", lambda: [("copy usage logs", [str(gone)])])
+    assert daily.run()["failed_step"] == "copy usage logs"
+    assert capsys.readouterr().out == f"== copy usage logs\nFileNotFoundError: [Errno 2] No such file or directory: '{gone}'\n"
+
+@pytest.mark.fast
 def test_a_run_after_an_older_engrams_file_keeps_when_the_copy_last_went_right(env, monkeypatch):
     (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
     at = (datetime.now().astimezone() - timedelta(days=3)).isoformat(timespec="seconds")

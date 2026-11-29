@@ -1281,6 +1281,23 @@ def test_an_am_under_way_stops_the_rebase_and_is_never_called_a_conflict_nor_a_r
     assert (mine / ".git/rebase-apply").exists()  # the owner's am is still theirs to finish
 
 
+def test_an_am_stopped_on_a_conflict_is_named_not_taken_for_uncommitted_changes(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    git(mine, "checkout", "-q", "-b", "side")
+    (mine / "notes.md").write_text("# Notes\nside\n")
+    git(mine, "commit", "-qam", "side")
+    (mine / "side.patch").write_text(git(mine, "format-patch", "-1", "--stdout"))
+    git(mine, "checkout", "-q", "main")
+    (mine / "notes.md").write_text("# Notes\nmine\n")
+    git(mine, "commit", "-qam", "mine")
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
+    assert subprocess.run(["git", "-C", str(mine), "am", "-3", "-q", "side.patch"], capture_output=True).returncode
+    assert "UU notes.md" in git(mine, "status", "--porcelain")
+    assert not Store(mine).push()
+    assert "an am is under way here, so no rebase onto it; finish it" in w["failure"]()[1]
+    assert (mine / ".git/rebase-apply").exists()
+
+
 def test_a_push_that_fails_during_an_am_keeps_gits_own_line(two_clones):
     w, mine = two_clones, two_clones["mine"]
     stopped_am(mine)

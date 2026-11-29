@@ -260,10 +260,10 @@ class Store:
         so a conflict left for the owner doesn't reset their working tree every hour or at every filing."""
         started = False
         try:
-            if self._git("status", "--porcelain", "--untracked-files=no").stdout.strip():
-                return "push rejected, the upstream moved on: uncommitted changes stop the rebase onto it; commit them"
             if busy := self._underway():
                 return f"push rejected, the upstream moved on: {'an' if busy == 'am' else 'a'} {busy} is under way here, so no rebase onto it; finish it"
+            if self._git("status", "--porcelain", "--untracked-files=no").stdout.strip():
+                return "push rejected, the upstream moved on: uncommitted changes stop the rebase onto it; commit them"
             if (r := self._git("fetch", "-q")).returncode:
                 return f"push rejected, then the fetch failed: {(r.stderr or r.stdout).strip()[:200]}"
             sides = self._git("rev-parse", "HEAD", "@{u}").stdout.split()

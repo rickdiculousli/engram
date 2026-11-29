@@ -60,6 +60,7 @@ def test_properties_obsidian_rewrote_as_block_lists_and_bare_strings_read_the_sa
     edited = text.replace('aliases: ["Triggers"]\ntags: ["concept", "habits"]\npillar: "habits"\n',
                           "aliases:\n  - Triggers\ntags:\n  - concept\n  - habits\npillar: habits\n")
     assert edited != text and wiki.parse_concept("Cues", edited) == cues
+    assert wiki.parse_concept("Cues", edited.replace("aliases:\n  - Triggers\n", "aliases: Triggers\n")) == cues  # one alias, not one a letter
     with pytest.raises(wiki.Unreadable):
         wiki.parse_concept("Cues", text.replace('pillar: "habits"', "pillar: [habits"))
 

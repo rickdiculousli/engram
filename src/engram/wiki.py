@@ -276,7 +276,8 @@ def _spark_of(block: list[str]) -> Spark:
 
 def parse_concept(name: str, text: str) -> Concept:
     props, summary, secs = _split(text)
-    c = Concept(name, props.get("pillar", ""), summary, list(props.get("aliases") or []))
+    aliases = props.get("aliases") or []
+    c = Concept(name, props.get("pillar", ""), summary, [aliases] if isinstance(aliases, str) else list(aliases))
     for b in secs.get("What the sources say", []):
         if b[0].startswith("> [!quote]"):
             q, note = _quote_of(_unquote(b[1:]))

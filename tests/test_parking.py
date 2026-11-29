@@ -97,22 +97,32 @@ def test_a_failure_before_any_paid_call_never_sets_a_session_aside(world, model,
     assert not llm.calls(stage="file") and "set aside" not in status()
 
 
-def test_a_box_whose_job_cant_start_claude_fails_each_run_and_sets_nothing_aside(world, monkeypatch):
+def spawn_fails(kind: str):
+    """A fake CLI that doesn't start, or whose every call meets the usage limit or a lost sign-in."""
+    said = {"limit": "You've hit your usage limit", "login": "Not logged in · Please run /login"}
+
+    def spawn(cmd, *a, **k):
+        if kind == "start":
+            raise FileNotFoundError(2, "No such file or directory", "claude")
+        return subprocess.CompletedProcess(cmd, 1, json.dumps({"is_error": True, "result": said[kind], "total_cost_usd": 0}), "")
+    return spawn
+
+
+@pytest.mark.parametrize("kind,why", [("start", "NotStarted: didn't start"), ("limit", "UsageLimit: You've hit"),
+                                      ("login", "LoggedOut: Not logged in")])
+def test_an_outage_fails_each_run_and_sets_nothing_aside_nor_moves_a_mark(world, monkeypatch, kind, why):
     st = store.Store(world["repo"])
     with st.transaction() as tx:
         tx.add({"title": "Knee, the long story", "date": "2026-10-01", "kind": "observation", "about": ["story/ankle"]},
                "- " + "The knee ached on the stairs and eased after icing. " * 20 + "\n")
     hourly.ingest.record("medical")
     os.utime(world["path"], (world["path"].stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
-
-    def spawn(cmd, *a, **k):
-        raise FileNotFoundError(2, "No such file or directory", "claude")
-    monkeypatch.setattr(llm, "spawn", spawn)
+    monkeypatch.setattr(llm, "spawn", spawn_fails(kind))
     monkeypatch.setattr(recsum, "_ask", RECSUM_ASK)
     out = runs()
-    assert all("stopped for every area: NotStarted: didn't start" in o["error"] for o in out)
+    assert all(f"stopped for every area: {why}" in o["error"] for o in out)  # a job failing: a box that can't start claude
     for job in (lambda: summarize.run("medical"), lambda: recsum.run("medical")):  # each path that sets work aside
-        with pytest.raises(llm.NotStarted):
+        with pytest.raises(llm.Outage):
             job()
     assert not parking.parked() and "set aside" not in status()
     with capture.db() as c:

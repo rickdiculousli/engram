@@ -31,7 +31,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from engram import commitmsg, config, jobs, llm, paths
+from engram import commitmsg, config, jobs, llm, parking, paths
 from engram.paths import HOOKS as HOOKS_DIR, RECORD_TOML, data_path, record_toml
 
 TAG = "# engram-setup"
@@ -645,7 +645,6 @@ def status(root: Path | None = None) -> list[str]:
     if err:
         out.append(f"last error: {err[0]} {err[1]}")
     c.close()
-    from engram import parking
     return out + [x for x in [parking.line()] if x]
 
 

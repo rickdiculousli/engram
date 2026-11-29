@@ -184,6 +184,15 @@ def test_a_session_in_the_vault_puts_the_job_back_silently_and_uninstall_restore
     assert sp.read_text() == before
 
 
+@pytest.mark.fast
+def test_a_session_in_the_vault_says_the_hourly_job_has_stopped_in_one_line(garden):
+    setup.install(garden["agents"], load=False)
+    os.utime(garden["agents"] / f"{setup.LABEL}.plist", (time.time() - 4 * 3600,) * 2)  # four hours up, and no run
+    line = hourly.vault_start({"cwd": str(garden["vault"])})
+    assert line.startswith("engram's background jobs need fixing: the hourly job hasn't run since ") and "\n" not in line
+    assert hourly.vault_start({"cwd": str(garden["tmp"])}) == ""  # any other folder says nothing
+
+
 # 5. Pages are never notes
 def test_with_engrams_folder_on_or_off_search_timelines_and_every_notes_links_read_as_without_it(garden):
     v, bare = garden["vault"], garden["tmp"] / "bare"

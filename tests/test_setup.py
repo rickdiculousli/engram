@@ -371,3 +371,26 @@ def test_a_missing_hourly_job_a_session_under_another_config_wont_put_back_is_it
     monkeypatch.setenv("ENGRAM_CONFIG", str(box))  # a session from the jobs' own shell puts it back
     assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
     assert (agents / f"{setup.LABEL}.plist").exists()
+
+
+def another_area(world, env):
+    """A second set-up repo on the box, `inner`, whose sessions the test never starts."""
+    from conftest import PAGE_MD, make_repo
+    other = make_repo(world["tmp"] / "repos/inner", {".engram/engram.toml": TOML.replace('"medical"', '"inner"'),
+                                                     ".engram/README.md": PAGE_MD})
+    env["set_repo"]("inner", other)
+    setup.setup(other, world["tmp"] / "LaunchAgents", load=False)
+    return other
+
+
+def test_runs_failing_in_an_area_never_opened_are_said_at_a_session_start_in_another(world, env, monkeypatch):
+    another_area(world, env)
+    os.utime(world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist", (LATER.timestamp() - 3600,) * 2)
+    monkeypatch.setattr(hourly.summarize, "run", lambda d: {"summarized": 0, "stopped": "out of quota" if d == "inner" else None})
+    for _ in range(hourly.FAILS - 1):
+        assert "summaries inner stopped" in hourly.run(ask=fake([], []), now=LATER)["error"]
+        assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # medical's session; the next run retries
+    hourly.run(ask=fake([], []), now=LATER)
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith(f"engram's background jobs need fixing: the hourly job's last {hourly.FAILS} runs failed "
+                           "(summaries inner stopped: out of quota)")

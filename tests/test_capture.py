@@ -665,6 +665,19 @@ def test_a_time_further_back_than_the_calendar_goes_dates_nothing_and_the_fact_i
         assert (fm["date"], fm["date_note"]) == ("not-sure", "reported; when it happened wasn't said"), words
 
 
+def test_a_fact_dated_further_back_than_the_calendar_goes_is_filed_and_still_counts_as_one_of_its_quotes_dates(world):
+    far, both = "my family came here 3000 years ago", "my family came here 3000 years ago, my aunt told me yesterday"
+    world["path"].write_text("\n".join([said(far), reply("Noted."), said(both), reply("Noted.")]) + "\n")
+    facts = [{"line": 1, "text": "Family came here long ago.", "quote": far, "date": "not-sure"},
+             {"line": 3, "text": "Aunt told him about the family.", "quote": both, "date": "not-sure"}]
+    out = run([], facts)
+    assert (out["error"], out["filed"]) == (None, 2)
+    got = {e.fm["title"]: e.fm for e in store.Store(world["repo"]).events() if e.fm.get("author") == "engram-capture"}
+    assert got["Family came here long ago."]["date"] == "not-sure"
+    aunt = got["Aunt told him about the family."]  # two ways of saying when, and the model didn't pick: never yesterday
+    assert aunt["date"] != "2026-10-17" and "as_said" not in aunt
+
+
 @pytest.mark.fast
 def test_a_stretch_up_to_the_day_said_is_read_and_what_only_looks_like_one_is_not():
     span = lambda w: [(a, b) for a, b, _ in capture.stretches(w, "2026-09-23")]

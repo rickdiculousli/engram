@@ -269,6 +269,18 @@ def test_the_jobs_counts_show_in_the_run_and_in_status(rec):
     assert all(words in line for words in ("2 documents", "1 undated", "1 unindexed", "1 disagree", git(repo, "rev-parse", "HEAD").strip()[:8]))
 
 
+def test_an_entry_whose_widening_reaches_past_the_calendars_first_day_leaves_the_hourly_runs_going(rec):
+    repo, _ = rec
+    far = entry(repo, "Family came here", date="0426-10-24", approx="true")  # "1600 years ago", as the filer reads it
+    assert hourly.run(ask=never, summaries=False)["error"] is None
+    doc(repo, "2026-10-05-knee.md")
+    calls = []
+    for _ in range(2):  # the first asks; the second has nothing new
+        assert hourly.run(ask=asker([], calls=calls), summaries=False)["error"] is None
+    assert len(calls) == 1 and far not in calls[0]  # its range, from the calendar's first day to 0906, doesn't hold the day
+    assert mark() == git(repo, "rev-parse", "HEAD").strip()
+
+
 CURRENT = """
 from engram.pack import Current
 pack.current = Current(entity_kind="med-change", entity_prefix="med", detail="dose", statuses=("taking", "stopped"),

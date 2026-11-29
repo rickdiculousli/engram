@@ -51,8 +51,13 @@ def of(fm: dict, written: str) -> tuple[date, date] | None:
     if not (s := span(fm.get("date"))) or str(fm.get("approx")).lower() not in ("true", "yes"):
         return s
     said = (span(fm.get("reported")) or span(written))[1]
-    pad = timedelta(days=PAD if fm.get("landmark") else max(FLOOR, round(SHARE * abs((said - s[0]).days))))
-    return s[0] - pad, min(s[1] + pad, said) if s[0] <= said else s[1] + pad
+    pad = PAD if fm.get("landmark") else max(FLOOR, round(SHARE * abs((said - s[0]).days)))
+    return _moved(s[0], -pad), min(_moved(s[1], pad), said) if s[0] <= said else _moved(s[1], pad)
+
+
+def _moved(d: date, days: int) -> date:
+    """The day `days` on from d, held inside the calendar: "1600 years ago" widens back to its first day."""
+    return date.fromordinal(min(max(d.toordinal() + days, 1), date.max.toordinal()))
 
 
 def mark(r: tuple[date, date] | None, p: tuple[date, date]) -> str | None:

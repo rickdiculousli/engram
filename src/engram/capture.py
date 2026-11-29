@@ -395,18 +395,25 @@ def relative_days(words: str, said_on: str | None) -> list[tuple[str, str, bool,
     (one day for a point), whether it's an estimate, and the phrase as he said it. "about 2 days ago" on 2026-09-23 is
     (2026-09-21, 2026-09-21, True, "about 2 days ago"); "since Monday", the latest Monday before; "last spring", "late
     September", "two or three weeks ago" and "a couple of weeks ago" (1 to 4 weeks back) are spans."""
+    return _phrases(words, said_on)[0]
+
+
+def _phrases(words: str, said_on: str | None) -> tuple[list[tuple[str, str, bool, str]], list[str]]:
+    """`relative_days`, and the phrases that say when but name no day: further back than the calendar goes ("3000
+    years ago")."""
     if not said_on or len(said_on) != 10 or not dates.valid(said_on):
-        return []
+        return [], []
     day = datetime.fromisoformat(said_on).date()
-    out, taken = [], []
+    out, taken, none = [], [], []
     for pat, when, est in RELATIVE:
         for m in pat.finditer(words):
             if any(a < m.end() and m.start() < b for a, b in taken):
                 continue
             try:
                 got = when(m, day)
-            except (ValueError, OverflowError):  # further back than the calendar goes ("3000 years ago"): it names no
-                taken.append(m.span())  # day, and no shorter reading of it ("hours ago" as today) dates it either
+            except (ValueError, OverflowError):  # no shorter reading of it ("hours ago" as today) dates it either
+                taken.append(m.span())
+                none.append(m[0])
                 continue
             if got is None:
                 continue
@@ -415,7 +422,7 @@ def relative_days(words: str, said_on: str | None) -> list[tuple[str, str, bool,
             hedged = est if est is not None else bool(HEDGE.search(words[max(0, m.start() - 12):m.end()])) or \
                 m[1].lower() in ("few", "a few")
             out.append((a.isoformat(), b.isoformat(), bool(hedged), m[0]))
-    return out
+    return out, none
 
 
 STRETCH = re.compile(r"\b(?P<the>(?:the|these|this)\s+)?(?P<w>past|last)\s+(?:(?:(?P<n>(?<![\d.,])\d+|a few|few|one|two|three|four|five|"
@@ -562,9 +569,11 @@ def full_date(fact: dict, said_on: str, words: str | None = None, marks: dict | 
     if not dates.valid(date):
         date = "not-sure"
     quote, s = str(fact.get("quote", "")), periods.span(date)
-    mine = bool(found := relative_days(quote, said_on) + written_days(quote))
-    found = found or relative_days(str(fact.get("text", "")), said_on)
-    n = len(found) + sum(not y for *_, y in month_days(quote))  # a day without its year only confirms the model's
+    found, none = _phrases(quote, said_on)
+    found += written_days(quote)
+    if not (mine := bool(found or none)):
+        found, none = _phrases(str(fact.get("text", "")), said_on)
+    n = len(found) + len(none) + sum(not y for *_, y in month_days(quote))  # a day without its year only confirms the model's
     fits = [f for f in found if n == 1 or s and s[0].isoformat() <= f[1] and f[0] <= s[1].isoformat()]
     if fits:
         a, b, hedged, said = fits[0]

@@ -354,3 +354,20 @@ def test_a_run_that_hangs_holding_the_lock_reads_as_a_stopped_job_once_it_has_he
         with hourly.lock() as got:  # a second start finds it taken and leaves its time alone
             assert not got
         assert os.stat(data_path("capture.lock")).st_mtime == took
+
+
+def test_a_missing_hourly_job_a_session_under_another_config_wont_put_back_is_its_line(world, monkeypatch):
+    from engram import daily
+    agents, box = world["tmp"] / "LaunchAgents", world["tmp"] / "config.toml"
+    asleep(world, monkeypatch, 48)  # a clean run, then two days on
+    daily.install(agents, load=False)  # the box's jobs carry the box's config
+    (agents / f"{setup.LABEL}.plist").unlink()
+    (world["tmp"] / "copy.toml").write_text(box.read_text())
+    monkeypatch.setenv("ENGRAM_CONFIG", str(world["tmp"] / "copy.toml"))  # the session's shell reads a copy
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith("engram's background jobs need fixing: the hourly job is missing, and repairing it failed: "
+                           f"this engram reads ENGRAM_CONFIG {world['tmp'] / 'copy.toml'} and the box's jobs {box}")
+    assert not (agents / f"{setup.LABEL}.plist").exists()
+    monkeypatch.setenv("ENGRAM_CONFIG", str(box))  # a session from the jobs' own shell puts it back
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    assert (agents / f"{setup.LABEL}.plist").exists()

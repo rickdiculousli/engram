@@ -345,9 +345,9 @@ def repair_jobs() -> list[dict]:
     None `refused()` leaves alone. A repair keeps what the job carries (PATH, HOME and `jobs.CARRIED`), set when it was
     installed, and puts only the rest right: a session start's environment depends on what started it, and a job that
     followed it would be rewritten and reloaded each time two of them alternate. Left, its `ok` None: on a Mac, one
-    whose run is going, which the reload would stop (systemd's reload leaves a running oneshot be); and one with nothing
-    to keep (missing or unreadable) under another `ENGRAM_CONFIG` than the box's jobs carry (`other_config`). Each
-    attempt is recorded under the job's label."""
+    whose run is going, which the reload would stop (systemd's reload leaves a running oneshot be). Failed, it stays
+    broken: one with nothing to keep (missing or unreadable) under another `ENGRAM_CONFIG` than the box's jobs carry
+    (`other_config`), or whose install raises. Each attempt is recorded under the job's label."""
     from engram import capture
     if not (at := jobs_at()) or "job" in refused():
         return []
@@ -360,7 +360,7 @@ def repair_jobs() -> list[dict]:
             if load and jobs.KIND == "launchd" and jobs.running(label):  # its run ends first: left, so a release can tell
                 ok, err = None, LEFT
             elif (not (had := jobs.written(d, label)) or not had[0]) and (other := other_config(d)):
-                ok, err = None, other  # a scratch config's shell would put it back carrying that config
+                ok, err = False, other  # a scratch config's shell would put it back carrying that config
             else:
                 try:
                     _install(d, label, load, keep=True)
@@ -466,8 +466,8 @@ def other_config(d: Path) -> str | None:
     had = next((w for label in timed_jobs() if (w := jobs.written(d, label)) and w[0]), None)
     mine, theirs = jobs.carried().get("ENGRAM_CONFIG"), had and had[1].get("ENGRAM_CONFIG")
     if had and mine != theirs:
-        return (f"this engram reads ENGRAM_CONFIG {mine or 'unset'} and the box's jobs {theirs or 'unset'}; "
-                "an install from the shell the jobs should follow puts it in")
+        return (f"this engram reads ENGRAM_CONFIG {mine or 'unset'} and the box's jobs {theirs or 'unset'}, "
+                "and an install from the shell the jobs should follow puts it in")
     return None
 
 

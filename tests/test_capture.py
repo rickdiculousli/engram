@@ -309,7 +309,7 @@ def test_an_install_puts_its_shells_config_in_the_jobs_and_a_repair_keeps_the_jo
     assert [d["ok"] for d in setup.repair_jobs()] == [True] and carried(loaded["plist"]) == box  # the job's own kept
     loaded["plist"].unlink()
     left = setup.repair_jobs()  # put back from here, it would carry this shell's config
-    assert [(d["what"], d["ok"]) for d in left] == [("the hourly job is missing", None)] and "ENGRAM_CONFIG" in left[0]["error"]
+    assert [(d["what"], d["ok"]) for d in left] == [("the hourly job is missing", False)] and "ENGRAM_CONFIG" in left[0]["error"]
     with pytest.raises(SystemExit):
         main(["capture", "repair"])
     assert not loaded["plist"].exists()

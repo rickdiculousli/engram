@@ -1409,3 +1409,38 @@ def test_an_abort_waits_a_few_seconds_for_another_gits_index_lock(two_clones, mo
     monkeypatch.setattr(Store, "_git", git_)
     assert "left as it was" in conflicting(w)
     assert not (mine / ".git/rebase-merge").exists() and git(mine, "status", "--porcelain") == ""
+
+
+def test_an_unpushed_merge_of_the_owners_is_kept_through_the_rebase(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    git(mine, "checkout", "-qb", "side")
+    (mine / "side.md").write_text("side\n")
+    git(mine, "add", "side.md")
+    git(mine, "commit", "-qm", "side")
+    git(mine, "checkout", "-q", "main")
+    git(mine, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
+    w["file"]()
+    assert w["failure"]() is None
+    assert git(w["hub"], "log", "--merges", "--format=%s", "main").split("\n")[:1] == ["merge side"]
+    assert git(w["hub"], "log", "-1", "--format=%P", "main~1").count(" ") == 1  # the filing sits on the merge, kept
+
+
+def test_a_merge_resolved_by_hand_is_made_again_without_it_so_it_conflicts_and_is_named(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    git(mine, "checkout", "-qb", "side")
+    (mine / "notes.md").write_text("# Notes\nside\n")
+    git(mine, "commit", "-qam", "side")
+    git(mine, "checkout", "-q", "main")
+    (mine / "notes.md").write_text("# Notes\nmain\n")
+    git(mine, "commit", "-qam", "main")
+    subprocess.run(["git", "-C", str(mine), "merge", "-q", "side"], capture_output=True)
+    (mine / "notes.md").write_text("# Notes\nboth\n")  # the owner's resolution
+    git(mine, "commit", "-qam", "merge side")
+    (w["theirs"] / "other.md").write_text("theirs\n")  # the upstream moves elsewhere
+    git(w["theirs"], "add", "other.md")
+    git(w["theirs"], "commit", "-qm", "theirs")
+    git(w["theirs"], "push", "-q")
+    w["file"]()
+    assert "notes.md conflicts with the upstream's" in w["failure"]()[1]
+    assert (mine / "notes.md").read_text() == "# Notes\nboth\n" and not (mine / ".git/rebase-merge").exists()

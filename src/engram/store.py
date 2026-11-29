@@ -262,9 +262,9 @@ class Store:
         return (r.stderr or r.stdout).strip()[:300] or f"git push exited {r.returncode}" if r.returncode else None
 
     def _rebase(self) -> str | None:
-        """After a rejected push, this repo's commits rebased onto the upstream's: None once done, else why not. A
-        rebase that conflicted is tried again only once the upstream moves or the HEAD it stopped on leaves the branch,
-        so a conflict left for the owner doesn't reset their working tree every hour or at every filing."""
+        """After a rejected push, this repo's commits, merges kept, rebased onto the upstream's: None once done, else why
+        not. A rebase that conflicted is tried again only once the upstream moves or the HEAD it stopped on leaves the
+        branch, so a conflict left for the owner doesn't reset their working tree every hour or at every filing."""
         started = False
         try:
             if busy := self._underway():
@@ -278,7 +278,7 @@ class Store:
                     and self._git("merge-base", "--is-ancestor", was[0], "HEAD").returncode == 0:
                 return last[1]  # the same commits onto the same upstream stop the same way
             started = True
-            if (r := self._git("rebase", "-q", "@{u}")).returncode == 0:
+            if (r := self._git("rebase", "-q", "--rebase-merges", "@{u}")).returncode == 0:
                 return None
             why, conflict = self._failed(f"{r.stdout}\n{r.stderr}")
             if not self._abort():

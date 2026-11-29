@@ -44,6 +44,7 @@ DATA = {
     "archive.sqlite": "the archive, on the box that keeps it",
     "backups": "the archive's backups",
     "daily.json": "how the last daily copy to the second box went",
+    "heard.json": "what the other box last said still fails in its background jobs, and when, through the daily copy",
     "logs": "the daily copy's output",
     "mirror": "mirrors of what can't be fetched again, on the archive's box",
     "usage-copies": "copies of the usage logs, on the archive's box",

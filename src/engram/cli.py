@@ -318,6 +318,8 @@ def cmd_daily(a):
     from engram import daily
     if a.action == "install":
         print(daily.install())
+    elif a.action == "word":
+        print(json.dumps(daily.answer(sys.stdin.read())))
     elif not daily.run()["ok"]:
         sys.exit(1)
 
@@ -333,8 +335,9 @@ def cmd_health(a):
             broken.add(d)
     if why := config.get().jobs.paused:
         print(f"The hourly job and the weekly pass are paused: {why}. The daily copy and search keep running.")
-    if line := daily.status():
-        print(line)
+    for line in (daily.status(), daily.heard_status()):
+        if line:
+            print(line)
     from engram import refine
     if refine.own():
         print(*refine.status(), sep="\n")
@@ -969,8 +972,9 @@ def main(argv=None):
     s.add_argument("--keep", type=int, default=7)
     s.set_defaults(fn=cmd_archive)
 
-    s = sub.add_parser("daily", help="copy what can't be fetched again to the second box (`[daily]` in engram's config)")
-    s.add_argument("action", choices=["run", "install"])
+    s = sub.add_parser("daily", help="copy what can't be fetched again to the second box (`[daily]` in engram's config); "
+                                     "word, on the second box: keep the other box's word on its jobs, from stdin, and print this one's")
+    s.add_argument("action", choices=["run", "install", "word"])
     s.set_defaults(fn=cmd_daily)
 
     sub.add_parser("health", help="each source's last success and error").set_defaults(fn=cmd_health)
@@ -1196,7 +1200,7 @@ def main(argv=None):
         try:
             config.use_zone()
         except config.ConfigError:  # the hourly run and session start say it where the owner hears it, and go no further
-            if not (a.fn is cmd_capture and a.action in ("run", "check")):
+            if not (a.fn is cmd_capture and a.action in ("run", "check") or a.fn is cmd_daily and a.action == "word"):
                 raise
         domain = getattr(a, "domain", None)  # one area named, for the spend ledger; a job sets its own where it knows more
         with llm.stopping(), llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),

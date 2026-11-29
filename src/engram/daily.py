@@ -1,9 +1,12 @@
 """The daily copy to a second box (docs/operations.md, "The daily copy"): `engram daily run` refreshes the session
 index, copies what can't be fetched again to `[daily] box` (the session files, usage logs, summaries, where moved
 records lived, the instance notes and each `[daily] copy` folder), has that box archive its mirror with the release it
-runs, and pulls the archive's backups back. It never deletes there; `engram health` reads how its last run went."""
+runs, and pulls the archive's backups back. It never deletes there; `engram health` reads how its last run went. Then
+the two boxes trade their word on what still fails in their background jobs (`relay`), which each box's session
+starts say."""
 import json
 import shlex
+import socket
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -22,6 +25,8 @@ AT = [{"Hour": 4, "Minute": 0}]  # when its timed job runs
 STEP_TIMEOUT = 4 * 3600  # seconds a step may take, the first full mirror included, before it's stopped as failed
 # How every step and the mirror read reach the box: never a prompt, and a link that drops gives up in a couple of minutes.
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"]
+WORD = 300  # seconds the trade of words may take, the box's own repairs included, before it's given up
+ON_BOX = "export PATH=$HOME/.local/bin:$PATH; engram"  # the box's own release, never this box's checkout
 
 
 def box() -> str:
@@ -48,8 +53,7 @@ def steps() -> list[tuple[str, list[str]]]:
             for d, what in (("summaries", "summaries"), ("moved", "moved records")) if data_path(d).is_dir()]
     if (own := refine.own()) and (own / "local").is_dir():
         out.append(("copy instance notes", [*copy, f"{own / 'local'}/", f"{host}:{REMOTE}local-copy/"]))
-    out += [("archive on the box", [*SSH, host,  # its own release, never this box's checkout
-                                    "export PATH=$HOME/.local/bin:$PATH; engram archive ingest --backup"]),
+    out += [("archive on the box", [*SSH, host, f"{ON_BOX} archive ingest --backup"]),
             ("pull backups", [*copy, f"{host}:{REMOTE}backups/", f"{data_path('backups')}/"])]
     return out
 
@@ -81,11 +85,87 @@ def run() -> dict:
     good = before.get("since") or before.get("finished" if before.get("ok") else "started")
     state["since"] = state["finished"] if state["ok"] else good or started
     state["fails"] = 0 if state["ok"] else (0 if before.get("ok", True) else before.get("fails", 1)) + 1
-    f = data_path("daily.json")
+    _keep("daily.json", state)
+    relay()
+    return state
+
+
+def _keep(entry: str, state: dict):
+    f = data_path(entry)
     tmp = f.with_name(f".{f.name}.tmp")
     tmp.write_text(json.dumps(state))
     tmp.replace(f)
-    return state
+
+
+def word() -> dict:
+    """This box's word on its background jobs: what still fails once a session start's repairs have had their go
+    (`hourly.failing`), and when it was said. Never the other box's word it holds, which would come back to it."""
+    from engram import hourly
+    try:
+        bad = hourly.failing()
+    except config.ConfigError as e:
+        bad = [f"engram can't use its config: {e}"]
+    except Exception as e:
+        bad = [f"its check stopped at {type(e).__name__}: {e}"[:300]]
+    return {"box": socket.gethostname(), "at": _stamp(), "bad": bad}
+
+
+def answer(said: str) -> dict:
+    """`engram daily word`, run on the second box by the relay: the word on stdin kept, if it reads as one, and this
+    box's given back."""
+    if (w := _word(said)) is not None:
+        _keep("heard.json", w)
+    return word()
+
+
+def relay():
+    """This box's word traded with the second box's over ssh, after the copy, gone right or not: each box keeps the
+    other's for its own session starts (`heard`). A box that doesn't answer, or an answer that doesn't read, keeps
+    nothing new, so the word held stays as old as it is."""
+    print("== trade words with the box", flush=True)
+    try:
+        r = subprocess.run([*SSH, box(), f"{ON_BOX} daily word"], input=json.dumps(word()), capture_output=True,
+                           text=True, timeout=WORD)
+        got = _word(r.stdout.strip().rsplit("\n", 1)[-1]) if r.returncode == 0 else None  # past a login's own lines
+        print(f"its word: {'; '.join(got['bad']) or 'all well'}" if got else
+              f"no word back: exit {r.returncode} {r.stderr.strip()[-300:]}", flush=True)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        got = None
+        print(f"no word back: {type(e).__name__}: {e}", flush=True)
+    if got:
+        _keep("heard.json", got)
+
+
+def _word(text: str) -> dict | None:
+    """A box's word, as `word` writes it, or None when the text isn't one."""
+    try:
+        w = json.loads(text)
+        datetime.fromisoformat(w["at"])
+    except (ValueError, TypeError, KeyError):
+        return None
+    ok = isinstance(w.get("box"), str) and isinstance(w.get("bad"), list) and all(isinstance(b, str) for b in w["bad"])
+    return w if ok else None
+
+
+def heard() -> list[str]:
+    """What the other box last said still fails there, with when it said it, as one part of this box's session-start
+    line; empty when it said all was well, or never said. Why the time: a word the relay hasn't renewed stays as old
+    as it is, so a relay that stopped neither makes a failure nor hides one."""
+    return [heard_status()] if (w := _heard()) and w["bad"] else []
+
+
+def heard_status() -> str | None:
+    """The other box's last word, as `engram health` says it; None when none has come."""
+    if not (w := _heard()):
+        return None
+    return f"on {w['box']}, as it said on {datetime.fromisoformat(w['at']).astimezone():%Y-%m-%d %H:%M}: {'; '.join(w['bad']) or 'all well'}"
+
+
+def _heard() -> dict | None:
+    try:
+        return _word(data_path("heard.json").read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def _last() -> dict | None:

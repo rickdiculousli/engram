@@ -20,8 +20,9 @@ def test_the_copy_stops_at_the_first_failing_step_and_health_names_it(env, monke
     state = daily.run()
     assert not state["ok"] and state["failed_step"] == "archive on the box"
     assert any(c[-2:] == [str(daily.Path("~/area/store").expanduser()), "spare:.local/share/engram/mirror/area/"] for c in ran)
-    assert ran[-1][0] == "ssh"  # the backups aren't pulled after a failed archive
-    assert ran[-1][-1].endswith("; engram archive ingest --backup") and "git" not in ran[-1][-1]  # the box's own release
+    assert ran[-2][0] == "ssh"  # the backups aren't pulled after a failed archive
+    assert ran[-2][-1].endswith("; engram archive ingest --backup") and "git" not in ran[-2][-1]  # the box's own release
+    assert ran[-1][-1].endswith("; engram daily word")  # the boxes trade words whatever the copy did
     assert json.loads((env["data"] / "daily.json").read_text())["failed_step"] == "archive on the box"
     assert daily.status().startswith("daily copy to spare: last run ") and daily.status().endswith("FAILED at archive on the box")
 
@@ -40,7 +41,8 @@ def test_every_call_to_the_box_gives_up_on_a_dead_link(env, monkeypatch):
     (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\ncopy = [["~/area/store", "mirror/area/"]]\n')
     (env["data"] / "summaries").mkdir(parents=True)
     ran = []
-    monkeypatch.setattr(daily.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, b"", b""))
+    monkeypatch.setattr(daily.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(
+        cmd, 0, *(("", "") if kw.get("text") else (b"", b""))))
     assert daily.run()["ok"]
     summarize.load_session(env["tmp"] / "projects/-repo/s1.jsonl")  # a session cleaned up here, read from the mirror
 
@@ -68,7 +70,7 @@ def test_a_step_that_never_finishes_is_stopped_as_failed(env, monkeypatch):
     monkeypatch.setattr(daily.subprocess, "run", fake)
     state = daily.run()
     assert not state["ok"] and state["failed_step"] == "archive on the box"
-    assert waits and all(w == daily.STEP_TIMEOUT for w in waits)
+    assert waits[:-1] and all(w == daily.STEP_TIMEOUT for w in waits[:-1]) and waits[-1] == daily.WORD  # the trade's own
 
 
 @pytest.mark.fast
@@ -77,7 +79,8 @@ def test_a_step_that_cant_start_says_why_in_the_daily_log(env, monkeypatch, caps
     gone = env["tmp"] / "no-such-program"
     monkeypatch.setattr(daily, "steps", lambda: [("copy usage logs", [str(gone)])])
     assert daily.run()["failed_step"] == "copy usage logs"
-    assert capsys.readouterr().out == f"== copy usage logs\nFileNotFoundError: [Errno 2] No such file or directory: '{gone}'\n"
+    said = capsys.readouterr().out.splitlines()
+    assert said[:2] == ["== copy usage logs", f"FileNotFoundError: [Errno 2] No such file or directory: '{gone}'"]
 
 @pytest.mark.fast
 def test_a_run_after_an_older_engrams_file_keeps_when_the_copy_last_went_right(env, monkeypatch):
@@ -95,3 +98,30 @@ def test_a_run_after_an_older_engrams_file_keeps_when_the_copy_last_went_right(e
     f.write_text('{"started": "2026-')  # a file cut off partway
     assert daily.stalled() == "has never run" and not daily.run()["ok"]
     assert json.loads(f.read_text())["fails"] == 1 and [p.name for p in env["data"].glob(".daily*")] == []
+
+
+@pytest.mark.fast
+def test_the_box_keeps_only_a_word_that_reads_as_one_and_gives_its_own_back(env, monkeypatch, capsys):
+    import io
+    from engram import cli
+    said = {"box": "the-mac", "at": "2026-11-28T04:00:00-08:00", "bad": ["the hourly job hasn't run since 2026-11-27 22:00"]}
+    for text in ("not a word", json.dumps(said | {"bad": "x"}), json.dumps(said | {"at": "yesterday"}), json.dumps([said])):
+        monkeypatch.setattr("sys.stdin", io.StringIO(text))
+        cli.main(["daily", "word"])
+        mine = json.loads(capsys.readouterr().out)
+        assert set(mine) == {"box", "at", "bad"} and mine["bad"] == [] and daily.heard_status() is None
+    daily.answer(json.dumps(said))
+    at = datetime.fromisoformat(said["at"]).astimezone()
+    assert daily.heard() == [f"on the-mac, as it said on {at:%Y-%m-%d %H:%M}: the hourly job hasn't run since 2026-11-27 22:00"]
+    daily.answer(json.dumps(said | {"bad": []}))
+    assert daily.heard() == [] and daily.heard_status() == f"on the-mac, as it said on {at:%Y-%m-%d %H:%M}: all well"
+
+
+@pytest.mark.fast
+def test_the_boxs_word_is_read_past_what_its_login_prints_first(env, monkeypatch):
+    (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
+    said = {"box": "spare", "at": "2026-11-28T04:00:00-08:00", "bad": ["the hourly job hasn't run since 2026-11-27 22:00"]}
+    monkeypatch.setattr(daily, "steps", lambda: [])
+    monkeypatch.setattr(daily.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
+        cmd, 0, "Welcome to spare\n\n" + json.dumps(said) + "\n", ""))
+    assert daily.run()["ok"] and daily.heard()[0].endswith(": the hourly job hasn't run since 2026-11-27 22:00")

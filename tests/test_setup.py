@@ -579,3 +579,98 @@ def test_session_starts_putting_the_owners_check_in_at_once_leave_one_check_and_
     conf = json.loads(sp.read_text())
     assert {k: conf[k] for k in mine} == mine and [rest for _, rest in setup._checks(conf)] == [setup.ANYWHERE]
     assert [p.name for p in sp.parent.iterdir()] == ["settings.json"]
+
+
+# What fails on one box reaches a session on the other: the daily copy trades the boxes' words
+
+@pytest.fixture
+def spare(world, env, monkeypatch):
+    """The second box, `spare`, which this box's daily copy goes to: its own home, data folder and config, its engram
+    the one under test, reached by a fake ssh that runs each command there as its login shell would (with SSH_DOWN set,
+    it can't connect, as ssh can't)."""
+    from engram import daily
+    home, bin_ = world["tmp"] / "spare", world["tmp"] / "bin"
+    (home / ".local/bin").mkdir(parents=True)
+    launcher(home / ".local/bin", "engram", f'#!/bin/sh\nexec "{sys.executable}" -m engram.cli "$@"\n')
+    bin_.mkdir()
+    launcher(bin_, "ssh", '#!/bin/sh\nshift $(($# - 1))\n'  # ssh <options> <host> <command>
+             '[ -n "$SSH_DOWN" ] && { echo "ssh: connect to host spare: No route to host" >&2; exit 255; }\n'
+             'export HOME="$SPARE" ENGRAM_DATA="$SPARE/data" ENGRAM_CONFIG="$SPARE/config.toml" XDG_CONFIG_HOME="$SPARE/xdg"\n'
+             'cd "$HOME" && exec sh -c "$1"\n')
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("SPARE", str(home))
+    (home / "config.toml").write_text('owner = "Sam"\n')
+    cfg = world["tmp"] / "config.toml"
+    cfg.write_text('[daily]\nbox = "spare"\n' + cfg.read_text())
+    monkeypatch.setattr(daily, "steps", lambda: [])  # what's copied is test_daily's; here, only the words traded
+    return home
+
+
+def on_spare(home: Path):
+    """This process as the second box sees itself: its home, data folder, config, and its platform's jobs."""
+    m = pytest.MonkeyPatch()
+    for k, v in {"HOME": home, "ENGRAM_DATA": home / "data", "ENGRAM_CONFIG": home / "config.toml", "XDG_CONFIG_HOME": home / "xdg"}.items():
+        m.setenv(k, str(v))
+    m.setattr("engram.jobs.KIND", "launchd" if sys.platform == "darwin" else "systemd")
+    return m
+
+
+def spare_runs(home: Path, error: str | None):
+    """The second box's hourly runs: three that fail at `error`, or one clean."""
+    m = on_spare(home)
+    try:
+        if not setup.jobs_at():
+            setup.install(home / "agents", load=False)  # its hourly job, an hour ago
+            os.utime(setup.jobs.path(home / "agents", setup.LABEL), (time.time() - 3600,) * 2)
+        if error:
+            m.setattr(hourly.sessions, "ingest", lambda *a: (_ for _ in ()).throw(OSError(error)))
+        for _ in range(hourly.FAILS if error else 1):
+            err = hourly.run()["error"]
+            assert f"indexing sessions: OSError: {error}" in err if error else err is None
+    finally:
+        m.undo()
+
+
+def spare_session(home: Path) -> str:
+    """What a session on the second box hears from the check in its owner's settings, in a folder of no repo: run
+    there, whatever the link between the boxes."""
+    from engram import daily
+    (home / "code").mkdir(exist_ok=True)
+    payload = json.dumps({"cwd": str(home / "code"), "session_id": "s9"})
+    r = subprocess.run(["ssh", "spare", f"{daily.ON_BOX} capture check --anywhere --payload {shlex.quote(payload)}"],
+                       capture_output=True, text=True, timeout=120, env=os.environ | {"SSH_DOWN": ""})
+    assert r.returncode == 0, r.stderr[-500:]
+    return r.stdout
+
+
+def test_a_failing_job_on_either_box_is_one_line_at_a_session_start_on_the_other_once_the_daily_copy_has_run(world, env, spare, monkeypatch):
+    from engram import daily
+    import socket
+    another_area(world, env)  # this box's area no session here opens
+    os.utime(world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist", (LATER.timestamp() - 3600,) * 2)
+    monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "out of quota" if d == "inner" else None})
+    for _ in range(hourly.FAILS):
+        hourly.run(ask=fake([], []), now=LATER)
+    spare_runs(spare, "disk full")
+    monkeypatch.setenv("SSH_DOWN", "1")  # a copy that can't reach the box: each box hears only its own
+    assert daily.run()["ok"]
+    mine = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert "inner stopped: out of quota" in mine and "disk full" not in mine and "inner" not in spare_session(spare)
+    monkeypatch.delenv("SSH_DOWN")
+    assert daily.run()["ok"]
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith(mine.split(". `engram")[0] + f"; on {socket.gethostname()}, as it said on ")
+    assert "the hourly job's last 3 runs failed (indexing sessions: OSError: disk full" in line and "\n" not in line
+    there = spare_session(spare)
+    assert there.count("\n") == 1 and "disk full" in there
+    assert f"; on {socket.gethostname()}, as it said on " in there and "(summaries inner stopped: out of quota)" in there
+
+    monkeypatch.setenv("SSH_DOWN", "1")  # the relay can't say: the word held stays, as old as it is
+    assert daily.run()["ok"] and hourly.session_start(world["payload"]).split("\n\n")[0] == line
+    monkeypatch.delenv("SSH_DOWN")
+    spare_runs(spare, None)  # the second box's job runs clean again
+    assert daily.run()["ok"]
+    assert hourly.session_start(world["payload"]).split("\n\n")[0] == mine  # it said all is well
+    assert daily.heard_status().endswith(": all well")
+    monkeypatch.setenv("SSH_DOWN", "1")
+    assert daily.run()["ok"] and hourly.session_start(world["payload"]).split("\n\n")[0] == mine  # a silent box isn't a failing one

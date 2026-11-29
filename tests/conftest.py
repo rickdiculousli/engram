@@ -75,6 +75,8 @@ def no_model(tmp_path_factory, monkeypatch):
     (bin_ / "claude").write_text(f"#!/bin/sh\nprintf 'claude %.120s\\n' \"$*\" >> '{log}'\n"
                                  f"echo 'engram tests: {NO_MODEL}; fake the call' >&2\nexit 127\n")
     (bin_ / "claude").chmod(0o755)
+    (bin_ / "ssh").write_text("#!/bin/sh\necho 'engram tests: no real host; fake the second box' >&2\nexit 255\n")
+    (bin_ / "ssh").chmod(0o755)  # nor a real host, as ssh fails to reach one
     monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
     from engram import llm
     spawn, base = llm.spawn, tmp_path_factory.getbasetemp().resolve()

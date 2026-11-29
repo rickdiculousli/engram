@@ -169,7 +169,8 @@ def targets(s: dict, g: theory.Graph) -> tuple[list[str], list[str]]:
 
 def run(change: str, ask=None, dry_run: bool = False, limit: int | None = None, force: bool = False, confirm=None) -> dict:
     """Re-check one change; returns counts (and, for a dry run, the links it would file). Runs once per change; `force`
-    restarts one left running by a crash."""
+    restarts one left running by a crash. It takes the linking job's turn on the record (`lock`), so it and a sweep
+    never both read a link as unfiled and file it twice."""
     with theorychange.db() as c:
         row = c.execute("SELECT repo, summary, state, domain FROM change WHERE id = ?", (change,)).fetchone()
         if not row:
@@ -184,7 +185,7 @@ def run(change: str, ask=None, dry_run: bool = False, limit: int | None = None, 
         raise SystemExit(f"engram: {repo}'s pack has no `relink` words; its evidence isn't re-checked")
     ask = ask or _asker(words.get("relink_system", ""))
     try:
-        with llm.on(area=row[3] or ""):
+        with llm.on(area=row[3] or ""), lock(repo):
             return _run(change, repo, s, ask, dry_run, limit, confirm)
     except llm.Outage:  # no fault of the change's: queued again, the next hourly run reruns it
         if not dry_run:

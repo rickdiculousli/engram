@@ -130,6 +130,24 @@ def test_the_recheck_reads_every_record_files_checked_links_and_runs_once(rec):
     assert tc.notices(rec) == []  # shown once
 
 
+def test_a_recheck_waits_for_the_linking_job_running_on_the_same_record(rec):
+    """A structural change's re-check and the linking job take turns on one record, so they never both file one link."""
+    import threading
+    r = tc.apply(rec, INSERT, why="w")
+    asked = []
+
+    def ask(prompt):
+        asked.append(prompt)
+        return json.dumps({"links": []}), 0.0
+    with relink.lock(rec):
+        t = threading.Thread(target=relink.run, args=(r.change,), kwargs={"ask": ask})
+        t.start()
+        t.join(1.5)
+        assert t.is_alive() and not asked
+    t.join(30)
+    assert asked and not t.is_alive()
+
+
 def said(text, ts="2026-10-18T20:00:00Z"):
     return json.dumps({"type": "user", "timestamp": ts, "cwd": "/x", "message": {"role": "user", "content": text}})
 

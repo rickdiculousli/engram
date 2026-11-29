@@ -119,9 +119,9 @@ If the commit fails (a refusing pre-commit, say), the transaction's new files ar
 ## Pushing
 
 - **Normal case:** push after every commit.
-- **Rejected push:** fetch and rebase. Entry files can't conflict, because every one is a new path.
-- **A document conflicts:** stop. The rebase is left for the owner, and both the command output and `engram health` report it.
-- **A failed push** is recorded and retried hourly ([technical](technical.md#the-filer)).
+- **Rejected push:** fetch, rebase onto the upstream, and push once more. Entry files can't conflict, because every one is a new path. Never forced.
+- **The rebase can't apply** (a file both sides changed, links.jsonl and docs.jsonl included when each side appended to them, or an untracked file the upstream adds), or uncommitted changes would be in its way: the rebase is aborted or never started, so the repo is left as it was, and `engram health` says why in one line, the conflicting files first. Two sides that conflicted are rebased again only once one of them moves, so the owner's working tree isn't reset every hour.
+- **A failed push** is recorded and retried hourly, rebase included ([technical](technical.md#the-filer)).
 
 ## The pre-commit
 

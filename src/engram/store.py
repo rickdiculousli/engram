@@ -224,26 +224,78 @@ class Store:
         self.extra = []
 
     def push(self) -> bool:
-        """Push to the upstream; the outcome is recorded either way, so a failure shows until a later push succeeds.
-        A push that hasn't answered in PUSH_TIMEOUT seconds (a dead link) is killed and is a failed push, so it can't
-        hold the hourly job or the filer's lock."""
+        """Push to the upstream; the outcome is recorded either way, so a failure shows until a later push succeeds. A
+        push the upstream rejects, having moved on, is rebased onto it once and pushed again (never forced); a rebase
+        that can't apply is aborted, and uncommitted changes stop it before it starts. A git call that hasn't answered
+        in PUSH_TIMEOUT seconds (a dead link) is killed and is a failed push, so it can't hold the hourly job or the
+        filer's lock."""
+        err = self._push()
+        if err and "[rejected]" in err:
+            err = self._rebase() or self._push()
+        record_push(self.root, err is None, err)
+        return err is None
+
+    def _git(self, *a: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(self.root), *a], capture_output=True, text=True, timeout=PUSH_TIMEOUT)
+
+    def _push(self) -> str | None:
+        """None once pushed, else why not."""
         try:
-            r = subprocess.run(["git", "-C", str(self.root), "push", "-q"], capture_output=True, text=True, timeout=PUSH_TIMEOUT)
+            r = self._git("push", "-q")
         except subprocess.TimeoutExpired:
-            record_push(self.root, False, f"push timed out after {PUSH_TIMEOUT}s")
-            return False
-        record_push(self.root, r.returncode == 0, (r.stderr or r.stdout).strip()[:300] if r.returncode else None)
-        return r.returncode == 0
+            return f"push timed out after {PUSH_TIMEOUT}s"
+        return (r.stderr or r.stdout).strip()[:300] or f"git push exited {r.returncode}" if r.returncode else None
+
+    def _rebase(self) -> str | None:
+        """After a rejected push, this repo's commits rebased onto the upstream's: None once done, else why not. Two
+        sides that conflicted are tried again only once one of them has moved, so a conflict left for the owner doesn't
+        reset their working tree every hour."""
+        started = False
+        try:
+            if self._git("status", "--porcelain", "--untracked-files=no").stdout.strip():
+                return "push rejected, the upstream moved on: uncommitted changes stop the rebase onto it; commit them"
+            if (r := self._git("fetch", "-q")).returncode:
+                return f"push rejected, then the fetch failed: {(r.stderr or r.stdout).strip()[:200]}"
+            sides = " ".join(self._git("rev-parse", "HEAD", "@{u}").stdout.split())
+            if (last := rebase_tried(self.root)) and last[0] == sides:
+                return last[1]
+            started = True
+            if (r := self._git("rebase", "-q", "@{u}")).returncode == 0:
+                return None
+            why, conflict = self._failed(f"{r.stdout}\n{r.stderr}")
+            self._git("rebase", "--abort")
+            err = f"push rejected: {why}; the rebase was aborted, the repo left as it was"
+            if conflict:
+                record_rebase_tried(self.root, sides, err)
+            return err
+        except subprocess.TimeoutExpired:
+            if started:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self._git("rebase", "--abort")
+            return f"push rejected, then a git call timed out after {PUSH_TIMEOUT}s"
+
+    def _failed(self, out: str) -> tuple[str, bool]:
+        """Why the rebase stopped, its files first, and whether both sides changed them: the files that conflict, an
+        untracked one in the upstream's way, or git's own first error."""
+        if "untracked working tree files would be overwritten" in out:
+            names = [l.strip() for l in out.splitlines() if l.startswith("\t")]
+            return f"untracked {', '.join(names) or 'files'} in the way of the upstream's", False
+        if names := [n for n in self._git("diff", "--name-only", "-z", "--diff-filter=U").stdout.split("\0") if n]:
+            return f"{', '.join(names)} conflict{'s' if len(names) == 1 else ''} with the upstream's", True
+        line = next((l.strip() for l in out.splitlines() if l.strip().startswith(("error:", "fatal:"))), out.strip())
+        return f"the rebase onto the upstream failed ({line[:160]})", False
 
 
 PUSH_TIMEOUT = 120  # seconds; a push to a reachable hub takes a few
 PUSH = "CREATE TABLE IF NOT EXISTS push (root TEXT PRIMARY KEY, at TEXT, ok INTEGER, error TEXT, failed_since TEXT)"
+REBASE_TRIED = "CREATE TABLE IF NOT EXISTS rebase_tried (root TEXT PRIMARY KEY, sides TEXT, error TEXT)"
 
 
 def _push_db():
     import sqlite3
     c = sqlite3.connect(data_path("capture.sqlite"), timeout=30)
     c.execute(PUSH)
+    c.execute(REBASE_TRIED)
     return c
 
 
@@ -253,6 +305,17 @@ def record_push(root: Path, ok: bool, error: str | None = None):
         prev = c.execute("SELECT ok, failed_since FROM push WHERE root = ?", (str(root),)).fetchone()
         since = None if ok else (prev[1] if prev and not prev[0] and prev[1] else now)
         c.execute("INSERT OR REPLACE INTO push VALUES (?, ?, ?, ?, ?)", (str(root), now, int(ok), error, since))
+
+
+def rebase_tried(root: Path) -> tuple[str, str] | None:
+    """(the two sides, HEAD's commit and the upstream's, and the error) of the repo's last rebase that conflicted."""
+    with contextlib.closing(_push_db()) as c:
+        return c.execute("SELECT sides, error FROM rebase_tried WHERE root = ?", (str(root),)).fetchone()
+
+
+def record_rebase_tried(root: Path, sides: str, error: str):
+    with contextlib.closing(_push_db()) as c, c:
+        c.execute("INSERT OR REPLACE INTO rebase_tried VALUES (?, ?, ?)", (str(root), sides, error))
 
 
 def push_failure(root: Path) -> tuple[str, str] | None:

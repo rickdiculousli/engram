@@ -1,3 +1,4 @@
+import contextlib
 import json
 import re
 import subprocess
@@ -1087,3 +1088,150 @@ def test_a_transaction_sees_what_another_writer_added_since_its_store_last_read(
         with mine.transaction() as tx:
             tx.add(link, "")
     assert len(Store(repo).events(kind="link")) == 1
+
+
+@pytest.fixture
+def two_clones(tmp_path, env):
+    """A record that pushes, cloned twice from one hub: `mine` files through engram, `theirs` is another box."""
+    from engram import store
+    hub = tmp_path / "hub.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(hub))
+    make_repo(tmp_path / "seed", {".engram/engram.toml": '[domain]\nname = "medical"\nevents_dir = "events"\npush = true\n',
+                                  "notes.md": "# Notes\n"}, origin=str(hub))
+    git(tmp_path / "seed", "push", "-q", "-u", "origin", "main")
+    out = {}
+    for name in ("mine", "theirs"):
+        git(tmp_path, "clone", "-q", str(hub), name)
+        git(tmp_path / name, "config", "user.email", "t@example.com")
+        git(tmp_path / name, "config", "user.name", "t")
+        out[name] = tmp_path / name
+    def theirs(rel, text):
+        (out["theirs"] / rel).write_text(text)
+        git(out["theirs"], "commit", "-qam", "theirs")
+        git(out["theirs"], "push", "-q")
+    def file_one():
+        with Store(out["mine"]).transaction() as tx:
+            tx.add({"title": "x", "date": "2026-10-18", "kind": "observation", "about": ["story/knee"]}, "- x\n")
+    return {**out, "hub": hub, "theirs_commit": theirs, "file": file_one, "failure": lambda: store.push_failure(out["mine"])}
+
+
+def conflicting(w):
+    """Mine and theirs each change notes.md, mine unpushed; then a filing's push is rejected."""
+    (w["mine"] / "notes.md").write_text("# Notes\nmine\n")
+    git(w["mine"], "commit", "-qam", "mine")
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
+    w["file"]()
+    return w["failure"]()[1]
+
+
+def spy_git(monkeypatch, effect=None):
+    """Every git call the store makes, in order; `effect(self, args)` runs first and may raise or create files."""
+    calls, real = [], Store._git
+    def spied(self, *a):
+        calls.append(a)
+        if effect:
+            effect(self, a)
+        return real(self, *a)
+    monkeypatch.setattr(Store, "_git", spied)
+    return calls
+
+
+def test_a_rejected_push_rebases_onto_the_upstream_and_pushes(two_clones):
+    w = two_clones
+    w["theirs_commit"]("notes.md", "# Notes\nfrom the other box\n")
+    w["file"]()
+    assert w["failure"]() is None
+    assert git(w["hub"], "log", "--format=%s", "main").split("\n")[1] == "theirs"  # theirs kept, mine on top
+    assert (w["mine"] / "notes.md").read_text() == "# Notes\nfrom the other box\n"
+    assert git(w["mine"], "status", "--porcelain") == ""
+
+
+def test_a_rebase_that_cant_apply_leaves_the_repo_as_it_was_and_names_the_file(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    said = conflicting(w)
+    assert said.startswith("push rejected: notes.md conflicts with the upstream's") and "left as it was" in said
+    assert git(mine, "status", "--porcelain") == "" and (mine / "notes.md").read_text() == "# Notes\nmine\n"
+    assert not (mine / ".git/rebase-merge").exists() and not (mine / ".git/rebase-apply").exists()
+    assert git(mine, "log", "-1", "--format=%s") != "theirs" and git(mine, "rev-list", "--count", "@{u}..HEAD") == "2\n"
+
+
+def test_a_conflicting_file_is_named_as_it_is_spaces_and_accents_kept(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    for side, text in ((mine, "mine\n"), (w["theirs"], "theirs\n")):
+        (side / "café plan.md").write_text(text)
+        git(side, "add", "café plan.md")
+        git(side, "commit", "-qm", "plan")
+    git(w["theirs"], "push", "-q")
+    w["file"]()
+    assert "café plan.md conflicts with the upstream's" in w["failure"]()[1]
+
+
+def test_uncommitted_changes_stop_the_rebase_and_stay_as_they_were(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
+    (mine / ".engram/engram.toml").write_text((mine / ".engram/engram.toml").read_text() + "# a hand edit\n")
+    w["file"]()
+    assert "uncommitted" in w["failure"]()[1]
+    assert (mine / ".engram/engram.toml").read_text().endswith("# a hand edit\n")
+    assert git(mine, "status", "--porcelain") == " M .engram/engram.toml\n"
+    git(mine, "commit", "-qam", "the hand edit")  # once it's committed, the next push rebases and lands
+    assert Store(mine).push() and w["failure"]() is None
+
+
+def test_an_untracked_file_in_the_rebases_way_is_named_as_the_cause(two_clones):
+    w, mine = two_clones, two_clones["mine"]
+    (w["theirs"] / "plan.md").write_text("theirs\n")
+    git(w["theirs"], "add", "plan.md")
+    git(w["theirs"], "commit", "-qm", "theirs")
+    git(w["theirs"], "push", "-q")
+    (mine / "plan.md").write_text("mine, never added\n")
+    w["file"]()
+    why = w["failure"]()[1]
+    assert "untracked plan.md in the way" in why and "conflict" not in why and (mine / "plan.md").read_text() == "mine, never added\n"
+
+
+def test_two_sides_that_conflicted_are_rebased_again_only_once_one_moves(two_clones, monkeypatch):
+    w, mine = two_clones, two_clones["mine"]
+    first = conflicting(w)
+    calls = spy_git(monkeypatch)
+    assert not Store(mine).push() and w["failure"]()[1] == first  # the hourly retry: nothing moved
+    assert not [a for a in calls if a[0] == "rebase"]
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs, again\n")
+    assert not Store(mine).push()
+    assert [a for a in calls if a[0] == "rebase"]  # the upstream moved: tried again
+
+
+@pytest.mark.parametrize("call", ["status", "fetch", "rebase"])
+def test_a_git_call_that_times_out_is_a_failed_push_never_an_exception(two_clones, monkeypatch, call):
+    w = two_clones
+    def slow(self, a):
+        if a[0] == call:
+            raise subprocess.TimeoutExpired("git", 1)
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
+    spy_git(monkeypatch, slow)
+    w["file"]()  # the transaction's push: its commit has landed, so it must not raise
+    assert "timed out" in w["failure"]()[1]
+
+
+def session_start_line(mine, monkeypatch) -> str:
+    """The session-start line once the hourly job, its file written before, has retried the push and failed FAILS runs
+    in a row: each run's retry and its row, as `hourly.run` makes them."""
+    from datetime import timedelta
+    from engram import capture, hourly, setup
+    with contextlib.closing(capture.db()) as c, c:
+        c.execute("INSERT INTO repo VALUES (?, ?, ?, ?)", ("medical", str(mine), "{}", None))
+    monkeypatch.setattr(setup, "repair", lambda d: [])
+    monkeypatch.setattr(setup, "repair_jobs", lambda: [])
+    monkeypatch.setattr(setup, "job_written", lambda: capture._now() - timedelta(hours=hourly.FAILS + 1))
+    for _ in range(hourly.FAILS):
+        out = {"error": None}
+        hourly.retry_push(mine, out)
+        with contextlib.closing(capture.db()) as c, c:
+            c.execute("INSERT INTO run (at, ok, error) VALUES (?, ?, ?)",
+                      (capture._now().isoformat(timespec="seconds"), int(out["error"] is None), out["error"]))
+    return hourly.needs_fixing(hourly.failing())
+
+
+def test_the_session_start_line_names_the_file_that_conflicts(two_clones, monkeypatch):
+    conflicting(two_clones)
+    assert "notes.md conflicts with the upstream's" in session_start_line(two_clones["mine"], monkeypatch)

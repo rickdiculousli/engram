@@ -39,5 +39,5 @@ Each deletion lands in the same phase as its replacement, and only after a check
 | Claude Code changes its session format | prefix-hash checks; re-ingest as a new version; parse failures counted |
 | Ingested text carries instructions | results returned as quoted data; hits treated as leads |
 | One area's content surfaces in another project | one index file per domain; classification; scope by repo identity |
-| A remote diverges | fetch and rebase; a document conflict stops for the owner |
+| A remote diverges | fetch and rebase; a conflict is aborted, the repo left as it was, and health says why |
 | Eval runs write real data | sandbox mode |

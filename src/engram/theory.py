@@ -17,11 +17,10 @@ apart from its status, and `needs_note` (one is added only from a session that h
 suggested (`by: claude-suggestion`, its words in `quote`) is shown as the guide's wherever it's printed (`who`)."""
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from engram import config, frontmatter
-from engram.paths import record_conf
 from engram.store import Store
 
 SUGGESTION = "claude-suggestion"  # who a guide's suggestion is by, as an entry the guide's words hold is
@@ -43,20 +42,10 @@ class Thing:
     quote: str = ""  # a suggestion's: the guide's words
 
 
-@dataclass
-class Kind:
-    """One of a record's own theory kinds: where its things live, and for a change made gradually, the stages it
-    moves through and whether one must come from a session's note."""
-    folder: str
-    stages: list[str] = field(default_factory=list)
-    needs_note: bool = False
-
-
-def kinds(repo: Path) -> dict[str, Kind]:
-    """The record's own theory kinds, from `[theory.kinds.<kind>]`; none, the theory is the built-in one."""
-    conf = (record_conf(repo).get("theory") or {}).get("kinds") or {}
-    return {k: Kind(str(v["folder"]).strip("/"), [str(x) for x in v.get("stages") or []], bool(v.get("needs_note")))
-            for k, v in conf.items() if isinstance(v, dict) and v.get("folder")}
+def kinds(repo: Path) -> dict[str, config.TheoryKind]:
+    """The record's own theory kinds, from `[theory.kinds.<kind>]`, each folder without its slashes; none, the theory
+    is the built-in one."""
+    return {k: replace(v, folder=v.folder.strip("/")) for k, v in config.record(repo).theory.kinds.items()}
 
 
 @dataclass
@@ -94,7 +83,7 @@ class Graph:
     edges: list[Edge]
     status: dict[str, tuple[str, str, str]]  # thing -> (status, date, event id)
     retired: list[Retired] = field(default_factory=list)
-    kinds: dict[str, Kind] = field(default_factory=dict)  # the record's own kinds
+    kinds: dict[str, config.TheoryKind] = field(default_factory=dict)  # the record's own kinds
     stage: dict[str, tuple[str, str, str]] = field(default_factory=dict)  # thing -> (stage, date, event id), apart from status
     word: dict[str, dict] = field(default_factory=dict)  # thing -> the front matter of the event its status is from
 

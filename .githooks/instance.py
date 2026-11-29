@@ -17,16 +17,16 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True).stdout
 
 
-raw = config.raw()
+owner = config.get().owner
 doms = {n: d for n, d in config.load().items() if n != config.GENERAL}
 home = str(Path.home())
 fixed = {home, home.replace("/", "-")} | {r for d in doms.values() for r in d.remotes}
-for n, d in doms.items():
-    if d.repo:
-        fixed |= {str(d.repo), raw["domains"][n]["repo"]}
+for d in doms.values():
+    if d.repo:  # as the config may write it, too: under ~
+        fixed |= {str(d.repo), str(d.repo).replace(home, "~", 1)}
 found = git("grep", "--cached", "-n", "-I", "-F", *(a for f in sorted(fixed) for a in ("-e", f)), "--", *PUBLIC).splitlines()
-if raw.get("owner"):
-    found += git("grep", "--cached", "-n", "-I", "-i", "-w", "-e", raw["owner"], "--", *PUBLIC).splitlines()
+if owner:
+    found += git("grep", "--cached", "-n", "-I", "-i", "-w", "-e", owner, "--", *PUBLIC).splitlines()
 if doms:
     found += git("grep", "--cached", "-n", "-I", "-i", "-w", *(a for n in doms for a in ("-e", n)), "--", "src").splitlines()
 if found:

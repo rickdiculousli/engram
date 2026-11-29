@@ -65,8 +65,8 @@ def _today() -> str:
 
 
 def _config(st: Store) -> tuple[list[str], list[str]]:
-    conf = st.config.get("links", {}).get("theory", {})
-    return list(conf.get("rels") or []), list(conf.get("weights") or theory.STRENGTHS)
+    conf = st.config.links.theory
+    return list(conf.rels), list(conf.weights or theory.STRENGTHS)
 
 
 def plan(g: theory.Graph, ops: list[dict], rels: list[str], strengths: list[str], why: str = "") -> tuple[theory.Graph, list[tuple], dict]:
@@ -221,7 +221,7 @@ def apply(repo: Path, ops: list[dict], by: str = "with-claude", why: str = "", s
     res.drawn = {l: h.draw(l) for l in loops}
     if dry_run:
         return res
-    dom = st.config.get("domain", {}).get("name", "")
+    dom = st.config.domain.name
     base = {"date": day, "reported": day, "by": by, "domain": dom, "source": source or f"theory revision, {day}",
             "author": "engram-theory"}
     words = f"\n- {config.owner()}: “{' '.join(said.split())}”" if said.strip() else ""

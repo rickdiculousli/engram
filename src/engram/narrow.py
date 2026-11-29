@@ -81,7 +81,7 @@ def _pass(domain: str, root: Path, ask, dry_run: bool, out: dict):
         since, before = c.execute("SELECT mark, counts FROM narrow WHERE domain = ?", (domain,)).fetchone() or (None, "{}")
     if since and subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", since, head], capture_output=True).returncode:
         since, out["reset"] = None, 1
-    whole = st.config.get("timeline", {}).get("whole", [])
+    whole = st.config.timeline.whole
     new = [f for f in (git("diff", "-z", "--name-only", "-M", "--diff-filter=A", since, head).split("\0") if since else [])
            if f and any(fnmatchcase(f, w) for w in whole)]
     docs = dated(domain, new) if new else {}
@@ -115,7 +115,7 @@ def _pass(domain: str, root: Path, ask, dry_run: bool, out: dict):
     if dry_run:
         return
     if sure:
-        evs, dom = {e.id: e for e in st.events()}, st.config.get("domain", {}).get("name", "")
+        evs, dom = {e.id: e for e in st.events()}, st.config.domain.name
         with st.transaction(message=commitmsg.message("narrow", n=len(sure))) as tx:
             for i, (day, f) in sure.items():
                 e = evs[i]

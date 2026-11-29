@@ -6,12 +6,10 @@ nearly the same thing; a statement links to every belief it expresses by the rec
 by the theory link `under`. The trail is a walk of those links: nothing else is stored for it."""
 import json
 import re
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from engram import commitmsg, config, frontmatter, llm, relink, theory, verbatim
-from engram.paths import record_conf
 from engram.store import Event, Store
 
 SHOWN = 3  # of each belief, the filer is shown this many of his statements, the latest
@@ -19,27 +17,16 @@ CONTEXT = 400  # characters of the guide's message a trail row shows, its end, w
 LOOSE = "true"  # a link's `loose`, as the store keeps a flag
 
 
-@dataclass(frozen=True)
-class Settings:
-    kind: str  # the entry kind a stated belief is saved as
-    belief: str  # the theory kind a statement links to
-    rel: str  # the moment link kind it links by
-    under: str  # the theory link that puts a belief under a broader one
-
-
-def settings(repo: Path | None) -> Settings | None:
-    """The record's `[beliefs]`, or None: a record that names no `kind` saves as before."""
-    conf = (record_conf(repo).get("beliefs") or {}) if repo else {}
-    if not conf.get("kind"):
-        return None
-    return Settings(str(conf["kind"]), str(conf.get("belief") or ""), str(conf.get("rel") or ""), str(conf.get("under") or ""))
+def settings(repo: Path | None) -> config.Beliefs | None:
+    """The record's `[beliefs]`, or None: a record without it saves as before."""
+    return config.record(repo).beliefs
 
 
 def _slug(name: str) -> str:
     return "-".join(re.findall(r"[a-z0-9]+", name.lower().replace("'", ""))[:8])
 
 
-def linked(st: Store, s: Settings) -> dict[str, list[Event]]:
+def linked(st: Store, s: config.Beliefs) -> dict[str, list[Event]]:
     """statement id -> its links to beliefs."""
     family, out = relink.kinds(st.root).family, {}
     for e in st.events(kind="link"):
@@ -48,11 +35,11 @@ def linked(st: Store, s: Settings) -> dict[str, list[Event]]:
     return out
 
 
-def broader(g: theory.Graph, s: Settings, thing: str) -> list[str]:
+def broader(g: theory.Graph, s: config.Beliefs, thing: str) -> list[str]:
     return [e.b for e in g.edges if e.rel == s.under and e.a == thing]
 
 
-def below(g: theory.Graph, s: Settings, thing: str) -> list[str]:
+def below(g: theory.Graph, s: config.Beliefs, thing: str) -> list[str]:
     """The thing and every belief under it, at any depth, each once: a belief can sit under more than one."""
     out, todo = [thing], [thing]
     while todo:
@@ -68,7 +55,7 @@ def said(e: Event) -> str:
     return str(e.fm.get("said") or "")
 
 
-def his(g: theory.Graph, s: Settings, thing: str) -> bool:
+def his(g: theory.Graph, s: config.Beliefs, thing: str) -> bool:
     """A belief of his: one he named, or a guide's suggestion he has adopted. One still the guide's is the guide's idea
     of him, not a group of his statements."""
     t = g.things.get(thing)
@@ -78,7 +65,7 @@ def his(g: theory.Graph, s: Settings, thing: str) -> bool:
 SAID = 200  # characters of each statement the filer is shown
 
 
-def named(g: theory.Graph, s: Settings, b: str, over: list[str] | None = None) -> str:
+def named(g: theory.Graph, s: config.Beliefs, b: str, over: list[str] | None = None) -> str:
     """A belief as shown beside another: its name and id, whose it is when it's the guide's, and each `under` the guide
     suggested from it (to the beliefs in `over`, else to any)."""
     w = theory.who(g, b)
@@ -86,7 +73,7 @@ def named(g: theory.Graph, s: Settings, b: str, over: list[str] | None = None) -
     return f"{g.label(b)} [{b}]" + (f" ({w})" if w else "") + "".join(f" (put under {g.label(x)} by {theory.SUGGESTED})" for x in by)
 
 
-def block(st: Store, g: theory.Graph, s: Settings) -> str:
+def block(st: Store, g: theory.Graph, s: config.Beliefs) -> str:
     """Each belief of his as the filer is shown it, to decide by meaning: its id and name, whose it is when it was the
     guide's, what it sits under, and a few of his statements linked to it."""
     stmts = {e.id: e for e in st.events(kind=s.kind)}
@@ -110,7 +97,7 @@ def block(st: Store, g: theory.Graph, s: Settings) -> str:
     return "\n".join(out) or "none yet"
 
 
-def check(fact: dict, g: theory.Graph, s: Settings, quote: str, day: str, root: Path,
+def check(fact: dict, g: theory.Graph, s: config.Beliefs, quote: str, day: str, root: Path,
           made: list) -> tuple[list[tuple[str, bool]], list[str]]:
     """The beliefs a stated belief links to, each (id, loose), and why any given is refused. Every one it names is kept,
     however many: each a belief the theory holds (or one this filing made), that the record's `rel` may point at. A new
@@ -152,7 +139,7 @@ def check(fact: dict, g: theory.Graph, s: Settings, quote: str, day: str, root: 
     return list({t: (t, l) for t, l in out}.values()), whys
 
 
-def links(eid: str, fm: dict, beliefs: list[tuple[str, bool]], s: Settings, root: Path, by: str = "claude",
+def links(eid: str, fm: dict, beliefs: list[tuple[str, bool]], s: config.Beliefs, root: Path, by: str = "claude",
           author: str = "engram-capture") -> list[tuple[dict, str]]:
     """A statement's links to the beliefs it expresses, as the store writes them: Claude's placement, never his claim."""
     family, label = relink.kinds(root).family, relink.kinds(root).rels[s.rel].label
@@ -289,7 +276,7 @@ def regroup(domain: str, root: Path, ask=None, dry_run: bool = False) -> dict:
         res["added"].append(f"{a} {s.under} {b}")
     if dry_run or not (files or writes):
         return res
-    dom = st.config.get("domain", {}).get("name", "")
+    dom = st.config.domain.name
     with st.transaction(message=commitmsg.message("regroup", n=len(res["added"]))) as tx:
         for where, text in files:
             (root / where).parent.mkdir(parents=True, exist_ok=True)

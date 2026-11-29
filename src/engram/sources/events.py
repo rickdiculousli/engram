@@ -16,10 +16,6 @@ SOURCE = "events"
 SKIP = ("link",)
 
 
-def enabled(conf: dict) -> bool:
-    return bool((conf.get("index") or {}).get("events"))
-
-
 def heading(e) -> str:
     """The entry's heading as written; an entry filed since migration gets the log template's form, both ends when it
     has two."""

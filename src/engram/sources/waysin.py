@@ -11,7 +11,7 @@ import json
 import re
 from fnmatch import fnmatchcase
 
-from engram import threads
+from engram import config, threads
 from engram.config import Domain
 
 SCHEMA = """
@@ -25,15 +25,15 @@ LINKED = ("note", "tag", "thread")  # a vault's, and a thread the filer made: th
 FORMS = {"topical", "oral", "cream", "ointment", "solution", "drops", "spray", "gel", "foam", "shampoo", "tablet", "capsule"}
 
 
-def recurring(conf: dict) -> tuple[str, str] | None:
+def recurring(conf: config.Record) -> tuple[str, str] | None:
     """Where a record keeps its recurring symptoms, from `[ways.symptom] pages` ("complaints/*#Occurrences"): the
     folder of their pages and the section listing each one's occurrences; None when it keeps none."""
-    pat = next(iter((conf.get("ways") or {}).get("symptom", {}).get("pages", [])), "")
+    pat = next(iter(conf.ways.symptom.pages), "")
     folder, _, section = pat.partition("/*")
     return (folder, section.removeprefix(".md").lstrip("#")) if folder and section else None
 
 
-def page(conf: dict, slug: str) -> str:
+def page(conf: config.Record, slug: str) -> str:
     """A recurring symptom's occurrences section, by its slug."""
     folder, section = recurring(conf) or ("", "")
     return f"{folder}/{slug}.md#{section}"
@@ -60,10 +60,10 @@ def entity_phrases(entity: str, whole: bool = False) -> list[str]:
     return _phrases(brand, generic.split(",")[0], first)
 
 
-def _keys(d: Domain, conf: dict, docs: list[tuple]) -> dict[tuple[str, str], dict]:
+def _keys(d: Domain, conf: config.Record, docs: list[tuple]) -> dict[tuple[str, str], dict]:
     """(kind, key) -> {phrases, refs}: what names each way in, and the records it lights before mentions."""
     from engram import pack
-    repo, ways, out = d.repo, conf.get("ways") or {}, {}
+    repo, ways, out = d.repo, conf.ways, {}
     refs = [r for r, *_ in docs]
     whole = pack.load(d.name).current.whole_names
     called = lambda entity: entity.strip().lower() if whole else entity.partition("(")[0].strip().lower()
@@ -74,54 +74,54 @@ def _keys(d: Domain, conf: dict, docs: list[tuple]) -> dict[tuple[str, str], dic
         w["roles"] += [p for p in roles if p not in w["roles"] and p not in w["phrases"]]
         w["refs"] |= set(lit)
 
-    for pid, p in (conf.get("people") or {}).items():
-        aliases = {a.lower() for a in p.get("aliases", [])}
-        add("person", pid, _phrases(*p.get("say", [])),
+    for pid, p in conf.people.items():
+        aliases = {a.lower() for a in p.aliases}
+        add("person", pid, _phrases(*p.say),
             [r for r, _, author in docs if (author.split(":", 1)[1] if ":" in author else author).lower() in aliases],
-            _phrases(*p.get("roles", [])))
-    if t := ways.get("treatment"):
-        for f in t.get("lists", []):
-            for n, line in enumerate((repo / f).read_text().splitlines() if (repo / f).exists() else [], 1):
-                if line.strip():
-                    entity = json.loads(line).get("entity", "")
-                    add("treatment", called(entity), entity_phrases(entity, whole), [f"{f}:{n}"])
-        if t.get("entities"):  # entries naming a medication (a med-change's entity), once log pages are gone
-            from engram.store import Store
-            for e in Store(repo).events(kind=t["entities"]):
-                entity = str(e.fm.get("entity", ""))
-                if entity:
-                    add("treatment", called(entity), entity_phrases(entity, whole), [e.id])
-        if t.get("series_about"):  # a treatment series: every entry about it
-            from engram.store import Store
-            for e in Store(repo).events():
-                for a in e.about:
-                    if a.startswith("series/") and not a.split("/", 1)[1].startswith("_") and a != "series/meds" and e.kind != "link":
-                        name = a.split("/", 1)[1].replace("-", " ")
-                        add("treatment", name, _phrases(name), [e.id])
-        for pat in t.get("series_docs", []):  # a treatment's own document
-            for r in refs:
-                if fnmatchcase(r, pat):
-                    stem = r.split("#", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                    add("treatment", stem.replace("-", " "), _phrases(stem.replace("-", " ")), [r])
-        for pat in t.get("series", []):
-            for r in refs:
-                if fnmatchcase(r, pat) and not r.rsplit("/", 1)[-1].startswith("_"):
-                    stem = r.split("#", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                    add("treatment", stem.replace("-", " "), _phrases(stem.replace("-", " ")), [r])
-    for pat in (ways.get("theory") or {}).get("threads", []):  # a loop or condition by its name: its own file
+            _phrases(*p.roles))
+    t = ways.treatment
+    for f in t.lists:
+        for n, line in enumerate((repo / f).read_text().splitlines() if (repo / f).exists() else [], 1):
+            if line.strip():
+                entity = json.loads(line).get("entity", "")
+                add("treatment", called(entity), entity_phrases(entity, whole), [f"{f}:{n}"])
+    if t.entities:  # entries naming a medication (a med-change's entity), once log pages are gone
+        from engram.store import Store
+        for e in Store(repo).events(kind=t.entities):
+            entity = str(e.fm.get("entity", ""))
+            if entity:
+                add("treatment", called(entity), entity_phrases(entity, whole), [e.id])
+    if t.series_about:  # a treatment series: every entry about it
+        from engram.store import Store
+        for e in Store(repo).events():
+            for a in e.about:
+                if a.startswith("series/") and not a.split("/", 1)[1].startswith("_") and a != "series/meds" and e.kind != "link":
+                    name = a.split("/", 1)[1].replace("-", " ")
+                    add("treatment", name, _phrases(name), [e.id])
+    for pat in t.series_docs:  # a treatment's own document
+        for r in refs:
+            if fnmatchcase(r, pat):
+                stem = r.split("#", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                add("treatment", stem.replace("-", " "), _phrases(stem.replace("-", " ")), [r])
+    for pat in t.series:
+        for r in refs:
+            if fnmatchcase(r, pat) and not r.rsplit("/", 1)[-1].startswith("_"):
+                stem = r.split("#", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                add("treatment", stem.replace("-", " "), _phrases(stem.replace("-", " ")), [r])
+    for pat in ways.theory.threads if ways.theory else ():  # a loop or condition by its name: its own file
         from engram import frontmatter
         for f in sorted(repo.glob(pat + ".md")) if repo else []:
             fm, _ = frontmatter.split(f.read_text())
             if fm and fm.get("id"):
                 rel = f.relative_to(repo).as_posix()
                 add("theory", fm["id"], _phrases(*[str(s) for s in fm.get("say") or []]), [r for r in refs if r.split("#", 1)[0] == rel])
-    for pat in (ways.get("test") or {}).get("files", []):
+    for pat in ways.test.files:
         for r in refs:
             if fnmatchcase(r.split("#", 1)[0], pat):
                 stem = r.split("#", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
                 name = re.sub(r"[-_]?\d{4}(-\d\d)?(-\d\d)?.*$", "", stem).replace("-", " ").replace("_", " ")
                 add("test", name, _phrases(name), [r])
-    for pat in (ways.get("symptom") or {}).get("pages", []):
+    for pat in ways.symptom.pages:
         for r in refs:
             if fnmatchcase(r, pat):
                 slug = r.split("#", 1)[0].rsplit("/", 1)[-1].removesuffix(".md")
@@ -129,7 +129,7 @@ def _keys(d: Domain, conf: dict, docs: list[tuple]) -> dict[tuple[str, str], dic
     return out
 
 
-def sync(idx, d: Domain, conf: dict, more: list = ()) -> int:
+def sync(idx, d: Domain, conf: config.Record, more: list = ()) -> int:
     """Rebuild the ways in: their phrases, and every record each lights, mentions included. `more` are the ways a pack's
     readers open (engram.pack.Way)."""
     db = idx.db
@@ -147,7 +147,7 @@ def sync(idx, d: Domain, conf: dict, more: list = ()) -> int:
             k = keys.setdefault(("thread", t), {"phrases": [], "refs": set(), "roles": []})
             k["phrases"] += [p for p in dict.fromkeys(" ".join(x.lower().split()) for x in said) if p not in k["phrases"]]
             k["refs"] |= {r for (r,) in db.execute("SELECT ref FROM on_story WHERE story = ?", (t,))}
-    if (conf.get("ways") or {}).get("theory"):  # a discovery file (evidence/D03-cervicogenic-eye.md) and what bears on it
+    if conf.ways.theory:  # a discovery file (evidence/D03-cervicogenic-eye.md) and what bears on it
         for (to,) in db.execute("SELECT DISTINCT to_ref FROM link WHERE family = 'evidence' AND rel IN ('strengthens', 'weakens')"):
             if m := re.match(r".*/(D\d+)-([\w-]+)\.md$", to.split("#", 1)[0]):
                 w = keys.setdefault(("theory", m.group(1)), {"phrases": _phrases(m.group(1), m.group(2).replace("-", " ")), "refs": set(), "roles": []})

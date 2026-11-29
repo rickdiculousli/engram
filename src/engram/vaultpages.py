@@ -28,8 +28,8 @@ def folder(d: config.Domain) -> tuple[Path | None, str | None]:
     the vault's root, holding nothing but engram's pages, is used; anything else is refused and nothing is written."""
     if not d.show_in:
         return None, None
-    if not (vault.is_vault(d.repo) and d.summaries):
-        return None, "show_in is read only on a vault whose summaries are on (summaries = true)"
+    if not vault.is_vault(d.repo):
+        return None, "show_in is read only on a vault"
     rel = Path(d.show_in)
     if rel.is_absolute() or not rel.parts or any(p == ".." or p.startswith(".") for p in rel.parts):
         return None, f"show_in = {d.show_in!r} isn't a folder in the vault: one relative path, nothing hidden"

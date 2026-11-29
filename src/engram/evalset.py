@@ -257,7 +257,7 @@ def run_replay(qs: list[dict], domain: str, prior: Path, lens: str | None = None
     Each query keeps the lens Claude gave it, unless `lens` names one for every query, is `none`, or is `auto`: the
     lens whose `kinds` lists the question's kind. A hit's surroundings count, as in answer mode."""
     prior_rows = {r["id"]: r for r in json.loads(prior.read_text())["rows"] if not r.get("error")}
-    by_kind = {k: name for name, l in search.lenses(domain).items() for k in l.get("kinds", [])}
+    by_kind = {k: name for name, l in search.lenses(domain).items() for k in l.kinds}
     out = []
     for q in qs:
         r = prior_rows.get(q["id"], {})
@@ -420,10 +420,10 @@ def lens_lines(domain: str) -> str:
     ls = search.lenses(domain)
     if not ls:
         return ""
-    default = search.repo_conf(domain).get("weights", {}).get("about")
+    default = search.repo_conf(domain).weights.about
     return ("\nA search can add `--lens <name>`, which puts one kind of record first" + (f"; without one, {default}" if default else "")
             + ". Pick the lens that fits what that search looks for:\n"
-            + "\n".join(f"- `{name}`, for {l.get('for', '')}: {l.get('about', '')}" for name, l in ls.items()) + "\n")
+            + "\n".join(f"- `{name}`, for {l.for_}: {l.about}" for name, l in ls.items()) + "\n")
 
 
 def timeline_lines(domain: str) -> str:

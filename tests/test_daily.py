@@ -29,5 +29,5 @@ def test_the_copy_stops_at_the_first_failing_step_and_health_names_it(env, monke
 def test_the_copy_carries_where_moved_records_lived_and_never_deletes(env):
     (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
     (env["data"] / "moved").mkdir(parents=True)
-    cmd = dict(daily.steps(daily.settings()))["copy moved records"]
+    cmd = dict(daily.steps())["copy moved records"]
     assert cmd == ["rsync", "-a", str(env["data"] / "moved"), "spare:.local/share/engram/"]

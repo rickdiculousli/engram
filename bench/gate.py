@@ -57,7 +57,7 @@ def _gate() -> Path:
 @functools.cache
 def _area() -> str:
     """The area gated, read once: a run then swaps the config for the gate's own."""
-    return str(_config.raw().get("review", {}).get("gate") or "")
+    return _config.get().review.gate
 
 
 def sha(x) -> str:
@@ -250,7 +250,7 @@ def freeze(pack: str):
     if subprocess.run(["pgrep", "-f", "capture run"], capture_output=True).stdout.strip():
         sys.exit("the hourly job is running; freeze when it's done")
     _gate().mkdir(parents=True, exist_ok=True)
-    sets = list(_config.raw().get("review", {}).get("gate_sets") or [f"{_area()}.toml"])
+    sets = list(_config.get().review.gate_sets or [f"{_area()}.toml"])
     clone = _gate() / config.load()[_area()].repo.name
     subprocess.run(["git", "clone", "-q", str(config.load()[_area()].repo), str(clone)], check=True)
     subprocess.run(["git", "-C", str(clone), "remote", "remove", "origin"], check=True)  # this clone can't push

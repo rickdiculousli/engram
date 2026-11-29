@@ -326,7 +326,7 @@ def test_a_lens_weighs_records_by_kind(repo, env, capsys):
                                       'for = "how it went"\n[lenses.milestones.weights]\nday-to-day = 0.1\n"node:story" = 2.0\n'
                                       '"by:clinician" = 3.0\n"file:logs/*" = 0.5\n')
     env["set_repo"]("medical", repo)
-    w = search.lenses("medical")["milestones"]["weights"]
+    w = search.lenses("medical")["milestones"].weights
     f = search.lens_factor
     assert f({"ref": "logs/a.md#x", "node": "symptom", "milestone": 0}, w) == 0.1 * 0.5
     assert f({"ref": "stories/a.md#x", "node": "story", "milestone": 1}, w) == 2.0
@@ -376,8 +376,8 @@ def test_a_timeline_is_a_storys_records_in_time_order_cleaned_for_reading(repo, 
     assert {r["ref"] for s in usage.searches("medical", "tl-test") for r in s["results"]} == {r["ref"] for r in rows}
     (repo / ".engram/engram.toml").write_text((repo / ".engram/engram.toml").read_text() + '[people.a]\nname = "Dr. A"\naliases = ["Dr. A (PT)"]\n')
     assert timeline.chain("medical", "ankle")[1][0]["who"] == "Dr. A"  # on the people list: one name everywhere
-    from engram import labels
-    assert labels.who("clinician:Dr. A (sports medicine)", labels.people({"people": {"a": {"name": "Dr. A", "say": ["Dr. A"]}}})) == "Dr. A"
+    from engram import config, labels
+    assert labels.who("clinician:Dr. A (sports medicine)", labels.people(config.Record(people={"a": config.Person(name="Dr. A", say=("Dr. A",))}))) == "Dr. A"
     header, merged = timeline.chain("medical", [], "soreness after the first session")  # free text picks the story
     assert header["chain"] == "ankle" and "picked from" in header
     lane = [r for r in merged if r["on"] == "ankle"]

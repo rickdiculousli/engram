@@ -330,7 +330,7 @@ def care_team(repo: Path, today: date | None = None) -> list[tuple[str, str]]:
     try:
         from engram.index import open_index
         from engram.paths import index_path
-        idx = open_index(index_path(str(st.config.get("domain", {}).get("name", ""))), readonly=True)
+        idx = open_index(index_path(st.config.domain.name), readonly=True)
         if idx:
             for by, day in idx.db.execute("SELECT author, max(date_key) FROM doc WHERE author LIKE ? GROUP BY author", (f"{team}:%",)):
                 seen(by, day)
@@ -356,12 +356,11 @@ def own_theory(repo: Path, today: date) -> list[str]:
     entry of his on it) for `[suggestions] quiet_days`, counted from when it was made; moments linked to it and the
     guide saying it again don't count. `engram theory` prints them all. None for a record without such kinds."""
     from engram import theory
-    from engram.paths import record_conf
     if not theory.kinds(repo):
         return []
     g = theory.load(repo)
-    quiet = (record_conf(repo).get("suggestions") or {}).get("quiet_days")
-    cut = (today - timedelta(days=int(quiet))).isoformat() if quiet else ""
+    quiet = config.record(repo).suggestions.quiet_days
+    cut = (today - timedelta(days=quiet)).isoformat() if quiet else ""
     me, last = config.owner_id(), {}
     for e in Store(repo).events() if cut else []:
         if e.kind != "link" and str(e.fm.get("by", "")) == me and _day(e):

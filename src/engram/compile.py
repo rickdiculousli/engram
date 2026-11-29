@@ -47,7 +47,7 @@ class Item:
 
 def posts(st: store.Store) -> dict[str, str]:
     """Each folder of posts and what its posts are (`[wiki] posts`: "drafts/" = "draft")."""
-    return dict((st.config.get("wiki") or {}).get("posts") or {})
+    return dict(st.config.wiki.posts)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -200,7 +200,7 @@ def book(root: Path) -> Book:
         elif f.startswith(wiki.SOURCES + "/"):
             sources[name] = wiki.parse_source(name, at_head(root, f) or "")
     return Book(Path(root), its, concepts, sources, titles(its), files,
-                list((st.config.get("wiki") or {}).get("pillars") or []))
+                list(st.config.wiki.pillars))
 
 
 # what the model is shown

@@ -67,7 +67,7 @@ An area whose knowledge needs ingesting (the owner hands things over rather than
   - `wiki/concepts/<Name>.md`, a page per concept: properties `aliases`, `tags` (`concept` and its pillar) and `pillar`; a `> [!summary]` callout on what the concept means in the owner's thinking; then, empty ones left out, "What the sources say" (each source's words in a `> [!quote]` callout titled by its page, then its position in one short sentence), "The case against" (each steelman a `> [!warning]` callout, from a source with its words or Claude's own, ending `Answered: “<quote>” (<link>)` or `Unanswered.`), "In your writing" (each draft or post that uses it, with a line on how, then the owner's sparks on it, verbatim) and "Related".
   - `wiki/sources/<Title>.md`, a page per source: properties `by`, `url`, `kind`, `date`, `tags`; its summary; "Key quotes"; "Concepts", every concept it bears on; "Sparks it set off".
   - `index.md`, the concepts by pillar, and `open.md`, what's open; both written by code from the other pages.
-- **`[wiki]`** in `engram.toml` holds `posts`, `pillars` (the index's sections, one per concept) and `plain`, the folders published as they are, where the pre-commit refuses wiki syntax.
+- **`[wiki]`** in `engram.toml` says which folders hold posts, the index's sections and the folders kept plain ([config](config.md)).
 
 ## `.engram/engram.toml` (one per record repo)
 
@@ -91,7 +91,7 @@ weights = ["high", "medium", "low", "open"]
 rels = ["strengthens", "weakens", "supersedes"]
 ```
 
-A record may add its own theory kinds (`[theory.kinds.<kind>]`: `folder`, `stages`, `needs_note`) and say how long a guide's suggestion he never mentions stays in the picture a chat starts with (`[suggestions] quiet_days`) ([technical](technical.md#the-theorys-own-kinds-and-the-guides-suggestions)). The same file holds the index's settings (`[index]`, `[weights]`, `[lenses.*]`, `[ways.*]`, `[people.*]`, `[asks.*]`, `[synonyms]`, `[folders]`, `[timeline]`, `[nodes]`, `[review]`; see [search](search.md)), and what the last rewiring settled ([shape](shape.md#rewiring-a-repo)): `[rewire]` with the jobs it answers (`at`, the id of the names and quotes in `.engram/README.md`'s Jobs section), its kinds of ask (`[[rewire.asks]]`: `kind`, `axis`, `piece`, `jobs`, `turns`) and each copy's one home (`[rewire.homes]`, a folder or file and why), and `[departures]`, each canon anchor the repo departs from with its reason. A compiled area adds `[wiki]` ([above](#sources-sparks-and-the-wiki)). `[refine] paused` stops the weekly pass in the repo. `[notes]` and `[sessions] pause` turn on session notes ([technical](technical.md#notes)), `[threads] create` the kinds of thread the filer may start, `[app] kind` the kind a row typed in the owner's own app is saved as. `[beliefs]` keeps what the owner says about himself as a trail (`kind`, `belief`, `rel`, `under`; [technical](technical.md#stated-beliefs)). `[sessions]` sets the record's first day (`start`) and the chats that aren't record (`exclude`, by id) ([search](search.md#session-classification)). `examples/notes/.engram/engram.toml` is the smallest working one.
+The same file holds the record's theory kinds, its index and search settings, its rewiring and what it switches on (notes, stated beliefs, threads the filer may start, the app's rows, the value review). [Config](config.md) lists every key and what each switch needs; a key it doesn't list is an error.
 
 ## The library
 

@@ -113,7 +113,7 @@ def _record(domain: str, derived: bool) -> str:
         docs, vlinks, vways, vstats = vault.read(d.repo, docs, vault.Reading(vault.load_map(domain)[0])) if is_vault else (docs, [], [], None)
         out = f"{domain}: {sections.SOURCE} {idx.sync_source(sections.SOURCE, docs)}"
         conf = search.repo_conf(domain)
-        if events.enabled(conf):  # a record without rendered log pages: its entries straight from their events
+        if conf.index.events:  # a record without rendered log pages: its entries straight from their events
             out += f"; entries {idx.sync_source(events.SOURCE, events.docs_for(d))['rows']}"
             from engram import now
             if why := pack.problem(domain):  # the picture as last indexed stays until the pack loads again

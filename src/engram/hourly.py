@@ -26,7 +26,7 @@ from pathlib import Path
 
 from engram import capture, config, daily, ingest, llm, narrow, notes, pack, recsum, refine, relink, review, setup, store, summarize, vaultpages
 from engram import now as now_mod
-from engram.paths import data_path, record_conf
+from engram.paths import data_path
 from engram.sources import sessions, vault
 
 IDLE = timedelta(hours=1)  # a session is filed once its last message is this old
@@ -78,7 +78,16 @@ def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime |
         if not got:
             out["skipped"] = True
             return out
-        if why := config.paused():  # an ok run that writes nothing to a record, so nothing reads it as stalled
+        try:  # a config engram can't use stops the run before anything is read or spent, and is its error
+            config.get()
+        except config.ConfigError as e:
+            _error(out, str(e))
+            if not dry_run:
+                with contextlib.closing(capture.db()) as c, c:
+                    c.execute("INSERT INTO run (at, ok, sessions, filed, dropped, error) VALUES (?, ?, ?, ?, ?, ?)",
+                              (capture._now().isoformat(timespec="seconds"), 0, 0, 0, 0, out["error"]))
+            return out
+        if why := config.get().jobs.paused:  # an ok run that writes nothing to a record, so nothing reads it as stalled
             out["paused"] = why
             for d, dom in config.load().items():  # what searches don't rebuild themselves stays current
                 if dom.repo and dom.repo.exists():
@@ -116,6 +125,12 @@ def _step(out: dict, what: str, stage: str, call):
 def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
     with contextlib.closing(capture.db()) as c:
         repos = {d: Path(r) for d, r in c.execute("SELECT domain, root FROM repo")}
+    for d, root in list(repos.items()):  # a repo whose engram.toml can't be used is skipped, the rest run
+        try:
+            config.record(root)
+        except config.ConfigError as e:
+            _error(out, str(e))
+            del repos[d]
     summed = set()  # the domains whose summaries went through this run
     try:
         _calls(out, repos, summed, ask, dry_run, summaries, now)
@@ -238,7 +253,7 @@ def unpushed(root: Path) -> tuple[int, list[str]]:
 def retry_push(root: Path, out: dict):
     """The hourly retry: a repo that pushes and whose last push failed, or that is ahead of its upstream, is pushed."""
     st = store.Store(root)
-    if not st.config.get("domain", {}).get("push") or os.environ.get("ENGRAM_SANDBOX"):
+    if not st.config.domain.push or os.environ.get("ENGRAM_SANDBOX"):
         return
     if store.push_failure(root) or unpushed(root)[0]:
         if not st.push():
@@ -294,6 +309,16 @@ HOOK_BUDGET = 9_000  # Claude Code shows a SessionStart hook's output whole only
 MORE = "… `engram now` for the rest"
 
 
+def broken(e: config.ConfigError) -> str:
+    """The line a session starts with when a config file can't be used: until it's fixed, engram files nothing from it
+    and its searches stop at the same error."""
+    try:
+        who = config.owner()
+    except config.ConfigError:  # the box's own config is the one broken
+        who = "the owner"
+    return f"engram can't use its config, so nothing is filed or searched through it until that's fixed: {e}. Fix it, and tell {who} in one line."
+
+
 def fit(picture: str, room: int) -> str:
     """The picture whole if it fits in `room` characters, else cut from its end at a line, ending with MORE."""
     if len(picture) <= room:
@@ -310,7 +335,7 @@ def last_chat(root: Path, current: str) -> Path | None:
     if not sessions.ROOT.is_dir():
         return None
     name = re.compile(rf"-{re.escape(sessions._dashed(root.name))}(-|$)")
-    skip = [current, *map(str, sessions._kept(root).get("exclude", []))]
+    skip = [current, *config.record(root).sessions.exclude]
     chats = [p for d in sessions.ROOT.iterdir() if d.is_dir() and name.search(d.name) for p in d.glob("*.jsonl")
              if p.stem != current and not any(x and p.stem.startswith(x) for x in skip)]
     p = max(chats, key=lambda p: p.stat().st_mtime_ns, default=None)
@@ -343,9 +368,15 @@ def vault_start(payload: dict) -> str:
     unless the session starts in a vault whose summaries are on, where a missing or stale hourly job is put back, with
     one line only when that fails."""
     cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR")
-    if not cwd or not any(d.summaries and vault.is_vault(d.repo) and Path(cwd).resolve().is_relative_to(d.repo.resolve())
-                          for d in config.load().values()):
-        return ""
+    try:
+        if not cwd or not any(d.summaries and vault.is_vault(d.repo) and Path(cwd).resolve().is_relative_to(d.repo.resolve())
+                              for d in config.load().values()):
+            return ""
+    except config.ConfigError as e:  # nothing of engram's runs on this box until it's fixed; a record says so itself
+        with contextlib.suppress(config.ConfigError):
+            if capture.repo_of(cwd):
+                return ""
+        return broken(e)
     why = setup.heal()
     return (f"engram's hourly job isn't running, so this vault's sessions aren't remembered ({why}): run "
             f"`engram capture status` and tell {config.owner()} in one line.") if why else ""
@@ -355,10 +386,16 @@ def session_start(payload: dict) -> str:
     """The SessionStart hook: check the install and repair it, saying one line only if something couldn't be fixed;
     then, where setup's Bash window is in place, that engram's output fits it whole; then, for a record whose entries
     are read straight from events, where things stand (`engram now`); then, for the agent, any weekly-refinement file
-    that won't parse (`engram refine surface`). Only the picture is cut, to what HOOK_BUDGET leaves it."""
-    found = capture.repo_of(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR"))
-    if not found:
-        return ""
+    that won't parse (`engram refine surface`). Only the picture is cut, to what HOOK_BUDGET leaves it. A config engram
+    can't use is the one line instead."""
+    try:
+        found = capture.repo_of(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR"))
+        if not found:
+            return ""
+        config.get()
+        config.record(found[1])
+    except config.ConfigError as e:
+        return broken(e)
     bad = problems(found[0])
     if why := pack.problem(found[0]):
         bad.append(f"its pack didn't load, so nothing is filed: {why}")
@@ -370,7 +407,7 @@ def session_start(payload: dict) -> str:
     with contextlib.suppress(Exception):  # where the last session stopped is a help too, never a block
         out += last_session(found[1], str(payload.get("session_id") or ""))
     picture, after = "", []
-    if (record_conf(found[1]).get("index") or {}).get("events"):
+    if config.record(found[1]).index.events:
         with contextlib.suppress(Exception):  # the picture is a help; a broken record mustn't block the session
             picture = now_mod.text(found[1], mark_shown=True)
     with contextlib.suppress(Exception):

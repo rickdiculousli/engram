@@ -17,27 +17,23 @@ KEEP = 7  # backups kept here
 STALE = timedelta(days=2)  # a copy older than this has stopped running
 
 
-def settings() -> dict:
-    """`[daily]` in the config: `box`, the ssh host that keeps the mirror and archive; `copy`, pairs of a local folder and
-    where under its data folder it lands."""
-    return {"copy": [], **config.raw().get("daily", {})}
-
-
-def box() -> str | None:
-    return settings().get("box")
+def box() -> str:
+    """The second box (`[daily] box`): the ssh host that keeps the mirror and archive; empty, there's none."""
+    return config.get().daily.box
 
 
 def _stamp() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def steps(s: dict) -> list[tuple[str, list[str]]]:
+def steps() -> list[tuple[str, list[str]]]:
     """Each step's name and command, in order."""
     from engram import setup
-    host, data = s["box"], data_dir()
+    s, data = config.get().daily, data_dir()
+    host = s.box
     rsync = ["rsync", "-a", "--exclude", "*.lock", "--exclude", "*.log"]
     out = [("index sessions", [*setup.engram_cmd(), "ingest", "--source", "sessions"])]
-    out += [(f"copy {src}", [*rsync, str(Path(src).expanduser()), f"{host}:{REMOTE}{dest}"]) for src, dest in s["copy"]]
+    out += [(f"copy {src}", [*rsync, str(Path(src).expanduser()), f"{host}:{REMOTE}{dest}"]) for src, dest in s.copy]
     out += [("mirror sessions", ["rsync", "-a", f"{Path.home()}/.claude/projects/", f"{host}:{SESSIONS}"]),
             ("copy usage logs", ["rsync", "-a", *map(str, sorted(data.glob("usage-*.sqlite"))), f"{host}:{REMOTE}usage-copies/"])]
     out += [(f"copy {what}", ["rsync", "-a", str(data_path(d)), f"{host}:{REMOTE}"])
@@ -52,11 +48,11 @@ def steps(s: dict) -> list[tuple[str, list[str]]]:
 
 def run() -> dict:
     """Every step in turn, stopping at the first that fails; the outcome is written for `engram health`."""
-    s, started = settings(), _stamp()
-    if not s.get("box"):
+    started = _stamp()
+    if not box():
         raise SystemExit("engram daily: no second box; set `[daily] box` in engram's config")
     state = {"started": started, "ok": True}
-    for name, cmd in steps(s):
+    for name, cmd in steps():
         print(f"== {name}", flush=True)
         if subprocess.run(cmd).returncode:
             state |= {"ok": False, "failed_step": name}

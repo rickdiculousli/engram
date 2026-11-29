@@ -122,5 +122,5 @@ def test_a_misspelt_zone_is_refused_rather_than_read_as_utc(env, server):
     server("UTC")
     box = env["tmp"] / "xdg/engram/config.toml"
     box.write_text(box.read_text() + 'zone = "America/Los_Angels"\n')
-    with pytest.raises(SystemExit, match="America/Los_Angels"):
+    with pytest.raises(config.ConfigError, match="America/Los_Angels"):
         config.use_zone()

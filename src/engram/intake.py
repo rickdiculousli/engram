@@ -89,7 +89,7 @@ def add(st: store.Store, kind: str, text: str, title: str = "", by: str = "", ur
     today = date.today().isoformat()
     first = next((l.strip() for l in text.splitlines() if l.strip()), "")
     fm = {"title": title or first[:120] or Path(file).name, "date": today, "author": "claude",
-          "domain": st.config.get("domain", {}).get("name", "")}
+          "domain": st.config.domain.name}
     if kind == "spark":
         fm.update(kind="spark", by=config.owner_id(), sparked_by=sparked_by)
     else:

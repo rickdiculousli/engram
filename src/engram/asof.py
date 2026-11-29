@@ -11,7 +11,8 @@ import re
 import subprocess
 from pathlib import Path
 
-from engram.paths import data_path, record_conf
+from engram import config
+from engram.paths import data_path
 from engram.sources.sections import md_sections
 
 LINE = re.compile(r"^(?P<file>[^#]+\.jsonl):(?P<n>\d+)$")
@@ -57,7 +58,7 @@ def section(repo: Path, rel: str, heading: str, when: str) -> tuple[str, str] | 
 
 
 def _domain(repo: Path) -> str:
-    return record_conf(repo).get("domain", {}).get("name", "")
+    return config.record(repo).domain.name
 
 
 def moved(repo: Path) -> dict[str, list[str]]:

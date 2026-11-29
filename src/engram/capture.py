@@ -51,7 +51,7 @@ from pathlib import Path
 from engram import beliefs, commitmsg, config, dates, fix, frontmatter, llm, notes, pack, periods, recsum, store, summarize, threads, units, verbatim
 from engram import now as now_mod
 from engram import theory as theory_mod
-from engram.paths import data_path, record_conf, record_toml
+from engram.paths import data_path, record_toml
 from engram.sources import sessions, waysin
 
 MAX_CHARS = 600_000  # a session longer than this is read from a little before where it was filed up to
@@ -93,7 +93,7 @@ def repo_of(path: str | Path | None) -> tuple[str, Path] | None:
     p = Path(path).resolve()
     for d in [p, *p.parents]:
         if record_toml(d).exists():
-            name = record_conf(d).get("domain", {}).get("name")
+            name = config.record(d).domain.name
             return (name, d) if name else None
     return None
 
@@ -777,8 +777,8 @@ def theory_shape(st: store.Store, words: str, suggest: str = ""):
     g = theory.load(st.root)
     if not g.things and not (suggest and g.kinds):  # an empty theory still takes the guide's first suggestions
         return None
-    conf = st.config.get("links", {}).get("theory", {})
-    rels, strengths = list(conf.get("rels") or []), list(conf.get("weights") or STRENGTHS)
+    conf = st.config.links.theory
+    rels, strengths = list(conf.rels), list(conf.weights or STRENGTHS)
     lines = ["id\tkind\tstatus\tname"]
     for t in g.things.values():
         line = f"{t.id}\t{t.kind}\t{g.status.get(t.id, ('none',))[0] or 'none'}\t{t.title}"
@@ -1363,7 +1363,7 @@ def correction_target(fact: dict, st: store.Store) -> str | None:
     """The entry a fact says it corrects, when that's an entry of the record, not yet corrected, and the record
     allows the link."""
     target = units.norm(str(fact.get("corrects") or ""))
-    rels = st.config.get("links", {}).get("evidence", {}).get("rels")
+    rels = st.config.links.rels("evidence")
     if not target or rels and "supersedes" not in rels or target in units.corrected(st):
         return None
     return target if any(e.id == target and e.kind != "link" for e in st.events()) else None
@@ -1500,7 +1500,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
     when = {x.line: sessions._local_date(x.ts) or _now().date().isoformat() for x in s.exchanges}
     stands, marks = standing(st), landmarks(st)
     stories, complaints = placement_shape(st)
-    rels = list(st.config.get("links", {}).get("timeline", {}).get("rels") or [])
+    rels = list(st.config.links.rels("timeline"))
     hits: list[str] = []
     record = record_context(domain, st, later, when, stands, p.prompts.get("record", ""), hits)
     if tt:
@@ -1712,7 +1712,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
         msg = commitmsg.message("note", n=len(entries), session=path.stem[:8]) if note else \
             commitmsg.message("facts", n=len(entries), session=path.stem[:8])
         with st.transaction(message=msg) as tx:
-            dom = st.config.get("domain", {}).get("name", "")
+            dom = st.config.domain.name
             for where, text in ([(note["path"], note["text"])] if note else []) + files:  # never over an existing file
                 (root / where).parent.mkdir(parents=True, exist_ok=True)
                 with (root / where).open("x") as f:
@@ -1857,7 +1857,7 @@ def renew(domain: str, root: Path, path: Path, upto: int, ask=None, dry_run: boo
         return res
     if out:
         with st.transaction(message=commitmsg.message("renewals", n=len(out), session=path.stem[:8])) as tx:
-            dom = st.config.get("domain", {}).get("name", "")
+            dom = st.config.domain.name
             for fm, body in out:
                 tx.add({**fm, "domain": dom}, body)
     res["renewed"] = len(out)
@@ -1889,7 +1889,7 @@ def app_rows(domain: str, root: Path) -> int:
                         "about": [s.strip() for s in d.stories.split(",") if s.strip()], "by": me, "source": source,
                         "author": "engram-capture", "said": said, **({"supersedes": last[source].id} if last.get(source) else {})})
     if new:
-        dom = st.config.get("domain", {}).get("name", "")
+        dom = st.config.domain.name
         with st.transaction(message=commitmsg.message("rows", n=len(new))) as tx:
             for fm in new:
                 eid = tx.add({**fm, "domain": dom}, f"- {config.owner()}: “{fm['said']}”\n").id

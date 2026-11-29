@@ -203,6 +203,7 @@ uv run engram search "when did the basil bolt" --domain notes
 
 **Running it:**
 - [operations](docs/operations.md): where things live, the jobs, the archive, releases, health
+- [config](docs/config.md): every key of engram's config and of a repo's `engram.toml`, and what each switch needs
 - [summaries](docs/summaries.md): who-said-what rules, session and record summaries
 
 **Why, and how it's measured:**

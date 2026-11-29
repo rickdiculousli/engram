@@ -277,12 +277,12 @@ def test_a_session_question_cannot_find_its_own_session(medical, monkeypatch):
 
 @pytest.mark.fast
 def test_synonyms_expand_one_way_and_skip_words_the_question_uses():
-    conf = {"synonyms": {"weight": 0.5, "same": {"pt": ["physical therapy"]},
-                         "words": {"restart": ["renew", "resume"], "stop": ["quit", "drop"]}}}
+    conf = config.Record(synonyms=config.Synonyms(weight=0.5, same={"pt": ("physical therapy",)},
+                                                  words={"restart": ("renew", "resume"), "stop": ("quit", "drop")}))
     assert search.synonyms(conf, "when did i restart pt") == [('"physical therapy"', 1.0), ('"renew" OR "resume"', 0.5)]
     assert search.synonyms(conf, "which drops am i on") == []  # one way: "drops" never reads as "stop"
     assert search.synonyms(conf, "when was it stopped, or did i quit") == [('"drop"', 0.5)]  # -ed allowed; quit already asked
-    assert search.synonyms({}, "restart") == []
+    assert search.synonyms(config.Record(), "restart") == []
 
 
 @pytest.mark.fast

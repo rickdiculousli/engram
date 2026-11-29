@@ -1,6 +1,5 @@
 """Where engram keeps its data and config on this box, and where a record repo keeps its own settings."""
 import os
-import tomllib
 from pathlib import Path
 
 DIR = ".engram"  # everything engram keeps in a repo: its pack, settings, page, specs and git hooks
@@ -101,9 +100,3 @@ def usage_path(domain: str) -> Path:
 def record_toml(repo: Path) -> Path:
     """A record repo's engram.toml, in its working tree (not the pinned pack: `engram exclude` writes it)."""
     return Path(repo).expanduser() / RECORD_TOML
-
-
-def record_conf(repo: Path) -> dict:
-    """The record's engram.toml as a table; {} when it has none."""
-    f = record_toml(repo)
-    return tomllib.loads(f.read_text()) if f.exists() else {}

@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from engram import commitmsg, config, docreg, frontmatter, llm, notes, pack, recsum, theory, theorychange
-from engram.paths import data_path, record_conf
+from engram.paths import data_path
 from engram.store import Store
 from engram.now import RENEWAL
 
@@ -74,17 +74,14 @@ def kinds(repo: Path | None) -> Kinds:
     """The record's link kinds (`[links.moment]`, each rel a table: `label`, `means`, `to`, `owner_words`), else
     strengthens and weakens on loops and Discoveries. A kind with no `to` points at any target; the job reads against
     every theory kind a kind names, or with none named, the loops and the record's own theory kinds."""
-    conf_ = record_conf(repo) if repo else {}
-    conf = (conf_.get("links") or {}).get("moment") or {}
-    rels = conf.get("rels")
-    if not isinstance(rels, dict) or not rels:
+    rec = config.record(repo)
+    if not (m := rec.links.moment):
         return EVIDENCE
-    out = {str(k): Rel(str(k), str(v.get("label") or k), frozenset(str(x) for x in v["to"]) if "to" in v else None,
-                       str(v.get("means") or ""), bool(v.get("owner_words"))) for k, v in rels.items() if isinstance(v, dict)}
+    out = {k: Rel(k, v.label or k, frozenset(v.to) if v.to is not None else None, v.means, v.owner_words)
+           for k, v in m.rels.items()}
     named = frozenset(t for r in out.values() for t in r.to or ())
-    return Kinds("moment", out, named or frozenset({"loop", *((conf_.get("theory") or {}).get("kinds") or {})}),
-                 frozenset(str(x) for x in conf.get("skip_by") or ()), frozenset(str(x) for x in conf.get("skip_kinds") or ()),
-                 bool(conf.get("hourly")))
+    return Kinds("moment", out, named or frozenset({"loop", *rec.theory.kinds}), frozenset(m.skip_by),
+                 frozenset(m.skip_kinds), m.hourly)
 
 def _asker(system: str, effort: str = "low"):
     """The re-check's model call, with the pack's `relink_system` words."""
@@ -356,7 +353,7 @@ def _file(st: Store, g: theory.Graph, reg, links: list[dict], message: str, sour
     """Files the links in the record's family, by=claude, in one transaction: Claude's placement, never the owner's
     claim."""
     day = datetime.now().astimezone().date().isoformat()
-    dom = st.config.get("domain", {}).get("name", "")
+    dom = st.config.domain.name
     with st.transaction(message=message) as tx:
         for ln in links:
             note = ln["why"] + (f" (moved off the retired step {ln['moved_from']})" if ln["moved_from"] else "") + \
@@ -400,7 +397,7 @@ def _targets(g: theory.Graph, reg, kinds_: Kinds = EVIDENCE):
 
 def _dropped(st: Store) -> Path:
     """Links dropped on re-reading, each with the version of its target it was dropped against."""
-    return data_path("sweep") / f"{st.config.get('domain', {}).get('name', 'domain')}.dropped.json"
+    return data_path("sweep") / f"{st.config.domain.name or 'domain'}.dropped.json"
 
 
 def _refused(st: Store, repo: Path, g: theory.Graph, reg, kinds_: Kinds = EVIDENCE) -> set:
@@ -474,7 +471,7 @@ SWEEP_BUDGET, SWEEP_EFFORT = 30_000, "medium"  # the read's batches and effort: 
 def _progress(st: Store, dry_run: bool) -> Path:
     """The sweep's progress for a record: each record read, at which text, and the links still to confirm or file. A
     dry run keeps its own, so dry runs chain without touching a real one's."""
-    return data_path("sweep") / f"{st.config.get('domain', {}).get('name', 'domain')}{'.dry' if dry_run else ''}.json"
+    return data_path("sweep") / f"{st.config.domain.name or 'domain'}{'.dry' if dry_run else ''}.json"
 
 
 def sweep(repo: Path, ask=None, confirm=None, dry_run: bool = False, limit: int | None = None, cap: float = SWEEP_CAP,
@@ -503,7 +500,7 @@ def sweep(repo: Path, ask=None, confirm=None, dry_run: bool = False, limit: int 
 @contextlib.contextmanager
 def lock(repo: Path):
     """The linking job's turn on a record: a run waits for one already running on it."""
-    path = data_path("sweep") / f"{Store(repo).config.get('domain', {}).get('name', 'domain')}.lock"
+    path = data_path("sweep") / f"{Store(repo).config.domain.name or 'domain'}.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
@@ -637,7 +634,7 @@ HOURLY_WAIT = timedelta(days=1)  # after a run that stopped at its cap, the hour
 
 
 def _stopped_at(st: Store) -> Path:
-    return data_path("sweep") / f"{st.config.get('domain', {}).get('name', 'domain')}.stopped"
+    return data_path("sweep") / f"{st.config.domain.name or 'domain'}.stopped"
 
 
 def hourly(repo: Path, ask=None, now: datetime | None = None) -> dict | None:

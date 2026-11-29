@@ -12,7 +12,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from engram import config, frontmatter, verbatim
-from engram.paths import record_conf
 
 GUIDE = "the guide"
 NOT_SAID = "not said"
@@ -30,34 +29,30 @@ class Settings:
     words: str  # the pack's `note` words
 
 
-def _conf(root: Path | None) -> dict:
-    conf = (record_conf(root).get("notes") or {}) if root else {}
-    return conf if conf.get("folder") and conf.get("sections") else {}
-
-
 def folder(root: Path | None) -> str:
     """The repo's notes folder, or "" when it keeps none."""
-    return str(_conf(root).get("folder", "")).strip("/")
+    n = config.record(root).notes
+    return n.folder.strip("/") if n else ""
 
 
 def stopping(root: Path | None) -> str:
     """The section a chat starts with (`[notes] stopped`), or "" when the repo keeps no notes."""
-    return str(_conf(root).get("stopped") or "")
+    n = config.record(root).notes
+    return n.stopped if n else ""
 
 
 def settings(root: Path, words: str) -> Settings | None:
-    """The repo's note settings, or None: notes need a folder, sections and the pack's `note` words."""
-    conf = _conf(root)
-    if not conf or not words:
+    """The repo's note settings, or None: notes need `[notes]` and the pack's `note` words."""
+    n = config.record(root).notes
+    if not n or not words:
         return None
-    secs = tuple((str(s["name"]), frozenset(s.get("by") or ())) for s in conf["sections"] if isinstance(s, dict) and s.get("name"))
-    return Settings(str(conf["folder"]).strip("/"), secs, int(conf.get("line_words") or 40), str(conf.get("stopped") or ""), words)
+    return Settings(n.folder.strip("/"), tuple((s.name, frozenset(s.by)) for s in n.sections), n.line_words, n.stopped, words)
 
 
 def pause(root: Path | None) -> timedelta | None:
     """`[sessions] pause`: the silence that ends a session, and how long a chat waits before it's saved."""
-    minutes = ((record_conf(root).get("sessions") or {}) if root else {}).get("pause")
-    return timedelta(minutes=float(minutes)) if minutes else None
+    minutes = config.record(root).sessions.pause
+    return timedelta(minutes=minutes) if minutes else None
 
 
 @dataclass
@@ -93,8 +88,7 @@ def parts(s, gap: timedelta) -> list[Part]:
 
 def read(root: Path | None) -> list[dict]:
     """The repo's notes, oldest first: each its front matter, path in the repo and body."""
-    conf = _conf(root)
-    base = Path(root) / conf["folder"] if conf else None
+    base = Path(root) / folder(root) if folder(root) else None
     out = []
     for p in sorted(base.rglob("*.md")) if base and base.exists() else []:
         fm, body = frontmatter.split(p.read_text())

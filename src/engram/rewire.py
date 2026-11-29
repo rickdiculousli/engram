@@ -23,7 +23,7 @@ THIN_MESSAGES, THIN_DAYS = 40, 14  # fewer, or a shorter span, and the interview
 def roots() -> list[Path]:
     """Every folder of Claude Code sessions this box keeps: `[sessions] roots` in config (a mirror among them), else
     Claude Code's own."""
-    return [Path(r).expanduser() for r in config.raw().get("sessions", {}).get("roots", [])] or [sessions.ROOT]
+    return list(config.get().sessions.roots) or [sessions.ROOT]
 
 
 def _when(t: str) -> datetime:
@@ -386,29 +386,31 @@ def check(repo: Path, run: Path, canon: Path = CANON) -> dict:
         for q in quotes:
             if words is not None and not said_anywhere(q, words, before, everywhere):
                 problems.append(f"job '{job}': \"{q}\" isn't in the owner's messages word for word (briefs don't count)")
+    if not record_toml(repo).exists():
+        return {"ok": False, "problems": problems + [f"there's no {RECORD_TOML}"], "drift": []}
     try:
-        toml = tomllib.loads(record_toml(repo).read_text())
-    except (OSError, tomllib.TOMLDecodeError) as e:
-        return {"ok": False, "problems": problems + [f"{RECORD_TOML} doesn't load: {e}"], "drift": []}
+        conf = config.parse_record(record_toml(repo).read_text(), RECORD_TOML)
+    except config.ConfigError as e:
+        return {"ok": False, "problems": problems + [str(e)], "drift": []}
     if (repo / pack.DIR / "__init__.py").exists():
         try:
             pack.load_dir("rewire_check", repo / pack.DIR)
         except Exception as e:  # any failure to import is the pack's
             problems.append(f"{pack.DIR}/ doesn't load as a pack: {e}")
     canon_anchors = anchors(canon)
-    rw = toml.get("rewire") or {}
+    rw = conf.rewire
     served = set()
-    for ask in rw.get("asks") or []:
-        name = ask.get("kind", "?")
-        if ask.get("axis") not in AXES:
-            problems.append(f"kind of ask '{name}': axis '{ask.get('axis')}' is none of {sorted(AXES)}")
-        if anchor_key(str(ask.get("piece", ""))) not in canon_anchors:
-            problems.append(f"kind of ask '{name}': piece '{ask.get('piece')}' is no anchor in the canon")
-        cited = [t for t in ask.get("turns") or [] if words is not None and found(t, words)]
+    for ask in rw.asks if rw else ():
+        name = ask.kind or "?"
+        if ask.axis not in AXES:
+            problems.append(f"kind of ask '{name}': axis '{ask.axis}' is none of {sorted(AXES)}")
+        if anchor_key(ask.piece) not in canon_anchors:
+            problems.append(f"kind of ask '{name}': piece '{ask.piece}' is no anchor in the canon")
+        cited = [t for t in ask.turns if words is not None and found(t, words)]
         if len(set(cited)) < ASK_TURNS:
             problems.append(f"kind of ask '{name}' cites {len(set(cited))} of the owner's messages word for word, "
                             f"not {ASK_TURNS}")
-        for j in ask.get("jobs") or []:
+        for j in ask.jobs:
             if anchor_key(j) not in jobs:
                 problems.append(f"kind of ask '{name}' serves '{j}', which {JOBS} doesn't name")
             served.add(anchor_key(j))
@@ -419,15 +421,15 @@ def check(repo: Path, run: Path, canon: Path = CANON) -> dict:
     except ValueError as e:
         problems.append(str(e))
         copies = []
-    unhomed = _unhomed(copies, rw.get("homes") or {}, lambda h: (repo / h).is_file())
+    unhomed = _unhomed(copies, rw.homes if rw else {}, lambda h: (repo / h).is_file())
     for g in unhomed[:10]:
         problems.append(f"copy {g['name']} {g['date']} in {len(g['files'])} files has no home in [rewire.homes]")
     if len(unhomed) > 10:
         problems.append(f"... and {len(unhomed) - 10} more copies with no home")
-    for anchor, why in (toml.get("departures") or {}).items():
+    for anchor, why in conf.departures.items():
         if anchor_key(anchor) not in canon_anchors:
             problems.append(f"departure '{anchor}' names no anchor in the canon")
-        quotes = [a or b for a, b in QUOTE.findall(str(why))]
+        quotes = [a or b for a, b in QUOTE.findall(why)]
         if not any(found(q, _flat(jobs_text)) or (words is not None and said_anywhere(q, words, before, everywhere)) for q in quotes):
             problems.append(f"departure '{anchor}' quotes no job, failure or message of the owner's")
     return {"ok": not problems, "problems": problems, "drift": _say(_signs(rw, jobs_raw, unhomed))}
@@ -445,7 +447,7 @@ def _unhomed(copies: list[dict], homes: dict, is_file) -> list[dict]:
     return [g for g in copies if not any(f == h or f.startswith(h) for f in g["files"] for h in hs)]
 
 
-def _signs(rw: dict, jobs: bytes | None, unhomed: list[dict]) -> dict:
+def _signs(rw: config.Rewire | None, jobs: bytes | None, unhomed: list[dict]) -> dict:
     """The two signs a rewired repo has drifted: its jobs aren't the ones `[rewire] at` names (`jobs_id` of the Jobs
     section it was rewired at), or a copy has no home. Keyed so one sign in two trees is one key: `rewire`, `jobs`, and
     each unhomed copy's name and date."""
@@ -454,7 +456,7 @@ def _signs(rw: dict, jobs: bytes | None, unhomed: list[dict]) -> dict:
     out: dict = {}
     if jobs is None:
         out["jobs"] = f"there's no {JOBS}: a rewiring answers to the owner's jobs"
-    elif rw.get("at") != (now := jobs_id(jobs)):
+    elif rw.at != (now := jobs_id(jobs)):
         out["jobs"] = (f"{JOBS} changed since the last rewire: set [rewire] at = \"{now}\", or rewire against it first if "
                        f"a job was added, dropped or renamed")
     return out | {("copy", g["name"], g["date"]): g for g in unhomed}
@@ -471,16 +473,16 @@ def _say(signs: dict) -> list[str]:
 
 def _signs_in(files: dict[str, bytes | None]) -> dict:
     try:
-        rw = tomllib.loads((files.get(RECORD_TOML) or b"").decode()).get("rewire") or {}
-    except tomllib.TOMLDecodeError as e:
-        return {"toml": f"{RECORD_TOML} doesn't load: {e}"}
+        rw = config.parse_record((files.get(RECORD_TOML) or b"").decode(), RECORD_TOML).rewire
+    except config.ConfigError as e:
+        return {"toml": str(e)}
     all_units, names = [], {}
     for rel, raw in files.items():
         if raw is not None and _is_text(rel):
             text = raw.decode(errors="replace")
             all_units += units(rel, text)[0]
             names[rel] = names_in(text)
-    return _signs(rw, jobs_section(files.get(PAGE)), _unhomed(_copies(all_units, names)[1], rw.get("homes") or {}, lambda h: h in files))
+    return _signs(rw, jobs_section(files.get(PAGE)), _unhomed(_copies(all_units, names)[1], rw.homes if rw else {}, lambda h: h in files))
 
 
 def drift(repo: Path, introduced: bool = False) -> list[str]:

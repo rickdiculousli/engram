@@ -20,10 +20,9 @@ from pathlib import Path
 import yaml
 
 from engram import claude_env, config, frontmatter, llm, pack, review, rewire
-from engram.paths import PAGE, SPECS, data_dir, data_path, record_conf
+from engram.paths import PAGE, SPECS, data_dir, data_path
 from engram.sources import sessions
 
-DEFAULTS = {"weekly_cap": 100.0, "pass_cap": 40.0, "hours": 4.0, "model": "opus", "permission_mode": "auto"}
 SKILL = "skills/engram-refine/SKILL.md"  # in engram's own repo, so an edit there steers the next pass
 TRAILER = "Refinement"
 REVERTS = "This reverts commit "  # git revert's line
@@ -46,14 +45,9 @@ NO_LANDING = ("Bash(git merge *)", "Bash(git -C * merge *)")
 REVIEW_TIMEOUT = 1800  # seconds one review may run; a pass's Bash calls wait this long and a little more
 
 
-def settings() -> dict:
-    """`[refine]` in the config: the caps, the hours a pass may run, the model and permission mode, and `repo`, engram's
-    own."""
-    return {**DEFAULTS, **config.raw().get("refine", {})}
-
-
 def own() -> Path | None:
-    return Path(r).expanduser() if (r := settings().get("repo")) else None
+    """Engram's own checkout (`[refine] repo`), the first repo the pass serves."""
+    return config.get().refine.repo
 
 
 def repos() -> dict[str, Path]:
@@ -64,7 +58,7 @@ def repos() -> dict[str, Path]:
 
 
 def paused(repo: Path) -> bool:
-    return bool(record_conf(repo).get("refine", {}).get("paused"))
+    return config.record(repo).refine.paused
 
 
 def week(now: datetime | None = None) -> str:
@@ -197,11 +191,11 @@ def fenced(name: str, repo: Path, wk: str) -> dict:
 def command(name: str, repo: Path, cap: float, dry_run: Path | None = None) -> list[str]:
     """The pass for one repo: the skill handed to `claude -p` by its path, with the repo, its mode and the folder its
     worktrees go in."""
-    s, work = settings(), _work()
+    s, work = config.get().refine, _work()
     mode = f"dry-run {dry_run / f'{name}.md'}" if dry_run else "land"
     cmd = ["claude", "-p", f"Follow {own() / SKILL}: repo={repo} mode={mode} worktrees={work}",
-           "--output-format", "json", "--max-budget-usd", f"{cap:.2f}", "--permission-mode", s["permission_mode"],
-           "--model", s["model"], "--settings", json.dumps({"autoMode": {"allow": ["$defaults", ALLOW]}, "permissions": {
+           "--output-format", "json", "--max-budget-usd", f"{cap:.2f}", "--permission-mode", s.permission_mode,
+           "--model", s.model, "--settings", json.dumps({"autoMode": {"allow": ["$defaults", ALLOW]}, "permissions": {
                "deny": [f"{t}(**/{p})" for p in OFF_LIMITS for t in ("Edit", "Write")] + [*NO_WAITING, *NO_LANDING]}}),
            "--add-dir", str((own() / SKILL).parent), "--add-dir", str(repo), "--add-dir", str(work)]
     return cmd + (["--add-dir", str(dry_run)] if dry_run else [])
@@ -224,15 +218,15 @@ def start(name: str) -> str:
         sys.exit(f"engram refine: {name} is none of {', '.join(repos())}")
     if paused(repos()[name]):
         sys.exit(f"engram refine: {name} is paused in its rules; nothing started")
-    if why := config.paused():
+    if why := config.get().jobs.paused:
         sys.exit(f"engram refine: the jobs are paused ({why}); nothing started")
     fh = open(_dir() / "lock", "w")  # taken here and inherited by the pass, which holds it till it ends
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit("engram refine: a pass is running now; nothing started, ask again when it's done")
-    if settings()["weekly_cap"] - spent(week()) < 1:
-        sys.exit(f"engram refine: this week's ${settings()['weekly_cap']:.0f} is spent; nothing started")
+    if (cap := config.get().refine.weekly_cap) - spent(week()) < 1:
+        sys.exit(f"engram refine: this week's ${cap:.0f} is spent; nothing started")
     log = _dir() / "launchd.log"
     from engram import jobs
     subprocess.Popen(jobs.awake([sys.executable, "-m", "engram.cli", "refine", "run", "--repo", name, "--attached"]),
@@ -247,9 +241,9 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
     of running it; `dry_run` has each pass write its plan to that folder and land nothing."""
     if not own():
         sys.exit("engram refine: set [refine] repo, engram's own repo, in the config: the pass's instructions live there")
-    if why := config.paused():
+    if why := config.get().jobs.paused:
         return [f"paused ({why}); no pass ran"]
-    s, wk, targets = settings(), week(), repos()
+    s, wk, targets = config.get().refine, week(), repos()
     if only and only not in targets:
         sys.exit(f"engram refine: {only} is none of {', '.join(targets)}")
     out = []
@@ -258,7 +252,7 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
         rows = ledger()
         out += _sweeps(rows, wk, s, only, bool(dry_run or show))
         for name, repo in targets.items():
-            left = s["weekly_cap"] - spent(wk)
+            left = s.weekly_cap - spent(wk)
             if only and name != only:
                 continue
             if paused(repo):
@@ -270,9 +264,9 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
                            if done[-1].get("running") else ", and failed"))  # --repo runs it again
                 continue
             if left < 1:
-                out.append(f"{name}: the weekly cap of ${s['weekly_cap']:.0f} is reached; stopping")
+                out.append(f"{name}: the weekly cap of ${s.weekly_cap:.0f} is reached; stopping")
                 break
-            cap = min(left, s["pass_cap"])
+            cap = min(left, s.pass_cap)
             cmd = command(name, repo, cap, dry_run)
             if show:
                 out.append(f"{name}: {shlex.join(cmd)}")
@@ -286,17 +280,17 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
             _write(rows)
             # the pass's cap is held in the spend ledger while it runs, so a pass stopped mid-run keeps it spent and isn't
             # rerun for free, and the reviews it asks for are checked against the week with it counted
-            held = llm.reserve(cap, model=s["model"], job=WEEKLY, run=started, area=name, stage="pass")
+            held = llm.reserve(cap, model=s.model, job=WEEKLY, run=started, area=name, stage="pass")
             began, res = time.time(), None
             try:
                 proc = runner(cmd, cwd=_work(), capture_output=True, text=True,
-                              env=claude_env.clean(**fenced(name, repo, wk)), timeout=s["hours"] * 3600)
+                              env=claude_env.clean(**fenced(name, repo, wk)), timeout=s.hours * 3600)
             except subprocess.TimeoutExpired:  # an unknown cost is the whole cap
-                unknown, error, said = cap, f"timed out after {s['hours']:g} hours", ""
+                unknown, error, said = cap, f"timed out after {s.hours:g} hours", ""
             except (OSError, sqlite3.Error) as e:  # never started (its data copy failed, say): nothing spent
                 unknown, error, said = 0.0, f"didn't start: {type(e).__name__}: {e}", ""
             except BaseException:  # interrupted: counted failed at its cap
-                llm.record(None, model=s["model"], ok=False, began=began, unknown=cap, row=held)
+                llm.record(None, model=s.model, ok=False, began=began, unknown=cap, row=held)
                 raise
             else:
                 unknown = cap
@@ -310,7 +304,7 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
                     res, said = None, (proc.stdout + proc.stderr)[-2000:]
                     error = said.strip().splitlines()[-1] if said.strip() else f"exit {proc.returncode}, no output"
             answered = isinstance(res, dict) and not res.get("is_error") and not proc.returncode
-            cost = llm.record(res if isinstance(res, dict) else None, model=s["model"], ok=answered, began=began,
+            cost = llm.record(res if isinstance(res, dict) else None, model=s.model, ok=answered, began=began,
                               unknown=unknown, row=held)
             if not dry_run and (left_undone := _unfinished(repo, settle, head)):
                 error = "; ".join(filter(None, [error, *left_undone]))
@@ -328,11 +322,11 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
                 except Exception as e:
                     out.append(f"{name}: the wiki's health check failed: {type(e).__name__}: {e}")
             out.append(f"{name}: {'ok' if row['ok'] else 'failed'}, ${cost:.2f}; week ${spent(wk):.2f} of "
-                       f"${s['weekly_cap']:.0f}")
+                       f"${s.weekly_cap:.0f}")
     return out
 
 
-def _sweeps(rows: list[dict], wk: str, s: dict, only: str | None, dry: bool) -> list[str]:
+def _sweeps(rows: list[dict], wk: str, s: config.Pass, only: str | None, dry: bool) -> list[str]:
     """The evidence sweep of each domain whose pack has `sweep` words, before the passes (docs/technical.md, "The
     evidence sweep"): once a week, by its own mark, so a `--repo` run or a catch-up doesn't repeat it; skipped when the
     repo is paused; a dry run says what would run and runs nothing. Its calls count toward the week's spend as each
@@ -347,9 +341,9 @@ def _sweeps(rows: list[dict], wk: str, s: dict, only: str | None, dry: bool) -> 
             continue
         if any(r["week"] == wk and r["repo"] == name and r.get("job") == SWEEP and not r["dry_run"] for r in rows):
             continue
-        left = s["weekly_cap"] - spent(wk)
+        left = s.weekly_cap - spent(wk)
         if left < 1:
-            out.append(f"{name}: the weekly cap of ${s['weekly_cap']:.0f} is reached; no evidence sweep")
+            out.append(f"{name}: the weekly cap of ${s.weekly_cap:.0f} is reached; no evidence sweep")
             continue
         cap = min(left, relink.SWEEP_CAP)
         if dry:

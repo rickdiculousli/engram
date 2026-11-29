@@ -13,7 +13,7 @@ from engram import archive, config, dates, evalset, ingest, labels, lint, llm, s
 from engram.index import open_index
 from engram.paths import RECORD_TOML, data_path, index_path, record_toml, strays, vault_map
 from engram.scope import repo_domain, resolve
-from engram.sources import events, sections, sessions, vault
+from engram.sources import sections, sessions, vault
 
 # Old names kept for callers outside engram's own code: the pinned packs' tests call `_ingest(domain, sections)`, and
 # `bench/gate.py` calls `_ingest` and `render`.
@@ -101,7 +101,7 @@ def cmd_now(a):
     from engram import now
     for d in resolve(Path.cwd(), config.load(), a.domain):
         repo = config.load()[d].repo
-        if repo and events.enabled(search.repo_conf(d)):
+        if repo and search.repo_conf(d).index.events:
             print(now.text(repo))
             return
     sys.exit("engram: no record here keeps its entries as events; `engram now` needs one")
@@ -154,6 +154,8 @@ def cmd_theory(a):
                 return
             if a.action == "change":
                 from engram import theorychange
+                if a.by not in (config.owner_id(), "with-claude"):
+                    sys.exit(f"engram: --by is {config.owner_id()} or with-claude")
                 try:
                     res = theorychange.apply(repo, theorychange.ops_from_args(a), by=a.by, why=a.why or "", said=a.said or "",
                                              date=a.date, dry_run=a.dry_run)
@@ -174,10 +176,10 @@ def cmd_theory(a):
 
 def cmd_lenses(a):
     for d in resolve(Path.cwd(), config.load(), a.domain):
-        if about := search.repo_conf(d).get("weights", {}).get("about"):
+        if about := search.repo_conf(d).weights.about:
             print(f"(no lens) [{d}]: {about}")
         for name, l in search.lenses(d).items():
-            print(f"{name} [{d}]: {l.get('about', '')}" + (f"\n  for: {l['for']}" if l.get("for") else ""))
+            print(f"{name} [{d}]: {l.about}" + (f"\n  for: {l.for_}" if l.for_ else ""))
 
 
 WINDOW = 30_000  # what show prints whole: Claude Code's default Bash output window, in force wherever setup hasn't raised it
@@ -278,10 +280,9 @@ def cmd_ingest(a):
 
 
 def cmd_archive(a):
-    mirror = a.mirror or config.raw().get("archive", {}).get("mirror")
+    mirror = Path(a.mirror).expanduser() if a.mirror else config.get().archive.mirror
     if not mirror:
         sys.exit("engram: no mirror to archive; set `[archive] mirror` in engram's config, or pass --mirror")
-    mirror = Path(mirror).expanduser()
     db = Path(a.db).expanduser() if a.db else data_path("archive.sqlite")
     if a.action == "ingest":
         out = archive.ingest(mirror, db)
@@ -306,7 +307,14 @@ def cmd_daily(a):
 
 def cmd_health(a):
     from engram import daily
-    if why := config.paused():
+    broken = set()
+    for d, dom in config.load().items():  # a record's settings engram can't use stop its filing and search
+        try:
+            config.record(dom.repo)
+        except config.ConfigError as e:
+            print(f"{d}: {e}")
+            broken.add(d)
+    if why := config.get().jobs.paused:
         print(f"The hourly job and the weekly pass are paused: {why}. The daily copy and search keep running.")
     if line := daily.status():
         print(line)
@@ -342,6 +350,8 @@ def cmd_health(a):
         idx.close()
     from engram import pack
     for d, dom in config.load().items():
+        if d in broken:
+            continue
         if why := pack.problem(d):
             print(f"{d}: its pack didn't load, so nothing is filed for it: {why}")
         elif (check := pack.load(d).health) and (why := check(dom.repo)):
@@ -360,7 +370,7 @@ def cmd_health(a):
                     + (f"; its pages aren't written: {r['refused']}" if r["refused"] else
                        f"; {r['pages']} pages in {dom.show_in}" if dom.show_in else "")
                     + (f"; left alone, not at their own name: {', '.join(r['others'][:5])}" if r["others"] else "")))
-        elif dom.repo:  # the general pile has no record repo, so no rewiring
+        elif dom.repo and d not in broken:  # the general pile has no record repo, so no rewiring
             print(f"{d}: rewiring " + ("; ".join(rewire.drift(dom.repo)) or "current, no drift"))
     from engram import setup
     print("capture: " + "\n  ".join(setup.status()))
@@ -386,8 +396,7 @@ def cmd_lint(a):
         for b in bad:
             print("  " + b, file=sys.stderr)
         sys.exit(1)
-    from engram.paths import record_conf
-    hand, pasted = lint.staged_wiki_violations(Path(a.repo), (record_conf(Path(a.repo)).get("wiki") or {}).get("plain") or [])
+    hand, pasted = lint.staged_wiki_violations(Path(a.repo), list(config.record(Path(a.repo)).wiki.plain))
     if hand:
         print("engram lint: wiki/ is written only by engram's compiler; this commit changes:", file=sys.stderr)
         for p in hand:
@@ -472,7 +481,7 @@ def _repo(a) -> store.Store:
 def _write(st: store.Store, fm: dict, body: str, ends=None):
     """One event in one commit; a link's document ends (`ends`, the registry) are written as stable ids, with the
     path and heading kept beside each as a hint."""
-    prefixes = st.config.get("about", {}).get("prefixes")
+    prefixes = st.config.about.prefixes
     for a in fm.get("about", []):
         if prefixes and a.split("/")[0] not in prefixes:
             sys.exit(f"engram: about {a!r} must start with one of {', '.join(prefixes)}")
@@ -485,7 +494,7 @@ def _write(st: store.Store, fm: dict, body: str, ends=None):
                 fm = docreg.id_ends(ends, st, fm)
             except docreg.MoveError as e:
                 sys.exit(f"engram: {e}")
-        e = tx.add({**fm, "domain": st.config.get("domain", {}).get("name", "")}, body)
+        e = tx.add({**fm, "domain": st.config.domain.name}, body)
         if fm.get("supersedes"):  # a correction is an entry plus its link, which chains read, filed as `engram link` files it
             tx.add({**_link(st, e.id, "evidence:supersedes", fm["supersedes"], author=fm.get("author")),
                     "domain": e.fm["domain"]}, "corrected")
@@ -526,7 +535,7 @@ def _link(st: store.Store, source: str, family_rel: str, target: str, reg=None, 
     """A link's front matter as `engram link` files it, dated the day it's filed unless given: its rel one the record
     allows, never a second copy of a filed link."""
     family, _, rel = family_rel.partition(":")
-    rels = st.config.get("links", {}).get(family, {}).get("rels")
+    rels = st.config.links.rels(family)
     if rels and rel not in rels:
         sys.exit(f"engram: {family} links are {', '.join(rels)}")
 
@@ -539,7 +548,7 @@ def _link(st: store.Store, source: str, family_rel: str, target: str, reg=None, 
         sys.exit(f"engram: that link is already filed ({same.id}): {same.body}")
     # what the link is about: the stories its ends sit on (an entry's own `about`), or the ends themselves where they
     # are things the record's `about` names (node/C, discovery/D01); record ids and document sections aren't `about` values
-    prefixes = st.config.get("about", {}).get("prefixes")
+    prefixes = st.config.about.prefixes
     ends = {e.id: e for e in st.events() if e.id in (source, target)}
     about = [x for end in (source, target) for x in (ends[end].about if end in ends else [end])
              if not prefixes or x.split("/")[0] in prefixes]
@@ -875,7 +884,7 @@ def main(argv=None):
     s.add_argument("--ops", help="a compound change as a JSON list of operations (a file, or - for stdin)")
     s.add_argument("--why", help="why the model changed (required when anything is retired)")
     s.add_argument("--said", help="the owner's words agreeing to it, verbatim")
-    s.add_argument("--by", default="with-claude", choices=[config.owner_id(), "with-claude"])
+    s.add_argument("--by", default="with-claude", help="the owner's id, or with-claude")
     s.add_argument("--date")
     s.add_argument("--change", help="for relink: the change id")
     s.add_argument("--force", action="store_true", help="for relink: restart one left running")
@@ -1132,11 +1141,18 @@ def main(argv=None):
     s.set_defaults(fn=cmd_summarize)
 
     a = p.parse_args(argv)
-    config.use_zone()
-    domain = getattr(a, "domain", None)  # one area named, for the spend ledger; a job sets its own where it knows more
-    with llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),
-                area=domain if isinstance(domain, str) and "," not in domain else ""):
-        a.fn(a)
+    try:
+        try:
+            config.use_zone()
+        except config.ConfigError:  # the hourly run and session start say it where the owner hears it, and go no further
+            if not (a.fn is cmd_capture and a.action in ("run", "check")):
+                raise
+        domain = getattr(a, "domain", None)  # one area named, for the spend ledger; a job sets its own where it knows more
+        with llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),
+                    area=domain if isinstance(domain, str) and "," not in domain else ""):
+            a.fn(a)
+    except config.ConfigError as e:  # one line naming the file and the key, never a traceback
+        sys.exit(f"engram: {e}")
 
 
 if __name__ == "__main__":

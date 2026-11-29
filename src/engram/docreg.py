@@ -216,10 +216,10 @@ def load(root: Path) -> Registry:
     return Registry(root, events_dir=Store(root).events_dir)
 
 
-def thing_of(path: str, patterns: dict) -> str | None:
+def thing_of(path: str, patterns: dict[str, tuple[str, ...]]) -> str | None:
     """The theory thing a file is, from engram.toml's [nodes] patterns (`discovery = "evidence/{id}-*"`)."""
     for kind, pats in patterns.items():
-        for pat in pats if isinstance(pats, list) else [pats]:
+        for pat in pats:
             pat = pat.split("#", 1)[0]
             rx = re.escape(pat).replace(re.escape("{id}"), r"(?P<id>[^/]+?)").replace(r"\*", r"[^/]*")
             if m := re.fullmatch(rx, path):
@@ -265,7 +265,7 @@ def ends(root: Path, links_text: str | None = None) -> list[tuple[str, str, str]
     return out
 
 
-def classify(end: str, entries: set[str], patterns: dict) -> str:
+def classify(end: str, entries: set[str], patterns: dict[str, tuple[str, ...]]) -> str:
     base = end.split("#", 1)[0]
     if base in entries:
         return "entry"
@@ -284,16 +284,14 @@ def classify(end: str, entries: set[str], patterns: dict) -> str:
     return "other"
 
 
-def target(reg: Registry, end: str, kind: str, root: Path, patterns: dict, rev: str | None = None) -> tuple[str, str | None] | None:
+def target(reg: Registry, end: str, kind: str, root: Path, patterns: dict[str, tuple[str, ...]], rev: str | None = None) -> tuple[str, str | None] | None:
     """(path, heading or None) a document end stands at now, or None when it can't be placed. A thing resolves to its
     file through the registry, else the [nodes] patterns."""
     if kind == "thing":
         if end in reg.thing and (w := reg._follow(reg.thing[end], None, None)):
             return w.path, None
         kind_, _, nid = end.partition("/")
-        for pat in patterns.get(kind_) if isinstance(patterns.get(kind_), list) else [patterns.get(kind_)]:
-            if not pat:
-                continue
+        for pat in patterns.get(kind_, ()):
             from fnmatch import fnmatchcase
             want = pat.split("#", 1)[0].format(id=nid)
             hit = [p for p in _files(root, rev) if fnmatchcase(p, want)]
@@ -329,7 +327,7 @@ def check(root: Path) -> dict:
     from engram.store import Store
     st = Store(root)
     reg = Registry(root, events_dir=st.events_dir)
-    patterns = st.config.get("nodes", {})
+    patterns = st.config.nodes
     entries = {p.stem for p in (Path(root) / st.events_dir).rglob("*.md")}
     _FILES.clear()
     kinds: dict[str, int] = {}
@@ -359,7 +357,7 @@ def sync(root: Path, dry_run: bool = False) -> dict:
     from engram.store import Store
     st = Store(root)
     reg = Registry(root, events_dir=st.events_dir)
-    patterns = st.config.get("nodes", {})
+    patterns = st.config.nodes
     entries = {p.stem for p in (Path(root) / st.events_dir).rglob("*.md")}
     docs = [p for p in documents(root) if not p.startswith(st.events_dir + "/")]
     new_docs = [p for p in docs if not any(q == p and d not in reg.into for d, q in reg.path.items())]
@@ -394,7 +392,7 @@ def id_ends(reg: Registry, st, fm: dict) -> dict:
     store transaction that adds the link, so the registry lines commit with it."""
     fm = dict(fm)
     for k in ("from", "to"):
-        end, hint = as_end(reg, st.root, str(fm.get(k) or ""), st.config.get("nodes", {}))
+        end, hint = as_end(reg, st.root, str(fm.get(k) or ""), st.config.nodes)
         if hint:
             fm[k], fm[f"{k}_hint"] = end, hint
     return fm
@@ -468,12 +466,12 @@ def moved(root: Path, old: str, new: str) -> str:
     staged = subprocess.run(["git", "-C", str(root), "diff", "--cached", "--quiet"]).returncode != 0
     reg = Registry(root, events_dir=st.events_dir)
     if staged:
-        rows = record_move(reg, root, old, new, st.config.get("nodes", {}))
+        rows = record_move(reg, root, old, new, st.config.nodes)
         if rows:
             subprocess.run(["git", "-C", str(root), "add", "--", reg.rel], check=True)
         return f"recorded {old} → {new} ({len(rows)} line{'s' * (len(rows) != 1)}), staged with your change"
     with st.transaction(message=commitmsg.message("moved", old=old, new=new)) as tx:
-        rows = record_move(reg, root, old, new, st.config.get("nodes", {}))
+        rows = record_move(reg, root, old, new, st.config.nodes)
         tx.extra.append(reg.rel)
     return f"recorded {old} → {new} ({len(rows)} line{'s' * (len(rows) != 1)}), committed"
 
@@ -498,7 +496,7 @@ def staged_problems(root: Path) -> tuple[list[str], list[str]]:
         return [], []  # a record without stable ids yet
     from engram.store import Store
     st = Store(root)
-    patterns = st.config.get("nodes", {})
+    patterns = st.config.nodes
     out = subprocess.run(["git", "-C", str(root), "diff", "--cached", "--name-status", "-M", "--diff-filter=DRM"],
                          capture_output=True, text=True, check=True).stdout
     changes = [l.split("\t") for l in out.splitlines() if l.strip()]

@@ -13,8 +13,8 @@ from pathlib import Path
 
 import yaml
 
-from engram import commitmsg, frontmatter
-from engram.paths import data_path, record_conf
+from engram import commitmsg, config, frontmatter
+from engram.paths import data_path
 
 LINKS = "links.jsonl"  # every link, one per line (the owner: one file, not ~2,200 one-line files)
 DOCS = "docs.jsonl"  # documents' stable ids and their linked headings' anchors (engram.docreg), appended to only
@@ -74,9 +74,8 @@ def render_event(fm: dict, body: str) -> str:
 class Store:
     def __init__(self, root: Path):
         self.root = Path(root).expanduser()
-        self.config = record_conf(self.root)
-        dom = self.config.get("domain", {})
-        self.events_dir = dom.get("events_dir", "events")
+        self.config = config.record(self.root)
+        self.events_dir = self.config.domain.events_dir
         self._events: list[Event] | None = None
         self.extra: list[str] = []  # files a transaction also commits (a thread file a theory revision creates)
 
@@ -169,10 +168,10 @@ class Store:
                 added = [e for e in self.events() if e.id not in before]
                 grew = [f"{self.events_dir}/{DOCS}"] if docs.exists() and docs.stat().st_size != self._docs_size else []
                 paths = list(dict.fromkeys([e.path.split(":", 1)[0] for e in added] + self.extra + grew))  # a link's path is links.jsonl:<line>
-                dom = self.config.get("domain", {})
-                if paths and dom.get("commit", "per-write") != "none":
+                dom = self.config.domain
+                if paths and dom.commit != "none":
                     first = added[0] if added else None
-                    msg = message or commitmsg.message("write", dom.get("commit_message"),
+                    msg = message or commitmsg.message("write", dom.commit_message,
                                                        kind=first.kind if first else "render", date=first.date if first else "")
                     subprocess.run(["git", "-C", str(self.root), "add", "--", *paths], check=True, capture_output=True)
                     r = subprocess.run(["git", "-C", str(self.root), "commit", "-q", "--only", "-m", msg, "--", *paths],
@@ -184,7 +183,7 @@ class Store:
                 raise
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
-        if paths and self.config.get("domain", {}).get("push") and not os.environ.get("ENGRAM_SANDBOX"):
+        if paths and self.config.domain.push and not os.environ.get("ENGRAM_SANDBOX"):
             self.push()
 
     def _take_back(self, before: set[str], links_size: int | None):

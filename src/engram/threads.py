@@ -11,7 +11,7 @@ correction that moves it), read only in a record that creates threads. Only a co
 end; the filer never does."""
 import re
 
-from engram import dates, verbatim
+from engram import config, dates, verbatim
 
 KIND = "thread"  # the entry that names a thread
 JOIN, SPLIT, END, PLACE = "joined-into", "split-into", "ended", "placed-on"
@@ -19,9 +19,9 @@ PAST = "event"  # the kind that is a past event: it has happened, and a rough ag
 THEME = "theme"  # the kind that is what he keeps coming back to: it gathers the earlier tellings
 
 
-def creatable(conf: dict) -> tuple[str, ...]:
+def creatable(conf: config.Record) -> tuple[str, ...]:
     """The kinds of thread the record's filer may create; none in a record that doesn't say."""
-    return tuple((conf.get("threads") or {}).get("create") or ())
+    return conf.threads.create
 
 
 def tid(kind: str, name: str) -> str:

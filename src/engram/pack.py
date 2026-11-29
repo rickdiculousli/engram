@@ -29,9 +29,13 @@ from typing import Callable
 
 from engram import config, store
 from engram.index import Doc  # a pack's reader gives the index's own records
-from engram.paths import DIR, HOOKS, PAGE, RECORD_TOML, SPECS, data_path
+from engram.paths import DIR, HOOKS, PAGE, RECORD_TOML, SPECS, data_path, record_toml
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
+# every model call a pack may word, by the name core reads it under: a pack naming any other is refused at load
+PROMPTS = frozenset({"compile", "compile_post", "compile_spark", "correct_confirm", "file", "health", "narrow",
+                     "narrow_confirm", "note", "record", "recsum_system", "regroup", "relink", "relink_system", "renew",
+                     "stated", "structure", "suggest", "sweep", "sweep_confirm", "theory", "verify"})
 NOT_PACK = {Path(p).name for p in (PAGE, SPECS, RECORD_TOML, HOOKS)}  # what else `.engram/` holds
 
 
@@ -103,9 +107,8 @@ class Source:
 
 @dataclass
 class Pack:
-    prompts: dict[str, str] = field(default_factory=dict)  # the area's model calls, by name (file, theory, structure,
-    # verify, record, renew, relink, relink_system, sweep, sweep_confirm, narrow, narrow_confirm, correct_confirm, recsum_system); core
-    # fills {owner}, {owner_id} and each call's fields
+    prompts: dict[str, str] = field(default_factory=dict)  # the area's model calls, by name (PROMPTS); core fills
+    # {owner}, {owner_id} and each call's fields
     current: Current = field(default_factory=Current)
     kinds: tuple[str, ...] = ()  # the entry kinds the filer may write, the first for anything else; none named, the
     # kinds the record already holds
@@ -122,7 +125,7 @@ NONE = Pack()
 
 def app_kind(root: Path) -> str:
     """The entry kind the record saves the owner's app rows as (`[app] kind`); empty, none are saved."""
-    return str(store.Store(root).config.get("app", {}).get("kind") or "")
+    return config.record(root).app.kind
 
 
 def typed(p: Pack, source: str, doc: Doc) -> bool:
@@ -170,7 +173,17 @@ def load_dir(name: str, path: Path) -> Pack:
     p = getattr(mod, "pack", None)
     if not isinstance(p, Pack):
         raise ImportError(f"{path}/__init__.py sets no `pack = Pack(...)`")
+    if unread := sorted(set(p.prompts) - PROMPTS):
+        raise ImportError(f"the pack has words for calls engram never makes: {', '.join(unread)}")
     return p
+
+
+def needs(p: Pack, rec: config.Record) -> list[str]:
+    """What the record's engram.toml switches on that needs words or a reader from its pack."""
+    return [why for on, have, why in (
+        (rec.notes, p.prompts.get("note"), "[notes] needs the pack's `note` words"),
+        (rec.beliefs, p.prompts.get("stated"), "[beliefs] needs the pack's `stated` words"),
+        (rec.app.kind, p.read, "[app] kind needs a pack reader, which gives the rows")) if on and not have]
 
 
 def tree(repo: Path, commit: str) -> str:
@@ -235,13 +248,15 @@ def load(domain: str) -> Pack:
     pin = d.pack if d else ""
     if not pin:
         return NONE
-    if (domain, pin) not in _loaded:
-        try:
+    try:
+        if (domain, pin) not in _loaded:
             _loaded[(domain, pin)] = load_dir(domain, where(domain))
-            _problems.pop(domain, None)
-        except Exception as e:
-            _problems[domain] = f"{type(e).__name__}: {e}"[:300]
-            return NONE
+        if why := needs(_loaded[(domain, pin)], config.record(d.repo)):  # its settings may change after the pack loads
+            raise ImportError(f"{record_toml(d.repo)}: " + "; ".join(why))
+        _problems.pop(domain, None)
+    except Exception as e:
+        _problems[domain] = f"{type(e).__name__}: {e}"[:300]
+        return NONE
     return _loaded[(domain, pin)]
 
 

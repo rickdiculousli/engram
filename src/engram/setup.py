@@ -28,7 +28,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from engram import commitmsg, jobs, llm, paths
+from engram import commitmsg, config, jobs, llm, paths
 from engram.paths import HOOKS as HOOKS_DIR, RECORD_TOML, data_path, record_toml
 
 TAG = "# engram-setup"
@@ -427,7 +427,6 @@ def _teardown(root: Path) -> list[str]:
         c.execute("DELETE FROM repo WHERE domain = ?", (domain,))
         others = c.execute("SELECT count(*) FROM repo").fetchone()[0]
     c.close()
-    from engram import config
     if not others and not any(d.summaries for d in config.load().values()):  # the hourly job goes with the last thing it serves
         jobs.remove(Path(man["launch_agents_dir"]), LABEL, bool(man.get("load")))
     return [f"{domain}: torn down ({root}); records untouched"]
@@ -485,6 +484,11 @@ def status(root: Path | None = None) -> list[str]:
         reps = c.execute("SELECT what, ok, error FROM repair WHERE domain = ? AND at = ?", (domain, at)).fetchall()
         out.append(f"  last repair: {at}" if reps else "  last repair: none")
         out += [f"    {w} — {'fixed' if ok else 'failed: ' + str(err)}" for w, ok, err in reps]
+        try:
+            config.record(Path(r))
+        except config.ConfigError as e:
+            out.append(f"  record: {e}")
+            continue
         state = hourly.record_state(Path(r))
         out.append("  record: " + ("all committed and pushed" if not state else state[0]))
         out += [f"  record: {x}" for x in state[1:]]
@@ -516,10 +520,9 @@ def exclude(st, path: str, dry_run: bool = False) -> bool:
     """Add a path to the record's `[index] exclude` in its engram.toml, through the store's write path (one commit,
     pushed when the record pushes). False when it's already there."""
     import re
-    import tomllib
     cfg = record_toml(st.root)
     text = cfg.read_text()
-    have = (tomllib.loads(text).get("index") or {}).get("exclude", [])
+    have = list(st.config.index.exclude)
     if path in have:
         return False
     if dry_run:
@@ -531,7 +534,7 @@ def exclude(st, path: str, dry_run: bool = False) -> bool:
         text = re.sub(r"(?m)^\[index\]\s*$", "[index]\n" + line, text, count=1)
     else:
         text = text.rstrip("\n") + "\n\n[index]\n" + line + "\n"
-    tomllib.loads(text)
+    config.parse_record(text, str(cfg))  # the file it writes reads back, checked
     with st.transaction(message=commitmsg.message("exclude", path=path)) as tx:
         cfg.write_text(text)
         tx.extra.append(RECORD_TOML)

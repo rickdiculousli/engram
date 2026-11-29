@@ -19,7 +19,7 @@ WITH_NOTE = "with-note"  # a note -> an entry filed beside it, read from the ent
 def ref_of(e, store: Store) -> str | None:
     """The record an event is indexed as: its own id once entries are read straight from events, else the page section
     it shows up in, set at migration or worked out for an entry filed since."""
-    if (store.config.get("index") or {}).get("events"):
+    if store.config.index.events:
         return e.id
     if e.fm.get("ref"):
         return e.fm["ref"]
@@ -31,12 +31,12 @@ def ref_of(e, store: Store) -> str | None:
     return None
 
 
-def node_refs(node: str, patterns: dict[str, str], refs: list[str]) -> list[str]:
+def node_refs(node: str, patterns: dict[str, tuple[str, ...]], refs: list[str]) -> list[str]:
     """The sections a theory node lives in: `discovery/D08` with `discovery = "evidence/{id}-*"` is every section of
-    evidence/D08-….md."""
+    evidence/D08-….md; a kind with several patterns lives wherever any of them points."""
     kind, _, nid = node.partition("/")
-    pat = patterns.get(kind)
-    return [r for r in refs if fnmatchcase(r, pat.format(id=nid))] if pat else []
+    pats = [p.format(id=nid) for p in patterns.get(kind, ())]
+    return [r for r in refs if any(fnmatchcase(r, p) for p in pats)]
 
 
 def links(d: Domain, refs: list[str] = (), first: dict[str, str] | None = None) -> list[tuple]:
@@ -51,7 +51,7 @@ def links(d: Domain, refs: list[str] = (), first: dict[str, str] | None = None) 
     from engram.docreg import Registry
     st = Store(d.repo)
     reg = Registry(Path(d.repo), events_dir=st.events_dir)
-    patterns = st.config.get("nodes", {})
+    patterns = st.config.nodes
     by_id = {e.id: e for e in st.events()}
     noted = notes.refs(d.repo)
     have = set(refs)

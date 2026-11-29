@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from engram import claude_env, frontmatter, llm, refine
+from engram import claude_env, config, frontmatter, llm, refine
 from engram.paths import PAGE, SPECS
 
 ROUNDS = 2  # a review, and one more after the owner's one fix
@@ -113,8 +113,8 @@ def review(worktree: Path, spec: Path | None = None, runner=subprocess.run) -> t
     if spec and not (spec.resolve().is_relative_to((ch["repo"] / SPECS).resolve()) and spec.exists()
                      and (frontmatter.split(spec.read_text())[0] or {}).get("status") == "approved"):
         sys.exit(f"engram refine: {spec} isn't a spec the owner approved, in {ch['repo'] / SPECS}")
-    s, weekly = refine.settings(), bool(os.environ.get("ENGRAM_REFINE"))  # set only in the weekly pass's env
-    if weekly and s["weekly_cap"] - refine.spent(refine.week()) < CAP:  # the running pass counted at its whole cap
+    s, weekly = config.get().refine, bool(os.environ.get("ENGRAM_REFINE"))  # set only in the weekly pass's env
+    if weekly and s.weekly_cap - refine.spent(refine.week()) < CAP:  # the running pass counted at its whole cap
         sys.exit("engram refine: the week's money can't pay for a review; write it as a spec")
     line = " / ".join(ch["told"]) or "(nothing: it carries no Refinement line, which is itself a fault)"
     objected = [f for r in past if r["verdict"] == "object" for f in r["findings"]]
@@ -122,7 +122,7 @@ def review(worktree: Path, spec: Path | None = None, runner=subprocess.run) -> t
                            spec=APPROVED.format(spec=spec) if spec else "",
                            earlier=EARLIER.format(findings="\n".join(f"- {f['where']}: {f['what']}" for f in objected))
                            if objected else "")
-    cmd = ["claude", "-p", "--model", s["model"], "--effort", "high", "--output-format", "json", "--max-budget-usd", f"{CAP:.2f}",
+    cmd = ["claude", "-p", "--model", s.model, "--effort", "high", "--output-format", "json", "--max-budget-usd", f"{CAP:.2f}",
            "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence",
            "--add-dir", str(worktree), "--add-dir", str((ch["repo"] / PAGE).parent)]
     refine._work().mkdir(parents=True, exist_ok=True)
@@ -142,7 +142,7 @@ def review(worktree: Path, spec: Path | None = None, runner=subprocess.run) -> t
     finally:  # one that reported no cost (it failed, timed out or was interrupted) is counted at its whole cap
         res = res if isinstance(res, dict) else None
         area = next((n for n, r in refine.repos().items() if r.resolve() == ch["repo"].resolve()), ch["repo"].name)
-        llm.record(res, model=s["model"], ok=bool(res) and not res.get("is_error"), began=began, unknown=CAP, area=area,
+        llm.record(res, model=s.model, ok=bool(res) and not res.get("is_error"), began=began, unknown=CAP, area=area,
                    stage="review", **({"job": refine.WEEKLY} if weekly else {}))
     _record({"repo": str(ch["repo"]), "branch": ch["branch"], "patch": ch["patch"], "verdict": verdict, "findings": findings})
     left = ROUNDS - len(past) - 1

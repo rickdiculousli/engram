@@ -163,7 +163,7 @@ def chain(domain: str, names: str | list[str], about: str | None = None) -> tupl
         if d:
             rows.append({"ref": ref, "title": d[0], "date": d[1], "key": d[2], "who": labels.who(d[3], known), "kind": d[4], "m": d[5],
                          "on": chains or [s for s in (d[6] or "").split(",") if s] or ["search match"], "nid": d[7], "pointer": d[8]})
-    rows = _whole(db, rows, repo_conf(domain).get("timeline", {}).get("whole", []), known)
+    rows = _whole(db, rows, conf.timeline.whole, known)
     rows.sort(key=lambda r: (r["key"] is None, r["key"] or "", r["date"] or ""))
     direct = set(hits)
     direct |= {r["ref"] for r in rows if direct & set(r.get("parts", []))}

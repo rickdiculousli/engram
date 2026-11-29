@@ -16,7 +16,7 @@ from pathlib import Path
 
 from engram import llm
 from engram import config as config_mod
-from engram.paths import data_path, record_conf
+from engram.paths import data_path
 from engram.sources import sessions
 
 QUESTIONS = {"data": "the right data", "path": "a path given up on or missed", "balance": "incomplete or one-sided"}
@@ -70,7 +70,7 @@ def db() -> sqlite3.Connection:
 
 def on(root: Path | None) -> bool:
     """A repo's switch, off by default."""
-    return bool(((record_conf(root) if root else {}).get("review") or {}).get("on"))
+    return config_mod.record(root).review.on
 
 
 def _now() -> datetime:

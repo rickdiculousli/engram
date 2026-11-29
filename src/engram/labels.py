@@ -25,15 +25,15 @@ def nid(key: str) -> str:
     return out
 
 
-def people(conf: dict) -> dict[str, str]:
+def people(conf: config.Record) -> dict[str, str]:
     """alias (lowercased) -> the name to print, from `[people.<id>]` tables: `name`, `aliases` as the record wrote them,
     and `say`, the words that name them anywhere (keyed `say:<word>`)."""
     out = {}
-    for pid, p in (conf.get("people") or {}).items():
-        name = p.get("name", pid)
-        for a in [name, pid, *p.get("aliases", [])]:
+    for pid, p in conf.people.items():
+        name = p.name or pid
+        for a in [name, pid, *p.aliases]:
             out[a.lower()] = name
-        for w in p.get("say", []):
+        for w in p.say:
             out[f"say:{w.lower()}"] = name  # a label naming them some other way ("Dr. Vale (knee specialist)")
     return out
 

@@ -106,6 +106,6 @@ def apply(st: store.Store, paths: list[str], why: str, drop_links: list[str] = (
                 raise Refused(f"commit failed: {(r.stderr or r.stdout).strip()[:300]}")
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
-    if st.config.get("domain", {}).get("push") and not os.environ.get("ENGRAM_SANDBOX"):
+    if st.config.domain.push and not os.environ.get("ENGRAM_SANDBOX"):
         st.push()
     return commit

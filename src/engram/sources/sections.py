@@ -4,11 +4,11 @@ import re
 import subprocess
 from pathlib import Path
 
-from engram import commitmsg, dates, frontmatter, notes, theory
+from engram import commitmsg, config, dates, frontmatter, notes, theory
 from engram.config import Domain
 from engram.index import Doc
 from engram.labels import nid
-from engram.paths import DIR, record_conf, record_toml
+from engram.paths import DIR, record_toml
 from engram.sources import vault
 
 SOURCE = "repo-sections"
@@ -18,15 +18,10 @@ CHUNK, OVERLAP = 4000, 500
 TEXT_EXT = {".md", ".txt", ".csv"}
 
 
-def _own(d: Domain) -> dict:
-    """The record's own `[index]` table in its engram.toml."""
-    return record_conf(d.repo).get("index") or {}
-
-
 def excluded(d: Domain) -> list[str]:
     """Paths kept out of the index: engram's own folder, the domain's configured ones, and the record's own `[index] exclude`
     (data a skill reads, or rows its pack reads)."""
-    return [f"{DIR}/", *d.exclude, *_own(d).get("exclude", []), *vault.skip(d.repo, d.name)]  # the pack, settings and design are engram's, not record
+    return [f"{DIR}/", *d.exclude, *config.record(d.repo).index.exclude, *vault.skip(d.repo, d.name)]  # the pack, settings and design are engram's, not record
 
 
 def spine(rel: str, folders: list[str]) -> str:
@@ -105,7 +100,7 @@ def nodes(repo: Path) -> dict[str, dict]:
         return {}
     from engram.store import Store
     st = Store(repo)
-    events = [] if (st.config.get("index") or {}).get("events") else st.events()  # entries indexed as themselves
+    events = [] if st.config.index.events else st.events()  # entries indexed as themselves
     out = {e.fm["ref"]: {"id": e.id, "by": str(e.fm.get("by", "")), "node": e.kind, "milestone": int(str(e.fm.get("milestone")) == "true"),
                          "stories": ",".join(a.split("/", 1)[1] for a in e.about if a.startswith("story/"))}
            for e in events if e.fm.get("ref") and e.kind not in ("link", "status")}
@@ -162,7 +157,7 @@ def _noted(d: Domain) -> dict[str, dict]:
 def docs_for(d: Domain) -> list[Doc]:
     out: list[Doc] = []
     attrs = nodes(d.repo)
-    folders = _own(d).get("spines", [])
+    folders = config.record(d.repo).index.spines
     whole = f"{notes.folder(d.repo)}/" if notes.folder(d.repo) else ""  # a note is one record, read whole
     held = _noted(d) if whole else {}
     bare = vault.is_vault(d.repo)

@@ -15,19 +15,10 @@ from engram.paths import data_path
 PREFIX = "release-"
 
 
-def config() -> dict:
-    """engram's own `[review]` settings the release reads: `release` (the clone the hourly job runs), `gate` (the domain
-    whose frozen gate, `bench/gate.py`, a release passes) and `gate_base` (its baseline)."""
-    return config_mod.raw().get("review", {})
-
-
 def gate() -> tuple[str, Path]:
-    """The gate's domain and its baseline."""
-    c = config()
-    name = str(c.get("gate") or "")
-    if name and not c.get("gate_base"):
-        raise RuntimeError("engram: [review] names a gate but no gate_base, the run it's compared against")
-    return name, Path(c.get("gate_base") or "").expanduser()
+    """The gate's domain and its baseline (`[review] gate` and `gate_base`, which the config holds together)."""
+    r = config_mod.get().review
+    return r.gate, r.gate_base or Path()
 
 
 def pins() -> dict[str, str]:
@@ -41,7 +32,7 @@ def _git(repo: Path, *a: str) -> str:
 
 
 def clone() -> Path:
-    return Path(config().get("release") or data_path("release")).expanduser()
+    return config_mod.get().review.release or data_path("release")
 
 
 def _gate(code: Path, *args: str) -> subprocess.CompletedProcess:

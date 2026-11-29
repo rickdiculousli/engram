@@ -8,7 +8,7 @@ from fnmatch import fnmatchcase
 
 from engram import config, dates, labels
 from engram.index import open_index
-from engram.paths import index_path, record_conf, record_toml
+from engram.paths import index_path, record_toml
 from engram.sources import vault
 from engram.sources.events import ID
 
@@ -36,17 +36,21 @@ def _factors(row: dict) -> dict:
     return {"class": RAW if row["class"] == "raw" else 1.0, "superseded": SUPERSEDED if row["superseded"] else 1.0}
 
 
-def repo_conf(domain: str) -> dict:
+def repo_conf(domain: str) -> config.Record:
     """The domain's settings: a record's engram.toml, or for a vault only the lenses of its reading map."""
     d = config.load().get(domain)
     if not (d and d.repo):
-        return {}
-    return {"lenses": vault.load_map(domain)[0].get("lenses", {})} if vault.is_vault(d.repo) else record_conf(d.repo)
+        return config.Record()
+    if not vault.is_vault(d.repo):
+        return config.record(d.repo)
+    return config.Record(lenses={n: config.Lens(about=str(l.get("about") or ""), for_=str(l.get("for") or ""),
+                                                weights=dict(l.get("weights") or {}))
+                                 for n, l in vault.load_map(domain)[0].get("lenses", {}).items()})
 
 
-def lenses(domain: str) -> dict[str, dict]:
-    """A domain's lenses, from `[lenses.<name>]` in its repo's engram.toml: name → {about, for, weights}."""
-    return repo_conf(domain).get("lenses", {})
+def lenses(domain: str) -> dict[str, config.Lens]:
+    """A domain's lenses, from `[lenses.<name>]` in its repo's engram.toml."""
+    return repo_conf(domain).lenses
 
 
 def lens_factor(row: dict, weights: dict) -> float:
@@ -88,13 +92,13 @@ def search_domain(domain: str, q: str, limit: int, after: str | None = None,
             where.append("d.ref NOT LIKE ?"); args.append("session:" + src.split(":")[1] + ":%")
     conf = repo_conf(domain)
     # every search weighs records by kind ([weights], beside its `about` line); a lens weighs again on top
-    base = {k: v for k, v in conf.get("weights", {}).items() if isinstance(v, (int, float))}
-    weights = conf.get("lenses", {}).get(lens, {}).get("weights", {}) if lens else {}
+    base = conf.weights.by
+    weights = conf.lenses[lens].weights if lens in conf.lenses else {}
     sql = (f"SELECT d.ref, d.parent, d.class, d.kind, d.date, d.date_key, d.title, d.author, d.superseded, d.pointer, "
            f"d.node, d.milestone, d.tags, bm25(doc_fts, 2.0, 1.0, 1.0) AS bm,snippet(doc_fts, 1, '[', ']', '…', {SNIP}) AS snip "
            f"FROM doc_fts JOIN doc d ON d.id = doc_fts.rowid WHERE {' AND '.join(where)} ORDER BY bm LIMIT ?")
     rows = [dict(r) for r in idx.db.execute(sql, args + [max(limit * 20, 200)])]
-    for alt, syn_w in synonyms(repo_conf(domain), q):  # query expansion: a synonym's match adds to a record's score,
+    for alt, syn_w in synonyms(conf, q):  # query expansion: a synonym's match adds to a record's score,
         mine = {r["ref"]: r for r in rows}  # at its weight, and never filters
         for r in idx.db.execute(sql, [alt] + args[1:] + [max(limit * 20, 200)]):
             r = dict(r)
@@ -119,7 +123,7 @@ def search_domain(domain: str, q: str, limit: int, after: str | None = None,
             fit = [w for k, w in asked.items() if w and lens_factor(r, {k: w}) != 1.0]
             f["ask"] = round(max([w for w in fit if w > 1], default=1.0) * math.prod(w for w in fit if w < 1), 4)
         if folders and r["ref"].startswith(tuple(folders)):
-            f["folder"] = float(conf["folders"].get("boost", 1.5))
+            f["folder"] = conf.folders.boost
         if weights:
             f["lens"] = round(lens_factor(r, weights), 4)
             if not f["lens"]:  # a weight of 0 keeps a kind of record out of the lens
@@ -156,16 +160,16 @@ def search_domain(domain: str, q: str, limit: int, after: str | None = None,
     return out
 
 
-def synonyms(conf: dict, q: str) -> list[tuple[str, float]]:
+def synonyms(conf: config.Record, q: str) -> list[tuple[str, float]]:
     """[(an FTS expression of alternatives to the question's words that it doesn't use itself, their weight)] from
     `[synonyms]` in the record's engram.toml: `same` maps a short form to the words it stands for ("pt" to "physical
     therapy"), or a word to a form of it the stemmer doesn't join ("surgery", "surgical"), at full weight; `words` maps a word to near-synonyms ("restart" to "renew", "resume") at `weight`, lower.
     One way, so "drops" for eye drops never reads as "stopped". A word matches whole, a plural or -ed/-ing allowed (stopped)."""
-    sy = conf.get("synonyms") or {}
+    sy = conf.synonyms
     used = {t.lower() for t in TERM.findall(q)}
     out = []
-    for table, w in (("same", 1.0), ("words", float(sy.get("weight", 0.5)))):
-        alt = [a for k, alts in (sy.get(table) or {}).items()
+    for table, w in ((sy.same, 1.0), (sy.words, sy.weight)):
+        alt = [a for k, alts in table.items()
                if cued(q, [k]) or any(re.fullmatch(re.escape(k) + f"{re.escape(k[-1])}?(ed|d|ing)", u) for u in used)
                for a in alts if a.lower() not in used]
         if alt:
@@ -255,21 +259,20 @@ def cued(q: str, words) -> bool:
     return any(re.search(r"\b" + re.escape(w.lower()) + r"s?\b", q.lower()) for w in words)
 
 
-def folders_named(conf: dict, q: str) -> list[str]:
+def folders_named(conf: config.Record, q: str) -> list[str]:
     """The folders a question's words point at, from `[folders.words]` in the record's engram.toml ("journal" →
     mental-health/): their records rank higher by `[folders] boost`, never only them."""
-    words = (conf.get("folders") or {}).get("words") or {}
-    return [f for w, fs in words.items() if cued(q, [w]) for f in ([fs] if isinstance(fs, str) else fs)]
+    return [f for w, fs in conf.folders.words.items() if cued(q, [w]) for f in fs]
 
 
-def asks(conf: dict, q: str) -> dict[str, float]:
+def asks(conf: config.Record, q: str) -> dict[str, float]:
     """The kind weights of what a question asks for: each `[asks.<name>]` in the record's engram.toml whose `words` the
     question uses applies its `weights` (lens keys), beside every search's own ("what did the consult find?" favours
     visits and results over the brief written before it)."""
     out: dict[str, float] = {}
-    for a in (conf.get("asks") or {}).values():
-        if cued(q, a.get("words", [])):
-            for k, w in (a.get("weights") or {}).items():
+    for a in conf.asks.values():
+        if cued(q, a.words):
+            for k, w in a.weights.items():
                 out[k] = out.get(k, 1.0) * w
     return out
 

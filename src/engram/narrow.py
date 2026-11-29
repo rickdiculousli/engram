@@ -35,12 +35,17 @@ def candidates(st: store.Store, day: str) -> list[store.Event]:
 
 def dated(domain: str, files: list[str]) -> dict[str, str | None]:
     """Each file the index holds once refreshed, with the earliest date the index gives it; None when it gives none. A
-    file it doesn't hold is left out. A refresh that recorded an error raises."""
+    file it doesn't hold is left out. A refresh that recorded an error raises, and so does one that skipped one of the
+    files for its front matter, since it reads that file once mended."""
     ingest.record(domain, derived=False)  # only the files' dates are read here
     out = {}
     with contextlib.closing(open_index(index_path(domain), readonly=True)) as idx:
-        if err := next((s["last_error"] for s in idx.sources() if s["source"] == sections.SOURCE and s["last_error"]), None):
+        errors = {s["source"]: s["last_error"] for s in idx.sources() if s["last_error"]}
+        if err := errors.get(sections.SOURCE):
             raise RuntimeError(f"the index's refresh failed: {err}")
+        skipped = errors.get(ingest.UNREAD, "").removeprefix("skipped ")
+        if bad := [f for f in files if skipped.startswith(f"{f} (") or f"; {f} (" in skipped]:
+            raise RuntimeError(f"the index's refresh skipped {', '.join(bad)}: its front matter doesn't parse")
         for f in files:
             if rows := idx.db.execute("SELECT date_key, date FROM doc WHERE substr(ref, 1, ?) = ?", (len(f) + 1, f + "#")).fetchall():
                 out[f] = min(((k, d) for k, d in rows if k and periods.span(d)), default=(None, None))[1]

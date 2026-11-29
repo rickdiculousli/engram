@@ -180,6 +180,21 @@ def test_a_document_the_refresh_cant_read_is_passed_and_a_failed_refresh_stops_t
     assert (out["error"], out["unindexed"]) == (None, 3) and mark() == git(repo, "rev-parse", "HEAD").strip()
 
 
+def test_a_document_skipped_for_its_front_matter_keeps_the_mark_and_narrows_once_mended(rec):
+    repo, ids = rec
+    narrow.run("medical", repo, never)
+    (repo / "consults").mkdir()
+    (repo / SCAN).write_text("---\ntitle: [never closed\n---\n" + KNEE.format(day="2026-10-05"))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "scan, its front matter broken")
+    at = mark()
+    out = narrow.run("medical", repo, never)
+    assert SCAN in out["error"] and mark() == at  # read once mended: the mark waits
+    (repo / SCAN).write_text("---\ntitle: Knee clinic\n---\n" + KNEE.format(day="2026-10-05"))
+    git(repo, "commit", "-qam", "scan mended")
+    assert narrow.run("medical", repo, asker([ids["scan"]]))["narrowed"] == 1
+
+
 def test_a_mark_gone_from_history_is_reset_to_the_head_and_asks_nothing(rec):
     repo, _ = rec
     doc(repo, "2026-10-05-knee.md")

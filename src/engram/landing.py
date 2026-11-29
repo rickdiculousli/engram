@@ -15,13 +15,12 @@ from pathlib import Path
 
 import yaml
 
-from engram import claude_env, config, frontmatter, llm, refine
+from engram import claude_env, config, frontmatter, llm, refine, release
 from engram.paths import PAGE, SPECS
 
 ROUNDS = 2  # a review, and one more after the owner's one fix
 CAP = 5.0  # what one review may spend
 HOSTED = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")  # a remote that takes pull requests, and its owner/name
-TESTS = ["uv", "run", "--quiet", "python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]  # a repo's full test set
 PROMPT = """You review one change before it lands in {repo}. An agent wrote it unattended, and no person reads it before \
 it lands, so your verdict is the only check on it. You didn't write it and you have none of its author's reasoning. Read \
 only. The checkout it would land from is {worktree}; read the code around the diff, not only the diff.
@@ -198,7 +197,7 @@ def tests(checkout: Path) -> subprocess.CompletedProcess | None:
     if not ((checkout / "pyproject.toml").is_file() and (checkout / "tests").is_dir()):
         return None
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENGRAM_")}
-    return subprocess.run(TESTS, cwd=checkout, env=env, capture_output=True, text=True)
+    return subprocess.run(release.TESTS, cwd=checkout, env=env, capture_output=True, text=True)
 
 
 def _gh(*args: str) -> str:

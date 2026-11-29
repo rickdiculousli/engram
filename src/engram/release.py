@@ -13,6 +13,7 @@ from engram import config as config_mod
 from engram.paths import data_path
 
 PREFIX = "release-"
+TESTS = ["uv", "run", "--quiet", "python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]  # a checkout's full test set
 
 
 def gate() -> tuple[str, Path]:
@@ -44,8 +45,7 @@ def _tests(code: Path) -> subprocess.CompletedProcess:
     """Every test of the code under release, in its own checkout: the pre-commit runs only the fast ones. Run as the
     checkout's own Python's module, since `uv run pytest` takes a pytest on PATH when the checkout's has none, and
     tests another checkout."""
-    return subprocess.run(["uv", "run", "--quiet", "python", "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=code,
-                          capture_output=True, text=True)
+    return subprocess.run(TESTS, cwd=code, capture_output=True, text=True)
 
 
 def _log(tag: str) -> None:

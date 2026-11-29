@@ -2,6 +2,8 @@
 notes pack and a release clone. The frozen gate is faked by what its run writes; its compare is the real one."""
 import importlib.util
 import json
+import os
+import stat
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -240,8 +242,6 @@ def test_a_failed_gate_sends_nothing_to_the_second_box(env, box, second):
 
 
 def test_the_releases_tests_are_the_checkouts_own_never_a_pytest_found_on_path(tmp_path, monkeypatch):
-    import os
-    import stat
     code = tmp_path / "code"  # a checkout whose own environment has no pytest
     code.mkdir()
     (code / "pyproject.toml").write_text('[project]\nname = "code"\nversion = "0"\nrequires-python = ">=3.10"\n'
@@ -253,6 +253,5 @@ def test_the_releases_tests_are_the_checkouts_own_never_a_pytest_found_on_path(t
     other.chmod(other.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{other.parent}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("UV_OFFLINE", "1")
-    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
     r = release._tests(code)
     assert r.returncode != 0 and "No module named pytest" in r.stderr, r.stderr

@@ -166,6 +166,13 @@ def test_a_folder_outside_git_is_searched_and_its_hidden_files_skipped(env, tmp_
     assert resolve(notes, config.load()) == ["notes"]
 
 
+@pytest.mark.fast
+def test_a_yaml_comment_in_front_matter_is_no_heading():
+    page = "---\ntitle: Beds\n# a comment in the properties\n---\n# Beds\nThe basil bolted.\n"
+    assert sections.md_sections(page) == [([], "---\ntitle: Beds\n# a comment in the properties\n---"),
+                                          (["Beds"], "# Beds\nThe basil bolted.")]
+
+
 def test_search_works_while_an_ingest_holds_a_write(medical, env, tmp_path):
     flag = tmp_path / "locked"
     holder = subprocess.Popen([sys.executable, "-c", textwrap.dedent(f"""

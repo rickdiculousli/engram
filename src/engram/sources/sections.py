@@ -68,10 +68,14 @@ def chunks(text: str) -> list[str]:
 
 
 def md_sections(text: str) -> list[tuple[list[str], str]]:
-    """(heading path, section text) for each heading of level 1–3; deeper headings stay inside their section."""
-    sections, path, buf, in_fence = [], [], [], False
+    """(heading path, section text) for each heading of level 1–3; deeper headings stay inside their section, and front
+    matter, a `# comment` in it included, stays in the first."""
+    sections, path, in_fence = [], [], False
     current: list[str] = []
-    for line in text.splitlines():
+    lines = text.splitlines()
+    front = next((n + 1 for n, l in enumerate(lines[1:], 1) if l == "---"), 0) if lines[:1] == ["---"] else 0
+    buf = lines[:front]
+    for line in lines[front:]:
         if FENCE.match(line):
             in_fence = not in_fence
         m = None if in_fence else HEADING.match(line)

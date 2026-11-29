@@ -93,13 +93,14 @@ def apply(st: store.Store, paths: list[str], why: str, drop_links: list[str] = (
             (root / links).write_text("".join(kept))
         st._events = None
         commit = paths + ([links] if gone else [])
-        _git(root, "add", "-A", "--", *commit)
-        r = _git(root, "commit", "-q", "--only", "-m", msg, "--", *commit, env={**os.environ, FIX_ENV: json.dumps(commit)})
-        if r.returncode:
-            if gone:
-                (root / links).write_text(text)
-            _git(root, "reset", "-q", "--", *commit)
-            raise Refused(f"commit failed: {(r.stderr or r.stdout).strip()[:300]}")
+        with store.held():  # a stop waits for git, so it's never cut off holding the index
+            _git(root, "add", "-A", "--", *commit)
+            r = _git(root, "commit", "-q", "--only", "-m", msg, "--", *commit, env={**os.environ, FIX_ENV: json.dumps(commit)})
+            if r.returncode:
+                if gone:
+                    (root / links).write_text(text)
+                _git(root, "reset", "-q", "--", *commit)
+                raise Refused(f"commit failed: {(r.stderr or r.stdout).strip()[:300]}")
     if st.config.domain.push and not os.environ.get("ENGRAM_SANDBOX"):
         st.push()
     return commit

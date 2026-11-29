@@ -37,7 +37,7 @@ def lock_file(root: Path) -> Path:
 
 
 @contextlib.contextmanager
-def _whole():
+def held():
     """Inside, a stop (`llm.stopping`) waits and is raised as it ends: git cut off by Python's kill would leave
     .git/index.lock, refusing every later git write in the repo until it's deleted by hand (git sent the stop too ends
     as it does by itself, taking its lock back), and a take-back cut off half way would leave entries to be filed again."""
@@ -209,13 +209,13 @@ class Store:
                 dom = self.config.domain
                 if paths and dom.commit != "none":
                     first = added[0] if added else None
-                    with _whole():
+                    with held():
                         self._commit(paths, message or commitmsg.message(
                             "write", dom.commit_message, kind=first.kind if first else "render", date=first.date if first else ""))
                         done = True
             except BaseException:
                 if not done:  # a stop raised once the commit landed leaves it standing
-                    with _whole():
+                    with held():
                         self._take_back(before, sizes)
                 raise
         if paths and self.config.domain.push and not os.environ.get("ENGRAM_SANDBOX"):
@@ -322,7 +322,7 @@ class Store:
             if merge := self._by_hand():
                 return f"push rejected, the upstream moved on: merge {merge[:10]} is one a rebase can't make again as it stands; merge the upstream in (git pull --no-rebase) and push"
             started = True
-            with _whole():  # cut off by a stop, git can leave the index locked, and the abort refused
+            with held():  # cut off by a stop, git can leave the index locked, and the abort refused
                 r = self._git("rebase", "-q", "--rebase-merges", "@{u}")
             if r.returncode == 0:
                 return None
@@ -355,7 +355,7 @@ class Store:
         """The rebase this push started undone, waiting for another git's hold on the index (`_waiting`, its likely
         cause); False when git leaves it under way."""
         try:
-            with _whole():
+            with held():
                 return not _waiting(lambda: self._git("rebase", "--abort")).returncode or self._underway() != "rebase"
         except subprocess.TimeoutExpired:
             return False

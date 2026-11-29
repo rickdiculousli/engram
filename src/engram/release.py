@@ -81,14 +81,18 @@ def advance(tag: str, source: Path, gated: dict | None = None) -> str:
 
 def _repair_jobs() -> subprocess.CompletedProcess:
     """The box's timed jobs rewritten by the release's own engram (`~/.local/bin/engram`), now at the new tag, in its
-    own process: this one still runs the code from before the move. Why here: the runs after a release, a flip's
-    catch-up included, then run under the job files the new code writes, and no job rewrites its own from its run."""
+    own process: this one still runs the code from before the move. Why here: the runs after a release then run under
+    the job files the new code writes, and no job rewrites its own from its run. A tag whose engram has no
+    `capture repair` (a rollback past it) has no job files of this shape to put right, so its refusal is skipped."""
     path = f"{Path.home() / '.local/bin'}{os.pathsep}{os.environ.get('PATH', '')}"
     try:
-        return subprocess.run(["engram", "capture", "repair"], env=os.environ | {"PATH": path}, capture_output=True,
-                              text=True, timeout=300)
+        r = subprocess.run(["engram", "capture", "repair"], env=os.environ | {"PATH": path}, capture_output=True,
+                           text=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as e:
         return subprocess.CompletedProcess([], 1, "", f"engram capture repair: {e}")
+    if r.returncode == 2 and "invalid choice: 'repair'" in r.stderr:  # argparse's own refusal of an unknown action
+        return subprocess.CompletedProcess(r.args, 0, "", "")
+    return r
 
 
 def _tag_for(source: Path, sha: str) -> tuple[str, bool]:

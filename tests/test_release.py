@@ -267,3 +267,21 @@ def test_the_releases_tests_are_the_checkouts_own_never_a_pytest_found_on_path(t
     monkeypatch.setenv("UV_OFFLINE", "1")
     r = release._tests(code)
     assert r.returncode != 0 and "No module named pytest" in r.stderr, r.stderr
+
+
+@pytest.mark.fast
+def test_a_release_to_a_tag_whose_engram_has_no_job_repair_skips_it_quietly(tmp_path, monkeypatch):
+    import os
+    bin_ = tmp_path / ".local/bin"
+    bin_.mkdir(parents=True)
+    engram = bin_ / "engram"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    engram.write_text("#!/bin/sh\necho \"usage: engram capture [-h] {run,check}\" >&2\n"
+                      "echo \"engram capture: error: argument action: invalid choice: 'repair' (choose from run, check)\" >&2\n"
+                      "exit 2\n")  # a rollback past the command: argparse refuses it
+    engram.chmod(0o755)
+    r = release._repair_jobs()
+    assert r.returncode == 0 and not (r.stdout + r.stderr)
+    engram.write_text("#!/bin/sh\necho 'failed: the hourly job is missing (launchctl bootstrap: denied)'\nexit 1\n")
+    r = release._repair_jobs()
+    assert r.returncode == 1 and "denied" in r.stdout  # a repair that ran and failed is still said

@@ -219,30 +219,28 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
             continue
         with contextlib.closing(capture.db()) as c:
             upto = (c.execute("SELECT upto FROM filed WHERE session = ?", (p.stem,)).fetchone() or (0,))[0]
-        calls = len(llm.calls(run=llm.where()["run"]))
 
-        def failed(what: str, e: BaseException):  # recorded; the mark stays, so the next run reads the session again,
-            why = f"{type(e).__name__}: {e}"  # unless this was its second failed read past a paid call since it grew
-            paid = not dry_run and len(llm.calls(run=llm.where()["run"])) > calls
-            aside = paid and parking.failed(capture.FILING, {p.stem: str(size)}, why)
+        def failed(what: str, e: BaseException, spent: list[float]):  # recorded; the mark stays, so the next run reads
+            why = f"{type(e).__name__}: {e}"  # it again, unless this was its second failed read past a paid call
+            aside = not dry_run and sum(spent) > 0 and parking.failed(capture.FILING, {p.stem: str(size)}, why)
             _error(out, f"{what}{p.stem[:8]}: {why}" + ("; set aside" if aside else ""))
         try:
-            with llm.on(stage="file"):
+            with llm.on(stage="file"), llm.spending() as spent:
                 r = capture.file_session(d, root, p, ask, dry_run)
         except llm.Outage:
             raise
         except FAILED as e:
-            failed("", e)
+            failed("", e, spent)
             continue
         if not r["mark"][3]:  # the filer holds it, to read it again next run: nothing after it reads it this one
             held.add(p)
         try:  # after the filer and apart from it, over only what the filer took
-            with llm.on(stage="renew"):
+            with llm.on(stage="renew"), llm.spending() as renewing:
                 out["renewed"] += capture.renew(d, root, p, upto, ask, dry_run, until=r["mark"][2])["renewed"]
         except llm.Outage:
             raise
         except FAILED as e:
-            failed("renew ", e)
+            failed("renew ", e, spent + renewing)
         else:
             if not dry_run:
                 capture.mark(*r["mark"])

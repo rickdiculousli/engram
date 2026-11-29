@@ -89,24 +89,27 @@ def run(domain: str, limit: int | None = None) -> dict:
     """Summarize the long records not yet cached, up to `limit`; returns counts and the sentences dropped, by why. A
     record the reply leaves out, or whose batch's reply doesn't read, is asked again the next run, and after a second
     failure on the same text is set aside (`parking`) until its text changes; the next batch goes on. Any other failed
-    call counts the same, and stops the run."""
+    call counts the same when it cost something, and stops the run."""
     cache = _cache(domain)
     system = pack.load(domain).prompts.get("recsum_system") or SYSTEM
     todo = [w for w in wanted(domain) if not (cache / f"{_key(w[2])}.json").exists()]
     inputs = lambda ws: {f"{domain} {ref}": _key(body) for ref, _, body in ws}  # records in `parking`, on their text
-    aside = parking.held(JOB, inputs(todo), every=f"{domain} ")
+    every = f"{domain} " if index_path(domain).exists() else None  # with no index its records aren't listed: none drops
+    aside = parking.held(JOB, inputs(todo), every=every)
     todo = [w for w in todo if f"{domain} {w[0]}" not in aside][:limit]
     stats = {"records": len(todo), "kept": 0, "sentences": 0, "dropped": {}}
     for i in range(0, len(todo), BATCH):
         batch = todo[i:i + BATCH]
         records = "\n\n".join(f"<record id=\"{n}\">\n{title}\n\n{body}\n</record>" for n, (_, title, body) in enumerate(batch))
         try:
-            reply, _ = _ask(config.voice(PROMPT).format(records=records), system)
+            with llm.spending() as spent:
+                reply, _ = _ask(config.voice(PROMPT).format(records=records), system)
             got = {str(s.get("id")): s.get("sentences") or [] for s in _summaries(reply)}
         except llm.Outage:
             raise
         except Exception as e:
-            parking.failed(JOB, inputs(batch), f"{type(e).__name__}: {e}")
+            if sum(spent):  # past a paid call; one that cost nothing waits for the next run
+                parking.failed(JOB, inputs(batch), f"{type(e).__name__}: {e}")
             if isinstance(e, llm.Unreadable):
                 continue
             raise

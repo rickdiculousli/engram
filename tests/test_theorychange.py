@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import subprocess
 from datetime import datetime, timezone
 
 import pytest
@@ -346,6 +347,23 @@ def test_a_dated_index_row_counts_as_the_entry_it_heads_or_links(rec):
             {"record": "complaints/knee.md", "to": "loop/1", "rel": "strengthens", "passage": "2026-03-05 — knee locks on the stairs…"}]}), 0.5
     out = relink.sweep(rec, ask=ask, confirm=lambda p: ("yes", 0.1), dry_run=True)
     assert [x["from"] for x in out["confirmed"]] == ["e2"] and [d["why"] for d in out["dropped"]] == ["already linked"]
+
+
+def test_a_replay_lands_an_approved_link_for_a_record_the_hourly_linking_job_set_aside_and_leaves_it_set_aside(rec, monkeypatch):
+    from engram import parking
+    reply = json.dumps({"result": "Nothing to add.", "total_cost_usd": 0.5})
+    monkeypatch.setattr(llm, "spawn", lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, reply, ""))
+    paid = lambda prompt: llm.ask(prompt, model="claude-opus-5-5", effort="low")  # through the gateway: it's paid for
+    for _ in range(2):
+        relink.sweep(rec, ask=paid, confirm=paid)
+    aside = parking.parked()
+    assert "medical consults/visit.md" in [x["item"] for x in aside]
+    replay = {"proposals": [{"record": "consults/visit.md", "to": "loop/1", "rel": "weakens", "passage": "the knee scan shows mild wear"}],
+              "approved": [["the knee scan shows mild wear", "loop/1", "weakens"]]}
+    no_call = lambda prompt: (_ for _ in ()).throw(AssertionError("a replay calls no model"))
+    out = relink.sweep(rec, ask=no_call, confirm=no_call, replay=replay)
+    assert [(x["from"], x["to"], x["rel"]) for x in out["confirmed"]] == [("consults/visit.md", "loop/1", "weakens")]
+    assert parking.parked() == aside
 
 
 @pytest.mark.fast

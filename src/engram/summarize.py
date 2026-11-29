@@ -870,8 +870,8 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
     """Summarize every session whose stored summary is missing or out of date, but for the sessions `held` (the
     hourly run's, which its filer didn't file to their end). A failed call stops the run; the sessions finished
     before it are kept, and the next run picks up the rest. An outage, once the run has stopped, is raised, for its
-    caller to stop too. Any other failure counts against its session, which after a second on the same text (a read
-    and its retry both unreadable are two) is set aside (`parking`) until it changes."""
+    caller to stop too. Any other failure past a paid call counts against its session, which after a second on the
+    same text (a read and its retry both unreadable are two) is set aside (`parking`) until it changes."""
     vocab = vocabulary()
     doms = config.load()
     broken = {n for n, d in doms.items() if pack.problem(n) or _unreadable(d)}  # its rules are missing: its sessions wait
@@ -909,14 +909,14 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
                 return
             picked += 1
         try:
-            with llm.on(area=pl["domain"], stage="summary"):
+            with llm.on(area=pl["domain"], stage="summary"), llm.spending() as spent:
                 data = summarize_session(pl, vocab)
         except Exception as e:
             stop.set()
             counts["stopped"] = f"{type(e).__name__}: {e}"
             if isinstance(e, llm.Outage):
                 outage.append(e)
-            else:
+            elif sum(spent):  # past a paid call; one that cost nothing waits for the next run
                 parking.failed(SUMMARY, mine, counts["stopped"], tries=2 if isinstance(e, llm.Unreadable) else 1)
             return
         parking.clear(SUMMARY, mine)

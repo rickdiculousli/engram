@@ -283,6 +283,7 @@ def test_a_summary_that_went_through_between_two_failures_is_not_set_aside(world
 
     def fake(prompt, model):
         if fails:
+            llm.record(None, model=model, ok=False, began=0, unknown=0.001)  # a failure past a paid call
             raise fails[0]
         out = json.loads(json.dumps(GOOD))
         line = int(prompt.split("<<<\n[L")[1].split(" ")[0])

@@ -96,6 +96,21 @@ def on(**where: str):
         _AT.reset(token)
 
 
+_SPENT = contextvars.ContextVar("engram_call_spent", default=())
+
+
+@contextlib.contextmanager
+def spending():
+    """What the calls made inside spend, worker threads `carried` there included: the yielded list holds each one's
+    dollars as it ends. A failure costing $0 (the API overloaded) isn't one past a paid call."""
+    got: list[float] = []
+    token = _SPENT.set((*_SPENT.get(), got))
+    try:
+        yield got
+    finally:
+        _SPENT.reset(token)
+
+
 def where() -> dict:
     """The job, run, area and stage the calls made now are recorded under."""
     return dict(_AT.get())
@@ -150,6 +165,8 @@ def record(result: dict | None, *, model: str, ok: bool, began: float, unknown: 
         else:
             c.execute("UPDATE call SET tokens_in = ?, tokens_out = ?, cache_read = ?, cache_write = ?, usd = ?, ok = ?, "
                       "seconds = ? WHERE rowid = ?", (*tokens, usd, int(ok), seconds, row))
+    for got in _SPENT.get():
+        got.append(usd)
     return usd
 
 

@@ -557,7 +557,8 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
     have |= {(x["from"], x["to"], rel) for x in state["pending"] + state["confirmed"] for rel in held_as(x["rel"])}
     area = st.config.domain.name
     inputs = lambda rs: {f"{area} {i}": sig(t) for i, _, t in rs}  # records in `parking`, on their text
-    aside = parking.held(LINKING, inputs(recs), every=f"{area} ") if path else set()  # a look-back reads what it's asked
+    parks = bool(path) and replay is None  # a look-back reads what it's asked, and a replay calls no model
+    aside = parking.held(LINKING, inputs(recs), every=f"{area} ") if parks else set()
     recs_ = [r for r in recs if f"{area} {r[0]}" not in aside]
     unread = [r for r in recs_ if state["read"].get(r[0]) != sig(r[2])]
     unread_added = [r for r in recs_ if added and state["read"].get(r[0]) == sig(r[2]) and adding["read"].get(r[0]) != sig(r[2])]
@@ -607,8 +608,10 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
             ids = {i for i, _, _ in b}
             got = {"links": [], "dropped": out["dropped"], "moved": out["moved"]}
             try:
-                reply, usd = (json.dumps({"links": [x for x in replay["proposals"] if x["record"] in ids]}), 0.0) if replay else \
-                    call(ask, config.voice(p.prompts["sweep"]).format(targets=targets_text[tuple(against)], records=text, rels=k.text()))
+                with llm.spending() as spent:
+                    reply, usd = (json.dumps({"links": [x for x in replay["proposals"] if x["record"] in ids]}), 0.0) if replay \
+                        else call(ask, config.voice(p.prompts["sweep"]).format(targets=targets_text[tuple(against)], records=text,
+                                                                               rels=k.text()))
                 out["read_usd"] += usd
                 out["batches"] += 1
                 _check(reply, {i: d for i, d, _ in b}, set(against), have, got, off="isn't a theory thing these links point at"
@@ -616,13 +619,13 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
                        owner_of=owner_of, kinds_=k, kind_of={t: tg[t].kind for t in against}, his=his)
             except llm.Outage:
                 raise
-            except Exception as e:  # counted against each record read, which a second failure on its text sets aside
-                if path and not dry_run:
+            except Exception as e:  # past a paid call, counted against each record read, which a second failure on
+                if parks and not dry_run and sum(spent):  # its text sets aside
                     parking.failed(LINKING, inputs(b), f"{type(e).__name__}: {e}")
                 if isinstance(e, llm.Unreadable):  # paid, and counted toward the cap: the next batch is read
                     continue
                 raise
-            if path and not dry_run:
+            if parks and not dry_run:
                 parking.clear(LINKING, inputs(b))
             out["links"] += got["links"]
             state["pending"] += got["links"]

@@ -140,6 +140,30 @@ def test_an_outage_fails_each_run_and_sets_nothing_aside_nor_moves_a_mark(world,
         assert c.execute("SELECT session FROM filed").fetchall() == []  # no mark moved
 
 
+def test_a_failure_that_cost_nothing_sets_nothing_aside_and_the_run_after_it_reads_from_the_same_marks(world, model,
+                                                                                                        monkeypatch):
+    st = store.Store(world["repo"])
+    with st.transaction() as tx:
+        tx.add({"title": "Knee, the long story", "date": "2026-10-01", "kind": "observation", "about": ["story/ankle"]},
+               "- " + "The knee ached on the stairs and eased after icing. " * 20 + "\n")
+    hourly.ingest.record("medical")
+    os.utime(world["path"], (world["path"].stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
+    overloaded = json.dumps({"is_error": True, "result": "API Error: 529 Overloaded", "api_error_status": 529,
+                             "total_cost_usd": 0})
+    monkeypatch.setattr(llm, "spawn", lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 1, overloaded, ""))
+    monkeypatch.setattr(recsum, "_ask", RECSUM_ASK)
+    out = runs(2)
+    assert all("Failed: API Error: 529 Overloaded" in o["error"] for o in out)
+    assert not parking.parked() and "set aside" not in status()
+    with capture.db() as c:
+        assert c.execute("SELECT session FROM filed").fetchall() == []  # no mark moved
+    model(lambda prompt, system: json.dumps({"facts": [], "summaries": []}))
+    runs(1)  # the API back: the session read, and its summary and the record's asked for
+    with capture.db() as c:
+        assert c.execute("SELECT session FROM filed").fetchall() == [("s1",)]
+    assert {r["stage"] for r in llm.calls() if r["ok"]} >= {"file", "summary", "record summaries"}
+
+
 def test_a_first_read_whose_reply_and_retry_hold_no_json_is_paid_for_once_then_set_aside(world, model):
     os.utime(world["path"], (world["path"].stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
     model(lambda prompt, system: PROSE if system == summarize.SYSTEM else json.dumps({"facts": []}))
@@ -169,6 +193,22 @@ def test_a_sweep_batch_whose_reply_holds_no_json_is_read_twice_then_set_aside_an
     runs(2, now=INNER_LATER, summaries=False)
     assert read == first + [True] and len(llm.calls(stage="link")) == len(read)  # then only it, once more
     assert f"linking {D} {stuck}: Unreadable" in status()
+
+
+def test_a_sweep_batch_whose_call_failed_at_no_cost_is_set_aside_by_no_run(inner, monkeypatch):
+    inner()
+    monkeypatch.setattr(relink, "SWEEP_BUDGET", 1)  # each record a batch of its own
+    overloaded = json.dumps({"is_error": True, "result": "API Error: 529 Overloaded", "api_error_status": 529,
+                             "total_cost_usd": 0})
+    filing = json.dumps({"result": json.dumps({"facts": []}), "total_cost_usd": 0.5})
+
+    def spawn(cmd, input=None, **_):  # the sweep's batches fail at no cost, the filer's calls answer
+        code, out = (1, overloaded) if (input or "").startswith(words(D, "sweep")) else (0, filing)
+        return subprocess.CompletedProcess(cmd, code, out, "")
+    monkeypatch.setattr(llm, "spawn", spawn)
+    out = runs(2, now=INNER_LATER, summaries=False)
+    assert all("Overloaded" in o["error"] for o in out) and len(llm.calls(stage="link")) == 2  # tried in each run
+    assert not parking.parked()
 
 
 def test_a_record_the_linking_job_set_aside_leaves_the_line_once_it_is_deleted(inner, model, monkeypatch):
@@ -217,6 +257,23 @@ def test_a_record_summary_set_aside_leaves_the_line_once_its_record_is_shortened
     hourly.ingest.record("medical")
     runs(1, summaries=False)
     assert "set aside" not in status()
+
+
+def test_a_record_summary_set_aside_keeps_its_place_while_its_areas_index_is_missing(world, model):
+    from engram.paths import index_path
+    st = store.Store(world["repo"])
+    with st.transaction() as tx:
+        tx.add({"title": "Knee, the long story", "date": "2026-10-01", "kind": "observation", "about": ["story/ankle"]},
+               "- " + "The knee ached on the stairs and eased after icing. " * 20 + "\n")
+    hourly.ingest.record("medical")
+    model(lambda prompt, system: json.dumps({"summaries": []}))
+    for _ in range(2):
+        recsum.run("medical")
+    aside = parking.parked()
+    assert [x["job"] for x in aside] == [recsum.JOB]
+    index_path("medical").unlink()  # being rebuilt: its records can't be listed
+    recsum.run("medical")
+    assert parking.parked() == aside
 
 
 def test_a_structural_change_whose_reply_holds_no_json_files_the_session_and_pays_once(graph, model):

@@ -298,17 +298,23 @@ def record_state(root: Path) -> list[str]:
 
 def failing() -> list[str]:
     """What still fails in this box's background jobs once self-repair has had its go, for every area: a piece of any
-    set-up repo, or one of the box's timed jobs, that a repair (made here first) couldn't put back; the hourly job's
-    last FAILS runs since its file was last written all failed, with the last one's error (a push that keeps failing is
-    one); and the hourly job with no run at all for STALE since its file was written or the box last came up, and none
-    going. Empty when all is well."""
+    set-up repo, or one of the box's timed jobs, that a repair (made here first) couldn't put back; a set-up repo's
+    engram.toml that can't be used, or its pack that doesn't load, either of which leaves its area's hourly work undone
+    (with no run error, for a pack); the hourly job's last FAILS runs since its file was last written all failed, with
+    the last one's error (a push that keeps failing is one); and the hourly job with no run at all for STALE since its
+    file was written or the box last came up, and none going. Empty when all is well."""
     with contextlib.closing(capture.db()) as c:
-        domains = [d for (d,) in c.execute("SELECT domain FROM repo")]
+        repos = [(d, Path(r)) for d, r in c.execute("SELECT domain, root FROM repo")]
         runs = c.execute("SELECT at, ok, error FROM run ORDER BY rowid DESC LIMIT ?", (FAILS,)).fetchall()
     out = []
-    for d in domains:  # one repo's repair that raises is its own part of the line, and the rest are still repaired
+    for d, root in repos:  # one repo's repair that raises is its own part of the line, and the rest are still repaired
         try:
             out += [f"{d}'s {r['what']}, and repairing it failed: {r['error']}" for r in setup.repair(d) if not r["ok"]]
+            config.record(root)  # a pack loads with its record's config, so that's said as itself first
+            if why := pack.problem(d):
+                out.append(f"{d}: its pack didn't load, so nothing is filed: {why}")
+        except config.ConfigError:
+            out.append(f"{d}: {config.unusable(root)}")
         except Exception as e:
             out.append(f"{d}: its repair stopped at {type(e).__name__}: {e}"[:300])
     try:  # a job file it can't read, or a jobs folder it can't lock, raises out of it
@@ -425,10 +431,7 @@ def session_start(payload: dict) -> str:
         config.record(found[1])
     except config.ConfigError as e:
         return broken(e)
-    bad = failing()
-    if why := pack.problem(found[0]):
-        bad.append(f"its pack didn't load, so nothing is filed: {why}")
-    out = [line] if (line := needs_fixing(bad)) else []
+    out = [line] if (line := needs_fixing(failing())) else []
     if copy := daily.stalled():  # not capture's: its own line, so it never reads as capture broken
         out.append(f"engram's daily copy {copy}: run `engram health` and tell {config.owner()} in one line.")
     if isinstance(w := setup.settings(found[1]).get(setup.WINDOW_KEY), int) and w >= setup.BASH_BUDGET:  # only a window that wide holds a long timeline whole

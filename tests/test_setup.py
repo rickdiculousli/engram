@@ -374,12 +374,12 @@ def test_a_missing_hourly_job_a_session_under_another_config_wont_put_back_is_it
     assert (agents / f"{setup.LABEL}.plist").exists()
 
 
-def another_area(world, env):
+def another_area(world, env, **more):
     """A second set-up repo on the box, `inner`, whose sessions the test never starts."""
     from conftest import PAGE_MD, make_repo
     other = make_repo(world["tmp"] / "repos/inner", {".engram/engram.toml": TOML.replace('"medical"', '"inner"'),
                                                      ".engram/README.md": PAGE_MD})
-    env["set_repo"]("inner", other)
+    env["set_repo"]("inner", other, **more)
     setup.setup(other, world["tmp"] / "LaunchAgents", load=False)
     return other
 
@@ -455,3 +455,24 @@ def test_one_repos_repair_that_raises_is_its_part_and_the_rest_are_still_repaire
     assert line.startswith("engram's background jobs need fixing: inner: its repair stopped at UnicodeDecodeError")
     assert line.count("the hourly job is missing, and repairing it failed: OSError: read-only") == 1  # shared by both
     assert hook.exists() and "medical" not in line
+
+
+def test_a_pack_that_stops_loading_in_another_area_is_one_line_at_a_session_start_here(world, env):
+    from conftest import NOTES_PACK
+    own = world["tmp"] / "inner-pack"
+    shutil.copytree(NOTES_PACK, own)
+    another_area(world, env, pack=own)
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    cfg = world["tmp"] / "config.toml"
+    cfg.write_text(cfg.read_text().replace(str(own), str(world["tmp"] / "no-pack")))  # its area's hourly work stops
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith("engram's background jobs need fixing: inner: its pack didn't load, so nothing is filed")
+
+
+def test_another_areas_record_config_that_cant_be_used_is_named_as_its_config_at_a_session_start_here(world, env):
+    toml = another_area(world, env) / ".engram/engram.toml"
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+    toml.write_text(toml.read_text() + "\n[no_such_table]\nkey = 1\n")  # its hourly work stops
+    line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    assert line.startswith(f"engram's background jobs need fixing: inner: {toml} can't be used, so nothing is filed for it")
+    assert "pack" not in line

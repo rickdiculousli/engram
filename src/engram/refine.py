@@ -464,13 +464,14 @@ def default(repo: Path) -> tuple[str, str]:
 def change(at: Path, base: str, head: str) -> tuple[str, list[str], str]:
     """The commits from base to head as a review reads them: their diff, git's plumbing one, read as bytes, which an
     external tool, a text conversion, colour, `GIT_DIFF_OPTS`, a blank line printed empty, a carriage return read as a
-    line's end or a submodule set to be ignored doesn't shape; each `Refinement:` line they tell the owner; and the mark of the two that a review passes
-    and a landing is known by, "" where `git patch-id` finds no patch in the diff. The mark counts the diff's lines,
-    context and file names, and a binary file's blob ids, but not its place in the file, so a rebase that leaves the
-    change and its context alone keeps it. What still shapes the diff: what has git treat a file as binary (an attribute,
-    `diff.<driver>.binary`, `core.bigFileThreshold`), read as "Binary files ... differ" and marked by its blob ids;
-    `core.quotePath` and a diff driver's `algorithm`, which change the mark, so one changed between review and land is
-    refused; and a driver's `funcname` or `xfuncname`, which change only the hunk headers the mark skips."""
+    line's end or a submodule set to be ignored doesn't shape; each `Refinement:` line they tell the owner; and the mark
+    of the two that a review passes and a landing is known by, "" where `git patch-id` finds no patch in the diff. The
+    mark counts the diff's lines, context and file names, and a binary file's blob ids, but not its place in the file,
+    so a rebase that leaves the change and its context alone keeps it. What still shapes the diff: what has git treat a
+    file as binary (an attribute, `diff.<driver>.binary`, `core.bigFileThreshold`), read as "Binary files ... differ"
+    and marked by its blob ids; `core.quotePath` and a diff driver's `algorithm`, which change the mark, so one changed
+    between review and land is refused; and a driver's `funcname` or `xfuncname`, which change only the hunk headers the
+    mark skips."""
     env = {k: v for k, v in os.environ.items() if k != "GIT_DIFF_OPTS"}
     git = lambda *a, stdin=None: subprocess.run(["git", "-C", str(at), *a], input=stdin, capture_output=True,
                                                 env=env).stdout  # bytes: text mode reads a lone CR as a line's end
@@ -494,14 +495,14 @@ def mark(repo: Path, commit: str) -> str:
 
 def _landings(repo: Path) -> tuple[dict[str, str], list[dict[str, str]]]:
     """Each commit on the repo's tips that is a reviewed landing, mapped to the commit `land` logged: itself, or, for a
-    landing the owner's rebase rewrote, the one it would count as if it stood alone: a landing in this repo whose mark
-    the commit carries, that isn't after it, and that no tip holding it has unless its own history does (a rewrite
-    replaces the landing on its line), so long as the commit's own history holds no more commits with that mark than
-    such landings, each counted once. Only ancestry orders the commits carrying one landing's mark: two that would each
-    count so, where neither holds the other, are a tie, since git can't tell a rewrite from a copy once both are on the
-    tips, and a tie vouches for neither. With the ties, each one's commits mapped to the landing each would count as. A
-    rebase that leaves the change and its context alone keeps a landing; the same change applied again after a revert, or
-    in another repo, is a new one."""
+    landing a rebase rewrote (the owner's, or the hourly push's), the one it would count as if it stood alone: a landing
+    in this repo whose mark the commit carries, that isn't after it, and that no tip holding it has unless its own
+    history does (a rewrite replaces the landing on its line), so long as the commit's own history holds no more commits
+    with that mark than such landings, each counted once. Only ancestry orders the commits carrying one landing's mark:
+    two that would each count so, where neither holds the other, are a tie, since git can't tell a rewrite from a copy
+    once both are on the tips, and a tie vouches for neither. With the ties, each one's commits mapped to the landing
+    each would count as. A rebase that leaves the change and its context alone keeps a landing; the same change applied
+    again after a revert, or in another repo, is a new one."""
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, errors="surrogateescape")
     has = lambda tip, c: git("merge-base", "--is-ancestor", c, tip).returncode == 0
     rows = [r for r in reviews() if "landed" in r and Path(r["repo"]).resolve() == repo.resolve()]
@@ -572,7 +573,7 @@ def _unfinished(repo: Path, approved: list[Path], head: list[str]) -> list[str]:
 
 def _landed(repo: Path) -> list[tuple[str, str, str]]:
     """(commit, day, line) for each change on the repo's tips whose message has a `Refinement:` line and that no later
-    commit reverts, oldest first, once: a landing the owner's rebase rewrote is the commit `land` logged, under either id
+    commit reverts, oldest first, once: a landing a rebase rewrote is the commit `land` logged, under either id
     (`_landings`), and a revert of either undoes it; a commit tied with another for a landing is undone by a revert of
     the landing only where that revert holds it, so a copy standing beside it keeps its line. The line is read wherever
     it sits in the message: a blank line before Claude's co-author line takes it out of git's trailer block."""

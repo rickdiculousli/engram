@@ -85,6 +85,20 @@ def served(tmp_path):
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a):
             pass
+
+        def do_GET(self):  # /ftp redirects to ftp; /endless redirects to the page with a body that doesn't end
+            if self.path not in ("/ftp", "/endless"):
+                return super().do_GET()
+            self.send_response(302)
+            ftp = self.path == "/ftp"
+            self.send_header("Location", "ftp://127.0.0.1:1/page.html" if ftp else "/page.html")
+            self.send_header("Content-Length", "0" if ftp else str(10 ** 10))
+            self.end_headers()
+            try:
+                for _ in range(0 if ftp else 500):
+                    self.wfile.write(b"x" * 100_000)
+            except OSError:  # the client closed it unread
+                pass
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(tmp_path)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_port}"
@@ -99,9 +113,14 @@ def test_a_page_is_fetched_only_over_http_and_only_up_to_its_size_cap(tmp_path, 
         with pytest.raises(ValueError, match="http"):
             intake.fetch(url)
     assert intake.fetch(f"{served}/page.html")[0] == "Habits stick by cue"
+    with pytest.raises(ValueError, match="http"):  # nor through a redirect
+        intake.fetch(f"{served}/ftp")
     monkeypatch.setattr(intake, "MAX_PAGE", 100)
     with pytest.raises(ValueError, match="over"):
         intake.fetch(f"{served}/page.html")
+    monkeypatch.setattr(intake, "MAX_PAGE", 1000)
+    monkeypatch.setattr(intake, "TIMEOUT", 2)
+    assert intake.fetch(f"{served}/endless")[0] == "Habits stick by cue"  # a redirect's own body is never read
 
 
 @pytest.mark.fast

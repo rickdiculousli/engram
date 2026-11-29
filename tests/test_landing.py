@@ -722,9 +722,36 @@ def test_the_same_change_again_after_a_revert_is_new_on_the_page_and_put_straigh
     assert page_lines({"notes": repo}) == ["the line the owner reads"]  # a change the owner sees again
 
 
+@pytest.mark.parametrize("rewritten", [True, False])
+def test_a_copy_of_a_landing_merged_after_its_revert_is_unreviewed_whether_or_not_the_owners_rebase_rewrote_it(
+        repo, monkeypatch, rewritten):
+    monkeypatch.setattr(refine.sys, "platform", "linux")
+    git(repo, "branch", "drafts")  # the owner's branch, from before the landing
+    _, reviewed = ahead_and_landed(repo)
+    assert page_lines({"notes": repo}) == ["the line the owner reads"]
+    if rewritten:  # the remote moves, and the owner's reconcile rewrites the landing
+        push_theirs(repo.parent / "origin.git")
+        git(repo, "pull", "-q", "--rebase", "origin", "main")
+        assert git(repo, "rev-parse", "main").strip() != reviewed
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "revert", "--no-edit", "main")  # the owner undoes it
+    git(repo, "push", "-q", "origin", "main")
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
+    head = refine._head(repo)
+    git(repo, "checkout", "-q", "drafts")  # the same commit picked onto the owner's branch, which is then merged
+    git(repo, "commit", "-q", "--allow-empty", "-m", "a draft")
+    git(repo, "cherry-pick", reviewed)
+    picked = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-edit", "drafts")
+    git(repo, "push", "-q", "origin", "main")
+    assert refine._unfinished(repo, [], head) == [f"landed with no review: {picked[:8]}"]
+    assert page_lines({"notes": repo}) == ["the line the owner reads"]  # a change the owner sees again
+
+
 def test_a_change_landed_again_through_review_after_a_revert_shows_once_the_owners_rebase_rewrote_both(repo, monkeypatch):
     monkeypatch.setattr(refine.sys, "platform", "linux")
-    ahead_and_landed(repo)  # in the checkout, beside the owner's unpushed commit
+    head, _ = ahead_and_landed(repo)  # in the checkout, beside the owner's unpushed commit
     assert page_lines({"notes": repo}) == ["the line the owner reads"]
     git(repo, "revert", "--no-edit", "main")  # the owner undoes it
     monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
@@ -735,6 +762,7 @@ def test_a_change_landed_again_through_review_after_a_revert_shows_once_the_owne
     assert landing.review(w, runner=reviewer(PASS)[0])[0] and "in this checkout only" in landing.land(w)  # landed again
     push_theirs(repo.parent / "origin.git")
     git(repo, "pull", "-q", "--rebase", "origin", "main")  # the owner's reconcile rewrites both landings and the revert
+    assert refine._unfinished(repo, [], head) == []  # each rewrite is its own landing
     assert page_lines({"notes": repo}) == ["the line the owner reads"]  # the second landing, not yet shown
 
 

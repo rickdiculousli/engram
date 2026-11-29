@@ -496,29 +496,33 @@ def _landings(repo: Path, commits: list[str]) -> dict[str, str]:
     """Which of these commits on the repo's tips are reviewed landings, each mapped to the commit `land` logged: itself,
     or, for a landing the owner's rebase rewrote, a landing in this repo whose mark the commit carries, that isn't after
     it, and that no tip holding it has unless its own history does (a rewrite replaces the landing on its line), so long
-    as the commit's own history holds no more commits with that mark than such landings, each counted once. A rebase
-    that leaves the change and its context alone keeps a landing; the same change applied again after a revert, or in
-    another repo, is a new one."""
+    as the commit's own history holds no more commits with that mark than such landings, each counted once. The tips'
+    commits are read oldest first, and a landing a commit was counted as is held where that commit is, so one landing
+    vouches for one commit. A rebase that leaves the change and its context alone keeps a landing; the same change
+    applied again after a revert, or in another repo, is a new one."""
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, errors="surrogateescape")
     has = lambda tip, c: git("merge-base", "--is-ancestor", c, tip).returncode == 0
     rows = [r for r in reviews() if "landed" in r and Path(r["repo"]).resolve() == repo.resolve()]
-    asked = set(commits)
-    out, marked, tips = {c: c for r in rows for c in r["landed"] if c in asked}, {}, []
+    tips = _tips(repo)
+    every = git("log", "--date-order", "--reverse", f"--grep=^{TRAILER}: ", "--format=%H", *tips).stdout.split()
+    out, marked = {c: c for r in rows for c in r["landed"]}, {}
     for r in rows:
         if r.get("patch"):  # by mark, landings oldest first, a landing logged twice (`land` run again) once
             marked.setdefault(r["patch"], {}).update(dict.fromkeys(r["landed"]))
-    for c in commits:
+    counted = {}  # each landing a rewrite was counted as: the commit that holds it now
+    for c in every:
         if c in out or not marked or (m := (ch := change(repo, f"{c}^", c))[2]) not in marked:
             continue
-        tips = tips or _tips(repo)
         holding = [t for t in tips if has(t, c)]
-        before = [x for x in marked[m] if not has(x, c) and (has(c, x) or not any(has(t, x) for t in holding))]
+        before = [x for x in marked[m] if not has(x, c) and (has(c, h := counted.get(x, x))
+                                                              or not any(has(t, h) for t in holding))]
         log = git("log", f"--grep=^{TRAILER}: ", "--format=%H%n%B%x00", c).stdout.split("\0")
         applied = [h for h, _, body in (e.strip().partition("\n") for e in log)
                    if h and _told(body) == ch[1] and (h == c or mark(repo, h) == m)]  # its own included
         if len(applied) <= len(before):
             out[c] = before[len(applied) - 1]
-    return out
+            counted[out[c]] = c
+    return {c: out[c] for c in commits if c in out}
 
 
 def _tips(repo: Path) -> list[str]:

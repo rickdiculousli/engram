@@ -146,6 +146,16 @@ def test_an_agents_chat_in_a_worktree_of_the_record_is_never_the_unsaved_last_se
     assert not [l for l in start(w).splitlines() if UNSAVED.search(l)]
 
 
+def test_a_newer_chat_in_a_sibling_folder_named_like_the_record_is_never_its_unsaved_last_session(inner, monkeypatch):
+    w = inner(3)
+    on_day(monkeypatch, datetime(2026, 11, 9, 16, 12, tzinfo=timezone.utc))
+    tools = w["tmp"] / "projects/-home-sam-inner-work-tools"  # `<repo>-tools`, a sibling
+    tools.mkdir()
+    rows = made(20, "2026-11-09T16:05:00", [("O", "Fix the build script."), ("G", "Done.")])
+    (tools / f"{chat_id(20)}.jsonl").write_text("\n".join(r.replace("/home/sam/inner-work", "/home/sam/inner-work-tools") for r in rows) + "\n")
+    assert not [l for l in start(w).splitlines() if UNSAVED.search(l) and chat_id(20) in l]
+
+
 def test_a_chat_marked_skipped_is_never_the_unsaved_last_session(inner, monkeypatch):
     w = inner(3)
     on_day(monkeypatch, datetime(2026, 11, 9, 16, 12, tzinfo=timezone.utc))

@@ -29,7 +29,7 @@ read: never a feature left off without a word.
 | `owner` | whose record it is, as prompts and labels name them; a record's `by` is it in lower case. "the owner" when unset |
 | `zone` | the owner's IANA time zone, made the process's before any command runs; the box's own when unset. A name that isn't a zone is an error |
 | `[domains.<name>] repo` | the area's record repo, or a vault folder |
-| `[domains.<name>] remotes` | parts of its remotes' paths: a session started in a clone of it is its |
+| `[domains.<name>] remotes` | parts of its remotes' paths: a search started in a clone of it searches it |
 | `[domains.<name>] exclude` | paths kept out of its index, beside the record's own `[index] exclude` |
 | `[domains.<name>] sessions_from` | parts of other folders' names its sessions start in |
 | `[domains.<name>] pack` | its pack: a commit of the repo's `.engram/`, or a directory. None: searched, never filed for |

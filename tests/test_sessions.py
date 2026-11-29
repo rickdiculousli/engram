@@ -96,6 +96,7 @@ def test_reading_a_repos_files_from_elsewhere_stays_general(world):
     assert filed("general") == {"c1"} and filed("medical") == set()
 
 
+@pytest.mark.fast
 def test_a_worktree_or_subfolder_of_the_repo_counts_and_a_sibling_named_like_it_doesnt(world):
     root, med = world["root"], world["doms"]["medical"].repo
     from conftest import git
@@ -104,6 +105,7 @@ def test_a_worktree_or_subfolder_of_the_repo_counts_and_a_sibling_named_like_it_
     started = lambda stem, cwd: write_session(root, dashed(cwd), stem, [turn("user", "how is the ankle?", cwd=str(cwd))])
     started("live", med.parent.parent / "elsewhere/wt-live/logs")
     started("gone", Path("/Users/x/.t3/worktrees/health_notes/t3code-1a2b"))  # a worktree since removed
+    started("checkout-gone", Path("/Users/x/.bmesh/checkouts/health_notes/routine.review.1"))
     started("sub", med / "logs")
     write_session(root, "-Users-x-repos-health-notes", "named", [turn("user", "hm")])  # no working folder: by the project's
     started("gone-named", Path("/Users/x/repos/health_notes"))  # a folder gone, by its own name
@@ -115,7 +117,7 @@ def test_a_worktree_or_subfolder_of_the_repo_counts_and_a_sibling_named_like_it_
     started("cousin", Path("/Users/x/.t3/worktrees/health_notes-tools/t3code-9z9z"))
     write_session(root, "-Users-x-repos-health-notes-logs", "prefix", [turn("user", "hm")])
     sessions.ingest(world["doms"], root)
-    assert filed("medical") == {"live", "gone", "sub", "named", "gone-named"}
+    assert filed("medical") == {"live", "gone", "checkout-gone", "sub", "named", "gone-named"}
     assert {"sibling", "cousin", "prefix", "punct", "punct-gone"} <= filed("general")
 
 

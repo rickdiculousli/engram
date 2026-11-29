@@ -245,11 +245,14 @@ def _dashed(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", name)
 
 
+KEPT = ("worktrees",), (".bmesh", "checkouts")  # where worktree tools keep a repo's worktrees: <here>/<repo>/<one>
+
+
 def started_in(s: Session, repo: Path | None) -> bool:
     """Whether the session was started in the repo, a folder under it, or a worktree of it, by the exact path of its
     first working folder, resolved; a live worktree by its `.git` naming the repo. A folder that's gone can't be told
-    by git, so it counts by its own name, or as a folder kept as `worktrees/<the repo's name>/<one>`, where worktree
-    tools keep them. Only a session with no working folder counts by Claude Code's project folder (every character but
+    by git, so it counts by its own name, or as a folder kept as `worktrees/<the repo's name>/<one>` or
+    `.bmesh/checkouts/<the repo's name>/<one>`, where worktree tools keep them. Only a session with no working folder counts by Claude Code's project folder (every character but
     letters and digits a dash) ending in the repo's name, since that name can't tell `health-notes` from
     `health_notes`. A name never counts by a prefix: `<repo>-tools` is a sibling."""
     if not repo:
@@ -263,7 +266,8 @@ def started_in(s: Session, repo: Path | None) -> bool:
     if cwd.exists():
         return _worktree_of(cwd, root)
     parts = cwd.parts
-    return cwd.name == root.name or any(parts[i:i + 2] == ("worktrees", root.name) for i in range(len(parts) - 2))
+    return cwd.name == root.name or any(parts[i:i + len(k) + 1] == (*k, root.name)
+                                        for k in KEPT for i in range(len(parts) - len(k) - 1))
 
 
 def _worktree_of(cwd: Path, root: Path) -> bool:

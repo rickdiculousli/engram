@@ -475,6 +475,14 @@ def test_the_question_he_answered_is_in_claudes_turn_just_before_his_words(env):
     assert adopts("Sam took 10mg of the tablets.", None) == "number 10 not in the record"  # any other kind: an "ok" doesn't make a figure his
 
 
+def test_a_fact_whose_reply_gives_no_question_as_null_is_filed_as_his_own_words(world):
+    fact = {"line": 7, "text": "Sam's ache is better.", "quote": "the ache is better", "answering": None, "date": "not-sure"}
+    out = run([], [fact])
+    assert out["filed"] == 1 and not out["dropped"]
+    [e] = [e for e in store.Store(world["repo"]).events() if e.fm.get("author") == "engram-capture"]
+    assert e.body.endswith("- Sam: “the ache is better”\n") and "answering" not in e.fm
+
+
 THEORY_TOML = TOML + """[links.theory]
 rels = ["feeds", "shared-cause", "amplifier"]
 """
@@ -548,6 +556,14 @@ def test_a_status_sam_agrees_to_is_filed_and_one_only_claude_proposed_is_not(gra
     assert "agreeing to “Should we mark P-01 as provisional now?”" in st.body
     from engram import theory
     assert theory.load(graph["repo"]).status["pattern/P-01"][0] == "provisional"  # the latest status event wins
+
+
+def test_a_status_whose_reply_gives_its_question_as_null_is_filed_as_his_own_words(graph):
+    agreed = {"line": 3, "quote": "yes, mark it provisional", "answering": None, "status": {"id": "pattern/P-01", "to": "provisional"}}
+    out = hourly.run(ask=ask_theory([agreed]), summaries=False, now=LATER)
+    assert out["filed"] == 1 and not out["dropped"]
+    [st] = captured(graph["repo"], "status")
+    assert st.fm["status"] == "provisional" and st.body == "- Sam: “yes, mark it provisional”\n"
 
 
 def test_a_link_sam_agrees_to_is_a_theory_link_in_links_jsonl(graph):

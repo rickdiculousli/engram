@@ -598,7 +598,7 @@ def full_date(fact: dict, said_on: str, words: str | None = None, marks: dict | 
     if words is not None and len(date) in (7, 10) and not fact.get("landmark") and \
             not any(said_date(x, words, said_on) for x in {date, date[:7], date[:4]}):
         his = str(fact.get("as_said") or "")  # the fact's own when, as the reply gives it: his words, or it gives no date
-        if his and verbatim.found(his, words.removesuffix(str(fact.get("answering", "")))):
+        if his and verbatim.found(his, words.removesuffix(str(fact.get("answering") or ""))):
             if holds := [x for x in stretches(his, said_on) if x[0] <= s[0].isoformat() and s[1].isoformat() <= x[1]]:
                 a, b, _ = max(holds)  # every stretch ends the day said, so the latest start is the shortest
                 return a, True, {"range_from": a, "range_to": b, "as_said": his}
@@ -646,7 +646,7 @@ def _his(item: dict, later: dict[int, str], turns: dict[int, str]) -> str | None
     except (TypeError, ValueError):
         line = None
     words = later.get(line)
-    quote, asked = str(item.get("quote", "")), str(item.get("answering", ""))
+    quote, asked = str(item.get("quote", "")), str(item.get("answering") or "")
     if words is None:
         return f"not one of {config.owner()}'s new messages"
     if not quote.strip() or not verbatim.found(quote, words):
@@ -690,7 +690,7 @@ def check(fact: dict, later: dict[int, str], turns: dict[int, str], said_on: str
     why = _his(fact, later, turns)
     if why:
         return why
-    words, asked, text = later[int(fact["line"])], str(fact.get("answering", "")), str(fact.get("text", ""))
+    words, asked, text = later[int(fact["line"])], str(fact.get("answering") or ""), str(fact.get("text", ""))
     if not text.strip():
         return "missing text or quote"
     if len(text.split()) > 40:
@@ -735,7 +735,7 @@ def entry(fact: dict, said_on: str, stem: str, kinds: list[str], abouts: list[st
         elif approx:
             pin = ""
     mine = str(fact.get("as_said") or "")
-    if mine and "as_said" not in said and words and verbatim.found(mine, words.removesuffix(str(fact.get("answering", "")))):
+    if mine and "as_said" not in said and words and verbatim.found(mine, words.removesuffix(str(fact.get("answering") or ""))):
         said["as_said"] = mine
     said |= {"landmark": pin} if pin else {}
     kind = fact.get("kind") if fact.get("kind") in kinds else other
@@ -1598,7 +1598,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
                                    "quote": str(f.get("quote", ""))[:200]})
         else:
             fm, body = entry(f, when[int(f["line"])], path.stem, kinds, known | set(made) if tt else abouts, home,
-                             "\n".join([later[line], str(f.get("answering", ""))]), cur,
+                             "\n".join([later[line], str(f.get("answering") or "")]), cur,
                              p.kinds[0] if p.kinds else "observation", marks, threads.PAST in (tt.made if tt else ()), asked)
             if tt:
                 ids, writes, whys = threaded(f, later[line], tt, when[line], fm["date"], path.stem, made, held)

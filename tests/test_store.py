@@ -253,18 +253,35 @@ def test_show_opens_a_document_whole_within_the_window_else_lists_its_sections(e
     main(["show", "garden/long.md", "--domain", "garden"])  # three sections of 10,500 characters: past the window
     out = capsys.readouterr().out
     assert "Mulch." not in out
-    assert out.startswith("'garden/long.md' is past the 30,000 characters show prints whole; its sections:\n")
+    assert out.startswith("'garden/long.md' is past the 28,500 characters show prints whole; its sections:\n")
     assert "- Part 0\n  ref: garden/long.md#Part 0" in out and "  ref: garden/long.md#Part 2" in out
     assert out.count("- Part 0") == 1 and "@" not in out  # a section cut into chunks is listed once, whole
     from engram.labels import nid
     main(["show", nid("garden/long.md"), "--domain", "garden"])  # by the short name a timeline row gives it
     assert "Mulch." not in capsys.readouterr().out
-    monkeypatch.setattr(cli, "WINDOW", len(beds) - 1)  # what's printed counts, not only the body
+    monkeypatch.setattr(cli, "_room", lambda: len(beds) - 1)  # what's printed counts, not only the body
     main(["show", "garden/beds.md", "--domain", "garden"])
     assert "past the" in capsys.readouterr().out
-    monkeypatch.setattr(cli, "WINDOW", 10)
+    monkeypatch.setattr(cli, "_room", lambda: 10)
     main(["show", "20260928-090030-harvest-42d9", "--domain", "garden"])  # an entry has no sections to list: it prints
     assert "ref: 20260928-090030-harvest-42d9" in capsys.readouterr().out
+
+
+def test_show_prints_whole_what_a_timeline_would_print_whole_in_the_same_repo(env, tmp_path, capsys, monkeypatch):
+    import shutil
+    from conftest import make_repo
+    from engram.cli import main
+    garden = tmp_path / "garden"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "examples/notes", garden)
+    make_repo(garden, {"garden/long.md": "# Long\n" + "".join(f"\n## Part {i}\n" + "Mulch. " * 1500 + "\n" for i in range(3)),
+                       ".claude/settings.json": '{"bashOutputMaxChars": 100000}'})  # the window setup widens
+    env["set_repo"]("garden", garden)
+    monkeypatch.chdir(garden)
+    main(["ingest"])
+    capsys.readouterr()
+    main(["show", "garden/long.md"])  # 31,500 characters: past Claude Code's default, inside this repo's window
+    out = capsys.readouterr().out
+    assert out.count("Mulch.") == 4500 and "its sections" not in out
 
 
 

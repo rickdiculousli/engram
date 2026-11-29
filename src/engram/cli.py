@@ -82,6 +82,11 @@ def _window() -> int:
     return WINDOW
 
 
+def _room() -> int:
+    """What timeline, a belief's trail and show may print: the window less a margin for Claude's own framing."""
+    return int(_window() * 0.95)
+
+
 def cmd_timeline(a):
     from engram import timeline
     domains, told = resolve(Path.cwd(), config.load(), a.domain), False
@@ -104,7 +109,7 @@ def cmd_timeline(a):
             if failed := [s["source"] for s in idx.sources() if s["last_error"]]:  # loud when a read failed, as a search's header is
                 header["errors in"] = ", ".join(failed)
         header, rows = timeline.fit({"domain": d, **header} if len(domains) > 1 else header, rows,
-                                    int(_window() * 0.95) // len(domains), a.format)
+                                    _room() // len(domains), a.format)
         usage.log_search(d, f"timeline {' '.join(a.name)}", [d], "timeline",
                          [{"domain": d, "rank": 1, "ref": ref, "score": 0, "factors": {}}
                           for r in rows for ref in ([r["_ref"]] if "_ref" in r else r["_refs"])])
@@ -167,7 +172,7 @@ def cmd_theory(a):
                 if not a.target:
                     sys.exit("engram: theory trail needs a belief, as belief/<name>")
                 from engram import timeline
-                print(timeline.render(*beliefs.fit(d, a.target, int(_window() * 0.95), skip=a.skip or 0)))
+                print(timeline.render(*beliefs.fit(d, a.target, _room(), skip=a.skip or 0)))
                 return
             if a.action == "change":
                 from engram import theorychange
@@ -199,13 +204,13 @@ def cmd_lenses(a):
             print(f"{name} [{d}]: {l.about}" + (f"\n  for: {l.for_}" if l.for_ else ""))
 
 
-WINDOW = 30_000  # what show prints whole: Claude Code's default Bash output window, in force wherever setup hasn't raised it
+WINDOW = 30_000  # Claude Code's default Bash output window, in force wherever setup hasn't raised it
 
 
 def cmd_show(a):
     own = None if a.domain else repo_domain(Path.cwd(), config.load())  # its own repo's record first, then the rest
     domains = sorted(resolve(Path.cwd(), config.load(), a.domain or "all"), key=lambda d: d != own)
-    choices, long = [], False
+    choices, long, room = [], False, _room()
     for d in domains:
         idx = open_index(index_path(d), readonly=True)
         ref = _registered(d, a.ref)
@@ -216,7 +221,7 @@ def cmd_show(a):
             who = labels.who(row.get("author", ""), search.labels_people(d))
             head = (f"{row['title']}\nref: {row['ref']}\nfrom: {row['pointer']}" + (f"\nby: {who}" if who else "")
                     + (f"\n{config.voice(labels.KEY)}" if labels.coded(who) else "") + "\n")
-            if ("#" not in row["ref"] and not a.as_of and len(f"{head}\n{row['body']}\n") > WINDOW
+            if ("#" not in row["ref"] and not a.as_of and len(f"{head}\n{row['body']}\n") > room
                     and (secs := idx.resolve(row["ref"])[1])):  # a document past the window: its sections
                 row, near, long = None, secs, True
         if idx:
@@ -236,7 +241,7 @@ def cmd_show(a):
             return
         choices += near
     if choices:
-        print(f"{a.ref!r} is past the {WINDOW:,} characters show prints whole; its sections:" if long
+        print(f"{a.ref!r} is past the {room:,} characters show prints whole; its sections:" if long
               else f"no section {a.ref!r}; the sections of that file:")
         secs = {}
         for r in choices:  # a long section's chunks, once

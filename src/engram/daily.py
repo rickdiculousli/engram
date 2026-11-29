@@ -15,7 +15,8 @@ LABEL = "engram.daily"
 REMOTE = ".local/share/engram/"  # the data folder on the second box, under its home
 SESSIONS = REMOTE + "mirror/claude-projects/"  # where the session files land there, for summaries of cleaned-up ones
 KEEP = 7  # backups kept here
-STALE = timedelta(days=2)  # a copy older than this has stopped running
+STALE = timedelta(days=2)  # this long with no run at all since its last one or its job's write is a stopped copy
+FAILS = 2  # runs in a row that failed: the first one's retry, the next day's run, failed too
 AT = [{"Hour": 4, "Minute": 0}]  # when its timed job runs
 STEP_TIMEOUT = 4 * 3600  # seconds a step may take, the first full mirror included, before it's stopped as failed
 # How every step reaches the box: never a prompt, and a link that drops gives up in a couple of minutes, not never.
@@ -53,8 +54,9 @@ def steps() -> list[tuple[str, list[str]]]:
 
 
 def run() -> dict:
-    """Every step in turn, stopping at the first that fails; the outcome is written for `engram health`."""
-    started = _stamp()
+    """Every step in turn, stopping at the first that fails; the outcome is written whole for `engram health`, with
+    `since`, when a run last went right (the first run's start while none has), which a failure keeps."""
+    started, before = _stamp(), _last() or {}
     if not box():
         raise SystemExit("engram daily: no second box; set `[daily] box` in engram's config")
     jobs.rotate(data_path("logs") / "daily.log")
@@ -73,13 +75,23 @@ def run() -> dict:
             for f in (old, *(Path(f"{old}{side}") for side in ("-shm", "-wal"))):
                 f.unlink(missing_ok=True)
     state["finished"] = _stamp()
-    data_path("daily.json").write_text(json.dumps(state))
+    # an older engram's file has no `since`: its good run's end, or its failed run's start
+    good = before.get("since") or before.get("finished" if before.get("ok") else "started")
+    state["since"] = state["finished"] if state["ok"] else good or started
+    state["fails"] = 0 if state["ok"] else (0 if before.get("ok", True) else before.get("fails", 1)) + 1
+    f = data_path("daily.json")
+    tmp = f.with_name(f".{f.name}.tmp")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(f)
     return state
 
 
 def _last() -> dict | None:
-    f = data_path("daily.json")
-    return json.loads(f.read_text()) if f.exists() else None
+    """How the last run went; None when there's been none, or its file doesn't read (the next run writes it afresh)."""
+    try:
+        return json.loads(data_path("daily.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
 
 
 def status() -> str | None:
@@ -90,17 +102,25 @@ def status() -> str | None:
 
 
 def stalled() -> str | None:
-    """While a daily copy is configured: what's wrong when it has never run, or its last run failed or is over STALE
-    old; None otherwise."""
+    """While a daily copy is configured, what's wrong, or None: its last FAILS runs all failed, or none has run for
+    STALE since the latest of its last run and its job file's write, with the box up past a run's start after a wake
+    (`hourly.STALE`) and none going. Why runs: a failed run's retry is the next day's run, so one failure on wake isn't
+    a stopped copy. Why the wake is only a grace: a Mac sleeps most days, so two days counted from it would never pass,
+    and a run that stops before writing its outcome would never be told."""
     if not box():
         return None
-    if not (s := _last()):
-        return "has never run"
-    if not s.get("ok"):
-        return f"failed at {s.get('failed_step')} on {s.get('finished')}"
-    if datetime.now().astimezone() - datetime.fromisoformat(s["finished"]) > STALE:
-        return f"hasn't run since {s['finished']}"
-    return None
+    s = _last() or {}
+    if not s.get("ok", True) and s.get("fails", 1) >= FAILS:
+        return f"has failed since {s.get('since') or s['finished']}, last at {s.get('failed_step')} on {s['finished']}"
+    from engram import hourly, setup
+    d, load = setup.jobs_at() or (None, False)
+    f = d and jobs.path(d, LABEL)
+    marks = [*([datetime.fromisoformat(s["finished"])] if s else []),
+             *([datetime.fromtimestamp(f.stat().st_mtime).astimezone()] if f and f.exists() else [])]
+    now = datetime.now().astimezone()
+    if marks and now - max(marks) <= STALE or now - jobs.up_since() <= hourly.STALE or load and jobs.running(LABEL):
+        return None
+    return f"hasn't run since {s['finished']}" if s else "has never run"
 
 
 def install(agents: Path | None = None, load: bool = True) -> Path:

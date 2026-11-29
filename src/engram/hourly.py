@@ -302,8 +302,8 @@ def failing() -> list[str]:
     engram.toml that can't be used, or its pack that doesn't load, either of which leaves its area's hourly work undone
     (with no run error, for a pack); the hourly job's last FAILS runs since its file was last written all failed, with
     what of the last one's error no part before says (a push that keeps failing is one), and unsaid when they say all
-    of it; and the hourly job with no run at all for STALE since its file was written or the box last came up, and none
-    going. Empty when all is well."""
+    of it; the hourly job with no run at all for STALE since its file was written or the box last came up, and none
+    going; and the daily copy's own (`daily.stalled`). Empty when all is well."""
     with contextlib.closing(capture.db()) as c:
         repos = [(d, Path(r)) for d, r in c.execute("SELECT domain, root FROM repo")]
         runs = c.execute("SELECT at, ok, error FROM run ORDER BY rowid DESC LIMIT ?", (FAILS,)).fetchall()
@@ -330,6 +330,8 @@ def failing() -> list[str]:
                 out.append(f"the hourly job's last {FAILS} runs failed ({'; '.join(why)[:200]})")
         elif capture._now() - max([written, jobs.up_since(), *(r[0] for r in ended[:1])]) > STALE and not running():
             out.append(f"the hourly job hasn't run since {max([written, *(r[0] for r in ended[:1])]):%Y-%m-%d %H:%M}")
+    if copy := daily.stalled():
+        out.append(f"the daily copy {copy}")
     return out
 
 
@@ -434,8 +436,6 @@ def session_start(payload: dict) -> str:
     except config.ConfigError as e:
         return broken(e)
     out = [line] if (line := needs_fixing(failing())) else []
-    if copy := daily.stalled():  # not capture's: its own line, so it never reads as capture broken
-        out.append(f"engram's daily copy {copy}: run `engram health` and tell {config.owner()} in one line.")
     if isinstance(w := setup.settings(found[1]).get(setup.WINDOW_KEY), int) and w >= setup.BASH_BUDGET:  # only a window that wide holds a long timeline whole
         out.append(READ_WHOLE)
     with contextlib.suppress(Exception):  # where the last session stopped is a help too, never a block

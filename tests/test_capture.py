@@ -1372,23 +1372,89 @@ def test_a_record_summaries_failure_is_the_runs_error(world, monkeypatch):
     assert "record summaries medical: RuntimeError: usage limit" in run([])["error"]
 
 
-def test_a_daily_copy_that_failed_went_quiet_or_never_ran_is_its_own_line(world):
+def test_a_daily_copy_that_failed_twice_in_a_row_or_had_no_run_for_two_days_is_named_at_session_start(world):
     from engram import daily
     cfg, daily_json = world["tmp"] / "config.toml", world["tmp"] / "data/daily.json"
-    def last(ok, ago):
+    def last(ok, ago, since=None):
         at = (datetime.now().astimezone() - ago).isoformat(timespec="seconds")
-        daily_json.write_text(json.dumps({"started": at, "ok": ok, "finished": at} | ({} if ok else {"failed_step": "pull backups"})))
+        daily_json.write_text(json.dumps({"started": at, "ok": ok, "finished": at, "since": since or at}
+                                         | ({} if ok else {"failed_step": "pull backups"})))
         return hourly.session_start(world["payload"])
     assert last(False, timedelta(hours=1)) == hourly.READ_WHOLE  # no daily copy configured: nothing to say
     cfg.write_text(cfg.read_text() + '[daily]\nbox = "spare"\n')
     daily_json.unlink()
-    assert hourly.session_start(world["payload"]).startswith("engram's daily copy has never run: run `engram health`")
+    assert hourly.session_start(world["payload"]).startswith("engram's background jobs need fixing: the daily copy has never run.")
     assert daily.status() == "daily copy to spare: never run"
-    failed = last(False, timedelta(hours=1))
-    assert failed.startswith("engram's daily copy") and "pull backups" in failed and "capture" not in failed
+    good = (datetime.now().astimezone() - timedelta(days=3)).isoformat(timespec="seconds")
+    assert last(False, timedelta(hours=1), since=good) == hourly.READ_WHOLE  # one failed run: the next day's retries it
+    daily_json.write_text(json.dumps(json.loads(daily_json.read_text()) | {"fails": daily.FAILS}))
+    failed = hourly.session_start(world["payload"])
+    assert failed.startswith(f"engram's background jobs need fixing: the daily copy has failed since {good}") and "pull backups" in failed
     quiet = last(True, timedelta(days=3))
-    assert quiet.startswith("engram's daily copy") and "capture" not in quiet
+    assert quiet.startswith("engram's background jobs need fixing: the daily copy hasn't run since")
     assert last(True, timedelta(hours=20)) == hourly.READ_WHOLE
+    # one failed run is the next day's to retry: it keeps when the copy last went right
+    before = json.loads(daily_json.read_text())["since"]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(daily.subprocess, "run", lambda cmd, **kw: daily.subprocess.CompletedProcess(cmd, int(cmd[0] == "ssh"), "", ""))
+        assert not daily.run()["ok"]
+    assert json.loads(daily_json.read_text())["since"] == before
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
+
+
+def test_a_daily_copy_just_installed_just_woken_failed_once_or_running_isnt_a_stopped_one(world, monkeypatch):
+    from engram import daily
+    cfg, daily_json = world["tmp"] / "config.toml", world["tmp"] / "data/daily.json"
+    cfg.write_text(cfg.read_text() + '[daily]\nbox = "spare"\n')
+    now = datetime.now().astimezone()
+    job = daily.install(world["tmp"] / "LaunchAgents", load=False)
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # its first 04:00 is still to come
+    os.utime(job, ((now - timedelta(days=3)).timestamp(),) * 2)
+    assert "the daily copy has never run" in hourly.session_start(world["payload"])
+    good = (now - timedelta(days=2, hours=4)).isoformat(timespec="seconds")
+    daily_json.write_text(json.dumps({"started": good, "ok": True, "finished": good}))  # as an older engram wrote it
+    monkeypatch.setattr(hourly.jobs, "up_since", lambda: now - timedelta(minutes=5))  # shut for a weekend, just woken
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # the run missed asleep starts on wake
+
+    def fails():  # the box out of reach
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(daily.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, int(cmd[0] == "ssh"), "", ""))
+            assert not daily.run()["ok"]
+    fails()  # and fails, the link not back yet
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # the next day's run retries it
+    fails()
+    assert f"the daily copy has failed since {good}, last at archive on the box" in hourly.session_start(world["payload"])
+    daily_json.write_text(json.dumps({"started": good, "ok": True, "finished": good, "since": good}))
+    monkeypatch.setattr(hourly.jobs, "up_since", lambda: now - timedelta(days=5))
+    assert "the daily copy hasn't run since" in hourly.session_start(world["payload"])
+    monkeypatch.setattr(setup, "jobs_at", lambda: (world["tmp"] / "LaunchAgents", True))
+    monkeypatch.setattr(daily.jobs, "running", lambda label: label == daily.LABEL)  # a run of it going, however long
+    assert daily.stalled() is None
+
+
+def test_a_daily_copy_that_stops_without_saying_so_is_named_two_days_on_however_often_the_mac_wakes(world, monkeypatch):
+    from engram import daily
+    cfg, daily_json = world["tmp"] / "config.toml", world["tmp"] / "data/daily.json"
+    cfg.write_text(cfg.read_text() + '[daily]\nbox = "spare"\n')
+    now = datetime.now().astimezone()
+    job = daily.install(world["tmp"] / "LaunchAgents", load=False)
+    os.utime(job, ((now - timedelta(days=30)).timestamp(),) * 2)
+    monkeypatch.setattr(hourly.jobs, "up_since", lambda: now - timedelta(hours=8))  # it slept last night
+
+    def good(ago):
+        at = (now - ago).isoformat(timespec="seconds")
+        daily_json.write_text(json.dumps({"started": at, "ok": True, "finished": at, "since": at, "fails": 0}))
+        return at
+    at = good(timedelta(days=10))
+    assert f"the daily copy hasn't run since {at}" in hourly.session_start(world["payload"])
+    good(timedelta(days=1))
+    with pytest.MonkeyPatch.context() as m:  # a run that raises before its end: rsync isn't on the job's PATH
+        m.setattr(daily.subprocess, "run", lambda cmd, **kw: (_ for _ in ()).throw(FileNotFoundError(cmd[0])))
+        with pytest.raises(FileNotFoundError):
+            daily.run()
+    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # its last run was a day ago
+    at = good(timedelta(days=2, hours=1))  # and none since
+    assert f"the daily copy hasn't run since {at}" in hourly.session_start(world["payload"])
 
 
 def test_the_session_start_cuts_only_the_picture_at_a_line_to_fit_the_hooks_window(world, monkeypatch):

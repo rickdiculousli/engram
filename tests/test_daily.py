@@ -1,5 +1,6 @@
 import json
 import subprocess
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -67,3 +68,21 @@ def test_a_step_that_never_finishes_is_stopped_as_failed(env, monkeypatch):
     state = daily.run()
     assert not state["ok"] and state["failed_step"] == "archive on the box"
     assert waits and all(w == daily.STEP_TIMEOUT for w in waits)
+
+
+@pytest.mark.fast
+def test_a_run_after_an_older_engrams_file_keeps_when_the_copy_last_went_right(env, monkeypatch):
+    (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
+    at = (datetime.now().astimezone() - timedelta(days=3)).isoformat(timespec="seconds")
+    env["data"].mkdir(parents=True, exist_ok=True)
+    f = env["data"] / "daily.json"
+    monkeypatch.setattr(daily.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, int(cmd[0] == "ssh"), "", ""))
+    f.write_text(json.dumps({"started": at, "ok": False, "failed_step": "pull backups", "finished": at}))  # no `since`
+    assert daily.stalled() == f"hasn't run since {at}"
+    assert not daily.run()["ok"]  # failing since the older engram's failed run started, not since this one
+    assert daily.stalled().startswith(f"has failed since {at}, last at archive on the box")
+    f.write_text(json.dumps({"started": at, "ok": True, "finished": at}))
+    assert daily.run()["since"] == at  # a good run of an older engram's is when it last went right
+    f.write_text('{"started": "2026-')  # a file cut off partway
+    assert daily.stalled() == "has never run" and not daily.run()["ok"]
+    assert json.loads(f.read_text())["fails"] == 1 and [p.name for p in env["data"].glob(".daily*")] == []

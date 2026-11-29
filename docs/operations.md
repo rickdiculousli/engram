@@ -82,7 +82,7 @@ How the pass behaves is each repo's rules section of `.engram/README.md` and `sk
 - a pack that didn't load, and why (the session-start hook shows it too)
 - each domain's rewiring drift, or that it's current; for a vault whose summaries are on, its last hourly run, its pages and any page left alone
 - re-ingests caused by changed file prefixes
-- while `[daily]` is set, the daily copy's last run, or that it has never run; a failed run, none in two days or none yet is also a line at session start, apart from capture's
+- while `[daily]` is set, the daily copy's last run, or that it has never run; two failed runs in a row, or none for two days since its last run or its job file's write, is also named in the session-start line ([technical](technical.md#setup))
 - this week's weekly pass on each repo: landed, running or stopped, or failed and why; a failure is told here and never at session start
 - a weekly page a Mac couldn't open, and where it is
 - any push left failing, or a rebase left for the owner

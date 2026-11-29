@@ -26,7 +26,7 @@ from dataclasses import dataclass, field, replace
 
 import yaml
 
-from engram import recsum, verbatim
+from engram import frontmatter, recsum, verbatim
 
 DIR = "wiki"
 CONCEPTS, SOURCES = f"{DIR}/concepts", f"{DIR}/sources"
@@ -228,7 +228,7 @@ def _split(text: str) -> tuple[dict, str, dict[str, list[list[str]]]]:
     try:  # YAML, as Obsidian's property editor writes it: block lists and bare strings as well as the JSON rendered
         props = yaml.load("\n".join(lines[1:end]), Loader=yaml.BaseLoader) or {}
     except yaml.YAMLError as e:
-        raise Unreadable(f"properties that don't read: {e}") from e
+        raise Unreadable(f"properties that don't read: {frontmatter.problem(e)}") from e
     if not isinstance(props, dict):
         raise Unreadable("properties that aren't a mapping")
     body = lines[end + 1:]

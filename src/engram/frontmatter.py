@@ -25,9 +25,15 @@ def page(text: str) -> tuple[dict | None, str, str | None]:
     try:
         fields, body = split(text)
     except (ValueError, yaml.YAMLError) as e:
-        at = getattr(e, "problem_mark", None)  # the YAML's line, the file's second being its first
-        return None, text, f"line {at.line + 2}: {e.problem}" if at else str(e)
+        return None, text, problem(e)
     return fields, body, None
+
+
+def problem(e: Exception) -> str:
+    """Why front matter doesn't parse, in one line: at the file's line where YAML gives one, its first being the
+    file's second."""
+    at = getattr(e, "problem_mark", None)
+    return f"line {at.line + 2}: {e.problem}" if at else str(e).split("\n", 1)[0]
 
 
 def _scalar(v: str) -> str:

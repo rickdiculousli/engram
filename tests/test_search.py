@@ -172,6 +172,7 @@ def test_one_page_with_bad_front_matter_is_skipped_by_name_and_the_rest_still_re
     (notes / ".obsidian").mkdir(parents=True)  # a vault, whose own reading of front matter comes after
     (notes / "beds.md").write_text("---\ntags: [garden]\n---\n# Beds\n\n## South bed\nThe basil bolted.\n")
     (notes / "broken.md").write_text("---\ntitle: [unclosed\n---\n# Broken\n\nbasil here too\n")
+    (notes / "odd.md").write_text("---\ntitle: a\x01b\n---\n# Odd\n")  # a control character YAML refuses
     env["set_repo"]("notes", notes, pack=None)
     main(["ingest", "--domain", "notes"])
     assert [r["ref"] for r in search.search("basil", ["notes"])] == ["beds.md#South bed"]
@@ -180,8 +181,10 @@ def test_one_page_with_bad_front_matter_is_skipped_by_name_and_the_rest_still_re
     assert [r["ref"] for r in search.search("basil", ["notes"])] == ["beds.md#North bed"]
     capsys.readouterr()
     main(["health"])
-    named = [l for l in capsys.readouterr().out.splitlines() if "broken.md" in l]
-    assert len(named) == 1 and "skipped" in named[0]
+    told = capsys.readouterr().out
+    named = [l for l in told.splitlines() if "broken.md" in l]
+    assert len(named) == 1 and "skipped" in named[0] and "broken.md (line 2: " in named[0]
+    assert "odd.md (unacceptable character #x0001" in named[0] and "<unicode string>" not in told  # each in one line
     (notes / "broken.md").write_text("---\ntitle: mended\n---\n# Broken\n\nbasil here too\n")
     main(["ingest", "--domain", "notes"])
     main(["health"])

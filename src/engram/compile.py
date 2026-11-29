@@ -195,10 +195,13 @@ def book(root: Path) -> Book:
     concepts, sources = {}, {}
     for f in sorted(files):
         name = Path(f).stem
-        if f.startswith(wiki.CONCEPTS + "/"):
-            concepts[name] = wiki.parse_concept(name, at_head(root, f) or "")
-        elif f.startswith(wiki.SOURCES + "/"):
-            sources[name] = wiki.parse_source(name, at_head(root, f) or "")
+        try:
+            if f.startswith(wiki.CONCEPTS + "/"):
+                concepts[name] = wiki.parse_concept(name, at_head(root, f) or "")
+            elif f.startswith(wiki.SOURCES + "/"):
+                sources[name] = wiki.parse_source(name, at_head(root, f) or "")
+        except wiki.Unreadable as e:  # committed past lint's guard (GitHub's editor, --no-verify): the page is named
+            raise wiki.Unreadable(f"{f}: {e}") from None
     return Book(Path(root), its, concepts, sources, titles(its), files,
                 list(st.config.wiki.pillars))
 

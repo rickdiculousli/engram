@@ -275,6 +275,15 @@ def test_a_source_writes_its_page_and_its_concepts_in_one_commit(compiled):
     assert cmp.due("essays", cmp.items(repo), 0) == ["posts/cues.md"]  # the source is compiled once
 
 
+def test_a_page_whose_properties_dont_read_at_head_is_named_when_the_book_is_read(compiled):
+    from engram import compile as cmp, wiki
+    repo, page = compiled["repo"], compiled["repo"] / "wiki/concepts/Cues.md"
+    page.write_text(page.read_text().replace('pillar: "habits"', "pillar: [habits", 1))
+    git(repo, "commit", "-q", "--no-verify", "-am", "an edit made past lint")
+    with pytest.raises(wiki.Unreadable, match="^wiki/concepts/Cues.md: properties that don't read"):
+        cmp.book(repo)
+
+
 def test_a_second_source_adds_to_a_page_and_leaves_the_rest_byte_for_byte(compiled):
     from engram import compile as cmp
     repo = compiled["repo"]

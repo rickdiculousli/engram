@@ -111,6 +111,7 @@ def test_nothing_of_yours_changes_through_install_runs_search_timeline_uninstall
     assert state(v) == whole  # with the setting removed and the folder deleted, the vault is as it was
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("show_in, why", [
     ("/elsewhere", "isn't a folder in the vault"), ("../elsewhere", "isn't a folder in the vault"),
     (".engram", "isn't a folder in the vault"), (".", "isn't a folder in the vault"), ("Garden", "holds Basil.md"),
@@ -162,6 +163,7 @@ def test_after_install_alone_and_the_last_repo_torn_down_a_session_comes_back_da
 
 
 # 4. It heals and undoes
+@pytest.mark.fast
 def test_a_session_in_the_vault_puts_the_job_back_silently_and_uninstall_restores_the_settings_byte_for_byte(garden, monkeypatch, capsys):
     sp = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "settings.json"
     sp.parent.mkdir()
@@ -205,6 +207,7 @@ def test_with_engrams_folder_on_or_off_search_timelines_and_every_notes_links_re
 
 
 # 6. Links reach notes
+@pytest.mark.fast
 @pytest.mark.parametrize("app", [{"newLinkFormat": "shortest"}, {}, {"newLinkFormat": "relative"}, {"newLinkFormat": "absolute"},
                                  {"newLinkFormat": "shortest", "useMarkdownLinks": True}, {"newLinkFormat": "relative", "useMarkdownLinks": True}])
 def test_each_row_links_only_the_owners_notes_it_bears_on_in_the_form_the_vault_writes(garden, app):
@@ -221,6 +224,7 @@ def test_each_row_links_only_the_owners_notes_it_bears_on_in_the_form_the_vault_
 
 
 # 7. One page per session
+@pytest.mark.fast
 def test_a_session_keeps_one_page_however_often_summarized_and_a_copy_or_renamed_page_is_left(garden, monkeypatch):
     v = garden["vault"]
     hourly_run()
@@ -238,6 +242,7 @@ def test_a_session_keeps_one_page_however_often_summarized_and_a_copy_or_renamed
 
 
 # 8. A failed run touches nothing
+@pytest.mark.fast
 @pytest.mark.parametrize("fails", ["summaries", "read", "pages"])
 def test_a_run_that_fails_part_way_leaves_the_pages_shown_as_they_were(garden, monkeypatch, fails):
     v = garden["vault"]
@@ -263,6 +268,7 @@ def test_a_run_that_fails_part_way_leaves_the_pages_shown_as_they_were(garden, m
 
 
 # 9. Written only on change
+@pytest.mark.fast
 def test_a_page_is_rewritten_only_on_change_and_a_rename_obsidian_made_settles_as_it_left_it(garden):
     v = garden["vault"]
     hourly_run()
@@ -277,6 +283,7 @@ def test_a_page_is_rewritten_only_on_change_and_a_rename_obsidian_made_settles_a
     assert page.read_bytes() == left and vaultpages.last_runs()["garden"]["written"] == 0
 
 
+@pytest.mark.fast
 def test_telling_whether_a_vault_changed_reads_no_note(garden, monkeypatch):
     """Every search asks first whether the vault changed; that's a file listing, never a read of every note."""
     real, d = Path.read_text, config.load()["garden"]

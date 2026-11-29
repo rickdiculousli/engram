@@ -90,6 +90,7 @@ def rec(env):
     return {"repo": repo, "ankle": ankle.id, "join": join.id}
 
 
+@pytest.mark.fast
 def test_entries_are_indexed_as_themselves(rec):
     idx = open_index(index_path("medical"), readonly=True)
     row = idx.get(rec["ankle"])
@@ -112,6 +113,7 @@ def test_the_theory_graph_draws_loops_and_keeps_statuses(rec):
     assert "-->|1|" in theory.mermaid(g) and "-.->|shared-cause|" in theory.mermaid(g)
 
 
+@pytest.mark.fast
 def test_a_timeline_shows_only_the_loops_it_touches_with_their_path(rec):
     _, rows = timeline.chain("medical", [], "my cramp flare")
     loops = [r for r in rows if r.get("theory", "").startswith("Loop")]
@@ -259,6 +261,7 @@ def test_a_unit_takes_one_top_five_place(rec):
     assert sum(1 for x in results if x["ref"] in members) == 1  # the other places go to other records
 
 
+@pytest.mark.fast
 def test_an_entry_with_no_story_takes_its_series_or_chain_stories():
     from types import SimpleNamespace as E
     from engram.sources.events import inherited

@@ -266,6 +266,7 @@ def test_a_pass_cut_by_its_budget_says_so(served):
     assert [r for r in refine.ledger() if r["repo"]][-1]["error"] == "error max budget usd"
 
 
+@pytest.mark.fast
 def test_a_pass_on_request_starts_on_its_own_and_health_survives_a_hand_edited_ledger(served, monkeypatch):
     started = []
     monkeypatch.setattr(refine.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))

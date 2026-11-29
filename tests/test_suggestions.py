@@ -216,6 +216,7 @@ def test_56_an_insight_that_names_no_note_is_rejected_where_the_repo_requires_on
     assert [d for d in out["dropped"] if "note" in d["why"]]
 
 
+@pytest.mark.fast
 def test_57_linking_a_moment_never_changes_a_status(env):
     """True today: links are placed, statuses are the owner's."""
     repo = make_repo(env["tmp"] / "repos/med", {
@@ -383,6 +384,7 @@ def test_a_suggestion_is_adopted_in_conversation_only_with_his_words_and_shows_t
     assert theory.who(g, "belief/on-the-outside") == "raised by the guide, adopted by Sam: “I am on the outside a lot”"
 
 
+@pytest.mark.fast
 def test_the_theory_is_read_only_where_its_words_or_kinds_are(env, monkeypatch):
     """A record with no theory words and no kinds of its own files and prints where things stand without reading the
     theory more than `engram now`'s one read of its Discoveries."""

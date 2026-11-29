@@ -165,6 +165,7 @@ def test_the_gated_box_moves_by_name_only_back_to_a_tag_it_released(env, box):
     assert release.to_tag(box["code"], TODAY) == TODAY  # a rollback to a release it made
 
 
+@pytest.mark.fast
 def test_a_gate_with_no_baseline_is_an_error_the_release_reports(env):
     cfg = env["tmp"] / "config.toml"
     cfg.write_text((cfg.read_text() if cfg.exists() else "") + '[review]\ngate = "notes"\n')

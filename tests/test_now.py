@@ -9,6 +9,8 @@ from engram import capture, now
 from engram.cli import main
 from engram.store import Store
 
+pytestmark = pytest.mark.fast
+
 CURRENT = """
 from engram.pack import Current
 pack.current = Current(entity_kind="med-change", entity_prefix="med", detail="dose", statuses=("taking", "stopped"),

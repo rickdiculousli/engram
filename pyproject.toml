@@ -21,3 +21,5 @@ packages = ["src/engram"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = ["fast: in the pre-commit's set (`pytest -m fast`): a fraction of a second each, mostly logic that builds no repo"]

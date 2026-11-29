@@ -79,6 +79,7 @@ def run(calls, facts=(), now=LATER, **kw):
     return hourly.run(ask=fake(list(facts), calls), summaries=False, now=now, **kw)
 
 
+@pytest.mark.fast
 def test_sams_messages_include_short_replies_and_skip_injected_text(world):
     got = capture.owners(capture._parse(world["path"]))
     assert list(got.values()) == ["how is my knee?", "yes", "I started Orvexa, 1 tablet 40 mg, on 2026-10-15 and the ache is better"]
@@ -343,6 +344,7 @@ def test_a_repos_own_pre_commit_keeps_running(world):
     assert (repo / ".engram/hooks/pre-commit").read_text() == "#!/bin/sh\necho mine\n"
 
 
+@pytest.mark.fast
 def test_dates_from_the_day_he_said_it_and_numbers_from_his_words_and_the_question_he_answered():
     later = {5: "stopped Zentrafen, started Quillmar around then", 7: "my knee felt sore last night", 9: "took it 3 days ago",
              11: "it was the same as she said", 13: "ok, go with that", 15: "pain was 7/10 today"}
@@ -397,6 +399,7 @@ def test_dates_from_the_day_he_said_it_and_numbers_from_his_words_and_the_questi
     assert capture.check(fact(15, "Sam's pain was 7 out of 10 on 2026-09-22.", "pain was 7/10 today"), later, {}, "2026-09-22") is None
 
 
+@pytest.mark.fast
 def test_the_question_he_answered_is_in_claudes_turn_just_before_his_words(env):
     path = env["tmp"] / "projects" / "-Users-x-repos-notes" / "s.jsonl"
     path.parent.mkdir(parents=True)
@@ -584,6 +587,7 @@ def test_a_relative_day_is_counted_from_when_he_said_it_and_a_bare_month_stays(k
     assert "“I started it about 2 days ago”" in started["body"]  # the verbatim quote stays in the body
 
 
+@pytest.mark.fast
 def test_relative_phrases():
     days = lambda w: [(a, est) for a, b, est, _ in capture.relative_days(w, "2026-09-23")]  # a Wednesday
     assert days("about 2 days ago") == [("2026-09-21", True)]
@@ -609,6 +613,7 @@ def test_relative_phrases():
         assert [(a, est) for a, b, est, _ in capture.relative_days(other, "2026-09-23")] == today, other
 
 
+@pytest.mark.fast
 def test_a_stretch_up_to_the_day_said_is_read_and_what_only_looks_like_one_is_not():
     span = lambda w: [(a, b) for a, b, _ in capture.stretches(w, "2026-09-23")]
     assert span("the past week and a half-ish") == [("2026-09-12", "2026-09-23")] and span("the last 3 months") == [("2026-06-23", "2026-09-23")]
@@ -630,6 +635,7 @@ def when(fm: dict) -> tuple:
     return tuple(fm.get(k) for k in ("date", "approx", "range_from", "range_to", "as_said"))
 
 
+@pytest.mark.fast
 def test_a_fact_whose_own_when_is_a_stretch_is_filed_as_the_stretch_and_what_he_gave_stands():
     def fm(date, words, quote="the knee ached after the stairs", said=SAID, **more):
         return capture.entry({"text": "Knee ached after the stairs", "quote": quote, "date": date, **more}, said, "s1", ["observation"], [], "", words)[0]
@@ -667,6 +673,7 @@ def test_a_fact_whose_own_when_is_a_stretch_is_filed_as_the_stretch_and_what_he_
     assert fm("2019-06-01", "sore for the past 10 years, and had surgery in 2019", "had surgery in 2019", as_said="the past 10 years")["date"] == "2019"
 
 
+@pytest.mark.fast
 def test_his_date_words_are_kept_and_his_hedges_set_the_ends():
     from engram import periods
     assert when(filed("a couple of weeks ago my knee ached")) == ("2026-09-26", "true", "2026-09-26", "2026-10-17", "a couple of weeks ago")
@@ -693,6 +700,7 @@ def test_his_date_words_are_kept_and_his_hedges_set_the_ends():
         assert [a < b for a, b, *_ in capture.relative_days(quote, SAID)] == [True], quote
 
 
+@pytest.mark.fast
 def test_a_written_date_or_a_month_stays_as_said_and_code_counts_over_the_model():
     assert when(filed("on the 3rd of September it ached", "2026-09-03")) == ("2026-09-03", None, None, None, None)
     assert when(filed("on the 3rd of September, about six months ago", "2026-09-03"))[:3] == ("2026-09-03", None, None)
@@ -707,6 +715,7 @@ def test_a_written_date_or_a_month_stays_as_said_and_code_counts_over_the_model(
     assert when(filed("two hours ago it ached", SAID))[:2] == (SAID, None)  # counted: today
 
 
+@pytest.mark.fast
 def test_the_verb_may_a_later_third_his_words_in_the_text_and_a_written_day_over_a_count():
     assert when(filed("staying up late may be why it aches", SAID)) == (SAID, None, None, None, None)
     assert when(filed("it ached in late May"))[2:] == ("2026-05-21", "2026-05-31", "late May")
@@ -744,6 +753,7 @@ def _landmarks(tmp_path, entries: list[dict], links: list[dict] = ()) -> dict:
 BORN = "1990-06-15"  # made up
 
 
+@pytest.mark.fast
 def test_a_landmark_is_dated_by_the_firm_entry_heading_its_chain(tmp_path):
     born = {"id": "20261001-090000-observation-b0b0", "date": BORN, "landmark": "birth"}
     assert _landmarks(tmp_path / "a", [born]) == {"birth": BORN}
@@ -754,6 +764,7 @@ def test_a_landmark_is_dated_by_the_firm_entry_heading_its_chain(tmp_path):
     assert _landmarks(tmp_path / "e", [{"date": "1990-06", "landmark": "birth"}, born]) == {"birth": BORN}  # a month restating a day
 
 
+@pytest.mark.fast
 def test_an_age_is_years_from_the_birth_landmark_else_not_sure():
     age = lambda quote, birth=BORN, model="not-sure": when(capture.entry(
         {"text": "Knee ached", "quote": quote, "date": model}, SAID, "s1", ["observation"], [], "", quote,
@@ -782,6 +793,7 @@ def test_an_age_is_years_from_the_birth_landmark_else_not_sure():
 MOVED = "2016-10-01"  # made up
 
 
+@pytest.mark.fast
 def test_a_landmark_pins_a_memory_and_a_firm_fact_dates_it():
     from engram import periods
     pin = lambda quote, marks={"move": MOVED}, **f: capture.entry(
@@ -822,6 +834,7 @@ def test_the_filer_is_shown_each_landmark_and_its_date(world):
     assert f"move ({MOVED})" in calls[0]
 
 
+@pytest.mark.fast
 def test_a_two_ended_row_prints_both_ends(tmp_path, env):
     from engram import search, timeline
     from test_store import _searchable
@@ -837,6 +850,7 @@ def test_a_two_ended_row_prints_both_ends(tmp_path, env):
     assert "(~2026-03-01 to 2026-05-31, " in out
 
 
+@pytest.mark.fast
 def test_a_date_he_never_gave_is_not_sure_and_a_named_month_is_kept():
     said = "2026-10-24"  # a Saturday
     last_time = {"date": "2026-10-07", "quote": "Last time I was going to sleep"}
@@ -853,6 +867,7 @@ def test_a_date_he_never_gave_is_not_sure_and_a_named_month_is_kept():
     assert (fm["date"], fm["date_note"], fm["reported"]) == ("not-sure", "reported; when it happened wasn't said", said)
 
 
+@pytest.mark.fast
 def test_an_impossible_day_is_never_filed():
     assert capture.full_date({"date": "2026-02-30"}, "2026-03-02") == ("not-sure", False, {})
     fm, _ = capture.entry({"text": "Knee ached", "quote": "knee ached", "date": "2026-02-30"},
@@ -860,6 +875,7 @@ def test_an_impossible_day_is_never_filed():
     assert fm["date"] != "2026-02-30"
 
 
+@pytest.mark.fast
 def test_a_past_episode_dated_the_day_he_said_it_is_not_sure_and_a_month_is_the_latest_one():
     said, words = "2026-10-24", "Last time I was going to sleep and my back got tweaked"
     assert capture.full_date({"date": said, "quote": words}, said, words) == ("never-said", False, {})
@@ -868,6 +884,7 @@ def test_a_past_episode_dated_the_day_he_said_it_is_not_sure_and_a_month_is_the_
     assert not capture.said_date("2025-10", "in October", said) and not capture.said_date("2026-11", "in November", said)
 
 
+@pytest.mark.fast
 def test_a_past_episode_left_not_sure_is_never_filed_at_the_day_he_said_it():
     said, past = "2026-10-24", "Last time I was going to sleep my back got tweaked"
     assert capture.full_date({"date": "not-sure", "quote": past}, said, past) == ("never-said", False, {})
@@ -905,6 +922,7 @@ def test_the_job_files_a_date_never_said_as_not_sure_and_an_undated_repeat_stays
     assert [d["text"] for d in out["dropped"] if d["why"].startswith("already in")] == ["Bicycle knee is sore."]
 
 
+@pytest.mark.fast
 def test_a_long_title_is_cut_at_a_word():
     text = "Left mid-trap cramp (centre line to scapula) plus a little left lat; came on at rest, sitting at the computer after waking up"
     assert capture.cut_title(text) == "Left mid-trap cramp (centre line to scapula) plus a little left lat; came on at rest, sitting at the computer after…"
@@ -1041,6 +1059,7 @@ def test_the_same_occurrence_is_still_a_repeat(tension):
         assert [d["why"].startswith("already in") and where in d["why"] for d in out["dropped"]] == [True], (fact, where)
 
 
+@pytest.mark.fast
 def test_a_restart_or_a_changed_dose_is_not_a_repeat():
     from engram import now
     cur = pack.Current(entity_kind="med-change", detail="dose", repeats={"taking": {"taking"}})
@@ -1098,6 +1117,7 @@ def test_a_later_occurrence_is_kept_unless_this_session_saved_the_document_that_
     assert capture.forms(capture._parse(path), repo) == {"reference/form.md"}  # a date in its name counts
 
 
+@pytest.mark.fast
 def test_same_occurrence_dates():
     same = capture.same_occurrence
     week = {"date": "2026-10-24", "approx": "true", "range_from": "2026-10-24", "range_to": "2026-11-04"}  # filed as a stretch
@@ -1557,6 +1577,7 @@ def test_the_hourly_job_stays_while_a_domain_only_wants_its_summaries(world, env
     assert plist.exists()
 
 
+@pytest.mark.fast
 def test_the_hourly_job_installs_on_a_box_with_no_repo_set_up(env, monkeypatch):
     got = {}
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["tmp"] / "claude"))

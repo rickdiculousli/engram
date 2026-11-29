@@ -6,6 +6,8 @@ import pytest
 
 from engram import cli, paths
 
+pytestmark = pytest.mark.fast
+
 SRC = Path(__file__).resolve().parents[1]
 
 

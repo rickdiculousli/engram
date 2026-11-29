@@ -8,6 +8,8 @@ from conftest import git, make_repo
 from engram import commitmsg, figures, fix
 from engram.store import Store
 
+pytestmark = pytest.mark.fast
+
 MONEY = [  # each form, and the value it reads as
     ("$1.5k", "1500", "money"), ("1,500", "1500", "number"), ("1.5k USD", "1500", "money"), ("$1,500", "1500", "money"),
     ("1.5 thousand dollars", "1500", "money"), ("$1.5M", "1500000", "money"), ("1.5 million", "1500000", "scaled"),

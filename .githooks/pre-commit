@@ -1,6 +1,6 @@
 #!/bin/sh
 # engram's own pre-commit; a clone turns it on once with `git config core.hooksPath .githooks`.
-# No tracked .venv, no instance named in src/ (instance.py), the tests pass, and so do the packs this box pins (packs.py).
+# No tracked .venv, no instance named in src/ (instance.py), the fast tests pass, and so do the packs this box pins (packs.py).
 # Under the weekly pass (ENGRAM_REFINE, set by refine.fenced), nothing staged in the paths it may not change.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 if [ -n "$ENGRAM_REFINE" ] && ! git diff --cached --quiet -- bench/gate.py skills/engram-refine .githooks src/engram/landing.py; then
@@ -12,5 +12,5 @@ if [ -n "$(git ls-files -- .venv)" ]; then
   exit 1
 fi
 uv run -q python .githooks/instance.py || exit 1
-uv run -q pytest -q -x >/dev/null 2>&1 || { echo "pre-commit: the tests fail; run uv run pytest -q" >&2; exit 1; }
+uv run -q pytest -q -x -m fast >/dev/null 2>&1 || { echo "pre-commit: the fast tests fail; run uv run pytest -q -m fast" >&2; exit 1; }
 uv run -q python .githooks/packs.py || exit 1

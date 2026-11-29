@@ -92,6 +92,7 @@ supplements:
 - Zinc picolinate: since 2026-03-01; 30mg; last mentioned 2026-03 [{zinc}]"""
 
 
+@pytest.mark.fast
 def test_64_engram_now_for_the_made_up_medical_record_is_unchanged(quiet):
     """True today: no pack sets its own ongoing or finished statuses, so the built-in ones and the bracket split stand."""
     add_ = quiet["add"]

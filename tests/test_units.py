@@ -1,10 +1,14 @@
 import textwrap
 
+import pytest
+
 from conftest import make_repo
 
 from engram.cli import main
 from engram.index import open_index
 from engram.paths import index_path
+
+pytestmark = pytest.mark.fast
 
 CLAIM = textwrap.dedent("""\
     # The claim

@@ -17,6 +17,7 @@ def notes_repo(path, name="notes"):
     return repo, git(repo, "rev-parse", "HEAD").strip()
 
 
+@pytest.mark.fast
 def test_a_pinned_commit_loads_read_only_and_the_working_tree_never_runs(env):
     repo, sha = notes_repo(env["tmp"] / "notes")
     (repo / ".engram/__init__.py").write_text("raise SystemExit('the working tree ran')\n")  # inert until committed and pinned
@@ -136,6 +137,7 @@ def test_a_pack_reads_what_core_cant_and_core_indexes_it_like_any_source(env, tm
         cli.main(["ingest", "--source", "nothing"])
 
 
+@pytest.mark.fast
 def test_the_example_shop_is_read_through_its_pack_and_never_filed_for(env, tmp_path, capsys):
     shop = tmp_path / "shop"
     shutil.copytree(Path(__file__).resolve().parents[1] / "examples/shop", shop)

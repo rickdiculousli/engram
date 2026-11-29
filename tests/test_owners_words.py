@@ -10,6 +10,8 @@ from engram.sources import sessions
 from test_sessions import turn, world, write_session  # noqa: F401  (world is a fixture)
 from test_zone import server  # noqa: F401  (a fixture)
 
+pytestmark = pytest.mark.fast
+
 LEAD = ("You are the lead of spec 12, which the operator picked in `garden` (`/home/x/repos/garden`), dispatched 2026-11-01. "
         "You are in a fresh worktree on your own branch. Follow the `lead` skill.\n\n## This repo\n\n"
         + "The beds, the log and the seed list. " * 60 + "\n\n## The spec\n\n" + "Plant the tomatoes in bed two. " * 20)

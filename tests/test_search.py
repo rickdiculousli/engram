@@ -50,6 +50,7 @@ def medical(env):
     return repo
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("query, heading", [
     ("K5", "Knee brace"), ("K5/K6", "Knee brace"), ("20mg", "Supplements"), ("Zeta-R-XL", "Supplements"),
     ("2026-02-06", "Trade"), ("HbA1c", "Lab"), ("ENOENT", "Error"),
@@ -105,6 +106,7 @@ def test_a_record_in_a_subfolder_of_a_bigger_repo_is_read_again_at_each_edit(env
     assert "plan.md" not in capsys.readouterr().out
 
 
+@pytest.mark.fast
 def test_claudes_window_is_the_projects_setting_then_the_users_then_the_default(tmp_path, monkeypatch):
     from pathlib import Path
     from engram import cli
@@ -122,15 +124,18 @@ def test_claudes_window_is_the_projects_setting_then_the_users_then_the_default(
     assert cli._window() == 50000
 
 
+@pytest.mark.fast
 def test_exact_phrase_excludes_reordered_words(medical):
     refs = [r["ref"] for r in search.search('"connection refused"', ["medical"])]
     assert refs == ["log.md#Net A"]
 
 
+@pytest.mark.fast
 def test_jsonl_rows_are_records(medical):
     assert search.search("Med X", ["medical"])[0]["ref"] == "rows.jsonl:1"
 
 
+@pytest.mark.fast
 def test_ingest_twice_changes_nothing(medical, env):
     idx = open_index(index_path("medical"))
     again = idx.sync_source(sections.SOURCE, sections.docs_for(config.load()["medical"]))
@@ -138,6 +143,7 @@ def test_ingest_twice_changes_nothing(medical, env):
     assert again["added"] == again["changed"] == again["removed"] == 0
 
 
+@pytest.mark.fast
 def test_ingest_tracks_edits_and_removals(medical):
     (medical / "log.md").write_text(RECORD.replace("HbA1c 5.4%", "HbA1c 5.6%"))
     (medical / "notes/plan.md").unlink()
@@ -148,6 +154,7 @@ def test_ingest_tracks_edits_and_removals(medical):
     assert "5.6%" in search.search("HbA1c", ["medical"])[0]["snip"]
 
 
+@pytest.mark.fast
 def test_a_folder_outside_git_is_searched_and_its_hidden_files_skipped(env, tmp_path):
     notes = tmp_path / "notes"
     (notes / ".obsidian").mkdir(parents=True)
@@ -216,6 +223,7 @@ def test_scope_is_the_deepest_configured_folder_holding_cwd_then_the_repo_then_t
         resolve(theirs, doms)  # myexample/notes isn't example/notes
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("call", [["search", "HbA1c"], ["timeline"], ["now"], ["theory"], ["lenses"]])
 def test_outside_every_repo_a_scope_wide_read_says_so(medical, tmp_path, monkeypatch, capsys, call):
     (tmp_path / "elsewhere").mkdir()
@@ -224,6 +232,7 @@ def test_outside_every_repo_a_scope_wide_read_says_so(medical, tmp_path, monkeyp
         main(call)
 
 
+@pytest.mark.fast
 def test_outside_every_repo_general_is_asked_for_by_name_and_a_ref_still_opens(medical, tmp_path, monkeypatch, capsys):
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
@@ -255,6 +264,7 @@ def test_search_and_open_are_logged(medical, monkeypatch, capsys):
     assert "HbA1c 5.4%" in capsys.readouterr().out
 
 
+@pytest.mark.fast
 def test_a_session_question_cannot_find_its_own_session(medical, monkeypatch):
     assert evalset.own_source({"origin": "session", "source": "047de7c4 2026-09-23"}) == "sessions:047de7c4"
     assert evalset.own_source({"origin": "synthetic"}) == ""
@@ -265,6 +275,7 @@ def test_a_session_question_cannot_find_its_own_session(medical, monkeypatch):
     assert refs[0] not in [r["ref"] for r in search.search("HbA1c", ["medical"], limit=5)]
 
 
+@pytest.mark.fast
 def test_synonyms_expand_one_way_and_skip_words_the_question_uses():
     conf = {"synonyms": {"weight": 0.5, "same": {"pt": ["physical therapy"]},
                          "words": {"restart": ["renew", "resume"], "stop": ["quit", "drop"]}}}
@@ -274,6 +285,7 @@ def test_synonyms_expand_one_way_and_skip_words_the_question_uses():
     assert search.synonyms({}, "restart") == []
 
 
+@pytest.mark.fast
 def test_a_synonym_adds_to_the_score_and_never_filters(medical, env):
     (medical / ".engram").mkdir(exist_ok=True)
     (medical / ".engram/engram.toml").write_text('schema_version = 1\n[domain]\nname = "medical"\n[synonyms]\nweight = 0.5\n'

@@ -259,6 +259,7 @@ def test_a_thread_is_named_as_he_typed_it(inner):
     assert [e.fm["name"] for e in w.events(kind="thread")] == ["my dad"]
 
 
+@pytest.mark.fast
 def test_a_record_that_creates_no_threads_reads_no_thread_links():
     """Off by default: a join or a move in a record without `[threads] create` changes no history."""
     from engram import store, threads

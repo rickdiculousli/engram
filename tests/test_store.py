@@ -63,6 +63,7 @@ def repo(tmp_path):
     return tmp_path
 
 
+@pytest.mark.fast
 def test_events_are_append_only_and_ids_are_stable(repo):
     st = Store(repo)
     fm = {"kind": "symptom", "date": "2026-03-05", "recorded": "2026-03-05T10:00:00-07:00", "about": ["story/x"]}
@@ -111,6 +112,7 @@ def test_engram_add_commits_one_event(repo, monkeypatch, capsys):
         main(["add", "--kind", "symptom", "--date", "2026-03-06", "--about", "nowhere/x", "--repo", str(repo)])
 
 
+@pytest.mark.fast
 def test_a_malformed_entry_or_link_line_names_itself(repo):
     st = Store(repo)
     st.add({"title": "fine", "date": "2026-03-01", "kind": "symptom"}, "")
@@ -127,6 +129,7 @@ def test_a_malformed_entry_or_link_line_names_itself(repo):
             Store(repo).events()
 
 
+@pytest.mark.fast
 def test_a_hit_arrives_with_its_story_neighbours(repo, env):
     from engram import config, search
     from engram.cli import main
@@ -150,6 +153,7 @@ def test_a_hit_arrives_with_its_story_neighbours(repo, env):
     assert top["surroundings"][0]["rel"] == "led to" and top["surroundings"][0]["story"] == "ankle"
 
 
+@pytest.mark.fast
 def test_a_search_naming_an_impossible_day_reads_it_as_no_date(repo, env):
     from engram import search
     from engram.cli import main
@@ -160,6 +164,7 @@ def test_a_search_naming_an_impossible_day_reads_it_as_no_date(repo, env):
     assert search.search("soreness gone on 2026-02-30", ["medical"], limit=3)
 
 
+@pytest.mark.fast
 def test_links_reach_theory_sections_and_the_query_picks_among_them(repo, env, capsys):
     from engram import search
     from engram.cli import main
@@ -210,6 +215,7 @@ def test_links_reach_theory_sections_and_the_query_picks_among_them(repo, env, c
     assert "[ref: evidence/D01-soreness.md#Mechanism]\n## Mechanism\nJoint guarding" in out
 
 
+@pytest.mark.fast
 def test_show_opens_a_document_whole_within_the_window_else_lists_its_sections(env, tmp_path, capsys, monkeypatch):
     import shutil
     from conftest import make_repo
@@ -279,6 +285,7 @@ def test_timeline_rows_say_what_they_are_and_drop_columns_empty_in_every_row(env
         main(["timeline", "--help"])
     assert "name  " in (h := capsys.readouterr().out) and "free text" in h.split("name  ", 1)[1].split("\n", 1)[0]
 
+@pytest.mark.fast
 def test_a_timeline_past_the_window_folds_the_day_to_day_runs_of_the_stories_the_search_picked():
     from engram import timeline
     rows = [{"n": i, "_ref": f"r{i}", "date": f"2026-01-{i:02}", "on": "knee", "kind": "symptom", "what": "ached " * 12,
@@ -304,12 +311,14 @@ def test_a_timeline_past_the_window_folds_the_day_to_day_runs_of_the_stories_the
     assert timeline.fit({}, short, 5, "tsv") == ({}, short)
 
 
+@pytest.mark.fast
 def test_a_whole_section_matches_any_of_its_chunks():
     from engram.evalset import matches
     assert matches("evidence/_staging.md#P-x@2", "evidence/_staging.md#P-x")
     assert not matches("evidence/_staging.md#P-x@2", "evidence/_staging.md#P-x@1")
 
 
+@pytest.mark.fast
 def test_a_lens_weighs_records_by_kind(repo, env, capsys):
     from engram import search
     from engram.cli import main
@@ -413,6 +422,7 @@ def test_a_timeline_across_domains_answers_from_each_with_stories_under_its_name
         main(["timeline", "ankle", "--domain", "blog"])
 
 
+@pytest.mark.fast
 def test_a_way_in_lights_its_records_and_names_a_chain(repo, env):
     import json as _json
     from engram import timeline
@@ -438,6 +448,7 @@ def test_a_way_in_lights_its_records_and_names_a_chain(repo, env):
     assert timeline._first_date("medical", "since zentrafen") == date(2026, 3, 9)  # the day it started, not 1 January
 
 
+@pytest.mark.fast
 def test_what_sam_said_in_a_session_is_a_row_on_its_story(repo, env):
     import json as _json
     from engram.index import Doc, open_index
@@ -480,6 +491,7 @@ def test_what_sam_said_in_a_session_is_a_row_on_its_story(repo, env):
     assert d.stories == "ankle"  # placed by the stories its words find
 
 
+@pytest.mark.fast
 def test_a_questions_period_is_read_from_its_words_and_a_written_date_spans_its_day_month_or_year():
     from datetime import date
     from engram import periods
@@ -497,6 +509,7 @@ def test_a_questions_period_is_read_from_its_words_and_a_written_date_spans_its_
     assert [periods.span(v) for v in ["2024-03 (approx.)", "soon", "2026-02-30", None]] == [None] * 4
 
 
+@pytest.mark.fast
 def test_a_fuzzy_date_is_a_range_anchored_to_when_it_was_said():
     from datetime import date, timedelta
     from engram import periods
@@ -518,6 +531,7 @@ def test_a_fuzzy_date_is_a_range_anchored_to_when_it_was_said():
     assert periods.of({"date": "not-sure", "approx": "true"}, "2026-03-20") is None
 
 
+@pytest.mark.fast
 def test_a_period_question_marks_each_row_by_how_much_of_its_date_falls_inside(tmp_path, env):
     from engram import timeline
     june = "20260612-090000-report-a1a1"
@@ -545,6 +559,7 @@ def test_a_period_question_marks_each_row_by_how_much_of_its_date_falls_inside(t
     assert not any("period" in r for r in rows) and "\tperiod" not in timeline.render(header, rows, "tsv")
 
 
+@pytest.mark.fast
 def test_a_not_sure_entry_its_title_dates_is_marked_by_the_date_it_prints(tmp_path, env):
     from engram import timeline
     ref = "20260701-090000-report-d4d4"
@@ -555,6 +570,7 @@ def test_a_not_sure_entry_its_title_dates_is_marked_by_the_date_it_prints(tmp_pa
     assert [(r["_ref"], r.get("period")) for r in rows] == [(ref, "in")]
 
 
+@pytest.mark.fast
 def test_a_record_as_it_stood_comes_from_git(tmp_path):
     import os
     from engram import asof
@@ -615,6 +631,7 @@ def test_as_of_follows_a_deleted_or_moved_file_to_its_old_home(tmp_path, monkeyp
     assert "stiffness\tin architecture.md#Core nodes (committed 2026-03-02); its own file began 2026-10-22" in theory.files_then(repo, g, "2026-04-01")
     assert "stiffness\ttheory/node-A.md: as now" in theory.files_then(repo, g, "2026-10-23")
 
+@pytest.mark.fast
 def test_a_summary_sentence_must_quote_the_record_and_keep_its_numbers():
     from engram.recsum import check
     body = "2026-04-27 evening — Dose reduced 20mg → 10mg after the dizzy spell."
@@ -624,6 +641,7 @@ def test_a_summary_sentence_must_quote_the_record_and_keep_its_numbers():
     assert check({"text": "The dose was cut to 0mg.", "quote": "Dose reduced"}, body) == "number 0 not in the record"
 
 
+@pytest.mark.fast
 def test_record_summaries_count_each_dropped_sentence_by_why(env, monkeypatch):
     from engram import recsum
     body = "2026-04-27 evening: dose reduced 20mg to 10mg after the dizzy spell, and the spell did not come back. " * 8
@@ -638,6 +656,7 @@ def test_record_summaries_count_each_dropped_sentence_by_why(env, monkeypatch):
     assert stats["sentences"] == 5 and stats["kept"] == 1
 
 
+@pytest.mark.fast
 def test_a_record_summary_reply_that_isnt_one_is_dropped_not_raised(env, monkeypatch):
     from engram import recsum
     body = "2026-04-27 evening: dose reduced 20mg to 10mg after the dizzy spell, and the spell did not come back. " * 8
@@ -657,6 +676,7 @@ def test_a_record_summary_reply_that_isnt_one_is_dropped_not_raised(env, monkeyp
     assert recsum.run("notes")["kept"] == 1
 
 
+@pytest.mark.fast
 def test_a_consult_is_one_row_opened_whole(repo, env, capsys):
     import json as _json
     from engram import timeline
@@ -690,6 +710,7 @@ def test_a_consult_is_one_row_opened_whole(repo, env, capsys):
 
 
 
+@pytest.mark.fast
 def test_a_hidden_session_stays_hidden_in_its_story_rows(monkeypatch):
     from engram.search import _excluded
     monkeypatch.setenv("ENGRAM_EXCLUDE_SOURCES", "sessions:abc")
@@ -753,6 +774,7 @@ def _searchable(tmp_path, env, toml: str, files: dict[str, str], entries: list[t
     return repo
 
 
+@pytest.mark.fast
 def test_a_role_word_is_a_way_in_to_that_clinicians_records(tmp_path, env):
     from engram import search
     from engram.index import open_index
@@ -774,6 +796,7 @@ def test_a_role_word_is_a_way_in_to_that_clinicians_records(tmp_path, env):
     assert named["factors"]["person"] == search.PERSON and "person" not in plain["factors"]  # naming nobody weighs nobody
 
 
+@pytest.mark.fast
 def test_an_entrys_sections_are_one_hit_under_its_id(tmp_path, env):
     from engram import search
     _searchable(tmp_path, env, "", {"notes/a.md": "# A\n\n## Other\nunrelated words here\n"},
@@ -783,6 +806,7 @@ def test_an_entrys_sections_are_one_hit_under_its_id(tmp_path, env):
     assert len(refs) == 1 and "-visit-" in refs[0] and "#" not in refs[0]
 
 
+@pytest.mark.fast
 def test_one_documents_sections_take_at_most_two_places(tmp_path, env):
     from engram import search
     _searchable(tmp_path, env, "", {"consults/brief.md": "# Brief\n\n" + "".join(f"## Part {i}\nNasal valve surgery, part {i}.\n\n" for i in range(5)),
@@ -791,6 +815,7 @@ def test_one_documents_sections_take_at_most_two_places(tmp_path, env):
     assert sum(r.startswith("consults/brief.md#") for r in refs) == search.PER_FILE and len(refs) == 5  # the rest fill in
 
 
+@pytest.mark.fast
 def test_a_link_filed_twice_is_one_link_in_the_index(tmp_path, env):
     from engram.index import open_index
     from engram.paths import index_path
@@ -802,6 +827,7 @@ def test_a_link_filed_twice_is_one_link_in_the_index(tmp_path, env):
     assert [r[0] for r in rows] == ["start: 01-28 against 03"]
 
 
+@pytest.mark.fast
 def test_a_folder_word_lifts_that_folders_records_without_filtering(tmp_path, env):
     from engram import search
     _searchable(tmp_path, env, '[folders]\nboost = 1.5\n[folders.words]\njournal = "diary/"\nlab = ["reference/labs/"]\n',
@@ -819,6 +845,7 @@ def test_a_folder_word_lifts_that_folders_records_without_filtering(tmp_path, en
     assert any(h["ref"].startswith("consults/") for h in named)  # a boost, never a filter
 
 
+@pytest.mark.fast
 def test_what_a_question_asks_for_weighs_kinds_of_record(tmp_path, env):
     from engram import search
     _searchable(tmp_path, env, '[asks.findings]\nwords = ["find", "found"]\n[asks.findings.weights]\n"ref:*-visit-*" = 1.3\n'
@@ -835,6 +862,7 @@ def test_what_a_question_asks_for_weighs_kinds_of_record(tmp_path, env):
     assert "ask" not in search.search("when is the knee consult", ["medical"], limit=1, surround=False)[0]["factors"]
 
 
+@pytest.mark.fast
 def test_frontmatter_keeps_text():
     fields, body = frontmatter.split("---\nticker: NO\ndate: 2026-10\nprice: 1.50\nflag: yes\nabout: [a/b, c]\n---\nbody\n")
     assert fields == {"ticker": "NO", "date": "2026-10", "price": "1.50", "flag": "yes", "about": ["a/b", "c"]}
@@ -843,6 +871,7 @@ def test_frontmatter_keeps_text():
     assert again == fields
 
 
+@pytest.mark.fast
 def test_dates_at_any_precision():
     assert all(dates.valid(v) for v in ("2026", "2026-10", "2026-10-18", "not-sure"))
     assert not any(dates.valid(v) for v in ("~2026-10", "2026-13", "Oct 2026", "2026-10-32", "2026-02-30", "2025-02-29"))
@@ -850,6 +879,7 @@ def test_dates_at_any_precision():
     assert dates.key("2026-10") == "2026-10-01" and dates.key("not-sure") is None
 
 
+@pytest.mark.fast
 def test_append_only_rejects_edits_and_deletes(tmp_path):
     repo = make_repo(tmp_path / "r", {"events/2026/10/a.md": "a\n", "events/2026/10/b.md": "b\n"})
     (repo / "events/2026/10/c.md").write_text("c\n")
@@ -864,6 +894,7 @@ def test_append_only_rejects_edits_and_deletes(tmp_path):
     assert any(b.startswith("D") and b.endswith("b.md") for b in bad)
 
 
+@pytest.mark.fast
 def test_engram_link_joins_two_records_about_the_stories_of_its_ends(tmp_path):
     from engram.cli import main
     from engram.store import Store

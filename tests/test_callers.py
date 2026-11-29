@@ -1,6 +1,10 @@
 """What still reaches deleted files: code is a caller, prose a mention, a past run's record history."""
+import pytest
+
 from conftest import make_repo
 from engram import callers
+
+pytestmark = pytest.mark.fast
 
 GONE = "_harness/shop/render/oldmap.py"
 

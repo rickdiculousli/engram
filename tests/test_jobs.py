@@ -1,4 +1,8 @@
+import pytest
+
 from engram import jobs, refine
+
+pytestmark = pytest.mark.fast
 
 
 def test_a_linux_job_is_a_systemd_service_and_timer_that_reads_back(tmp_path, monkeypatch):

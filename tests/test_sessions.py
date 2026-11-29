@@ -51,6 +51,7 @@ def world(env):
     return {"root": tmp / "projects", "doms": config.load()}
 
 
+@pytest.mark.fast
 def test_a_session_belongs_where_it_was_started(world):
     root = world["root"]
     write_session(root, "-Users-x-repos-health-notes", "m1", [turn("user", "how is the ankle?"), turn("assistant", [{"type": "text", "text": "Better."}])])
@@ -84,6 +85,7 @@ def test_nothing_of_a_session_is_indexed_and_old_raw_rows_go(world, monkeypatch)
     assert sources_in("medical") == {"sessions:old:summary"}  # only the checked summary stays
 
 
+@pytest.mark.fast
 def test_reading_a_repos_files_from_elsewhere_stays_general(world):
     root = world["root"]
     p = write_session(root, "-Users-x-scratch-c", "c1", [turn("user", "plan the week")])
@@ -94,6 +96,7 @@ def test_reading_a_repos_files_from_elsewhere_stays_general(world):
     assert filed("general") == {"c1"} and filed("medical") == set()
 
 
+@pytest.mark.fast
 def test_a_worktree_or_subfolder_of_the_repo_counts(world):
     root = world["root"]
     write_session(root, "-Users-x--t3-worktrees-health-notes-t3code-1a2b", "wt", [turn("user", "how is the ankle?")])
@@ -103,6 +106,7 @@ def test_a_worktree_or_subfolder_of_the_repo_counts(world):
     assert filed("medical") == {"wt", "sub", "logs"}
 
 
+@pytest.mark.fast
 def test_a_rewritten_session_is_read_again(world):
     root = world["root"]
     p = write_session(root, "-Users-x-scratch-d", "d1", [turn("user", "first question"), turn("user", "second question")])
@@ -112,6 +116,7 @@ def test_a_rewritten_session_is_read_again(world):
     assert (out["read"], out["rewritten"]) == (1, 1)
 
 
+@pytest.mark.fast
 def test_system_reminders_notifications_and_summaries_are_not_sams_turns(world):
     root = world["root"]
     p = write_session(root, "-Users-x-scratch-e", "e1", [
@@ -124,6 +129,7 @@ def test_system_reminders_notifications_and_summaries_are_not_sams_turns(world):
     assert [(x.line, x.asked, x.summary) for x in xs][:1] == [(3, "real question", False)] and xs[1].summary
 
 
+@pytest.mark.fast
 def test_his_words_in_a_message_that_also_loads_a_skill_are_his_turn_and_a_rewound_one_was_never_said(world):
     root = world["root"]
     line = lambda uuid, parent, content, **more: json.dumps({**json.loads(turn("user", content)), "uuid": uuid, "parentUuid": parent, **more})
@@ -145,6 +151,7 @@ def test_his_words_in_a_message_that_also_loads_a_skill_are_his_turn_and_a_rewou
     assert counted(5, 2, "mine", "SKILL") == ("mine\nSKILL", True) and counted(1, 3, "mine", "SKILL") == ("mine\nSKILL", True)  # counts that don't fit
 
 
+@pytest.mark.fast
 def test_harness_seats_are_investments_and_title_generators_are_skipped(world):
     root = world["root"]
     write_session(root, "-private-var-folders-ab-cd-T-seat-9tltwo6d", "s1",
@@ -154,6 +161,7 @@ def test_harness_seats_are_investments_and_title_generators_are_skipped(world):
     assert filed("investments") == {"s1"} and filed("skipped") == {"t1"}
 
 
+@pytest.mark.fast
 def test_eval_work_and_its_subagents_are_skipped(world):
     root = world["root"]
     write_session(root, "-Users-x-scratch-e", "e1", [
@@ -165,6 +173,7 @@ def test_eval_work_and_its_subagents_are_skipped(world):
     assert filed("skipped") == {"e1", "agent-1"}
 
 
+@pytest.mark.fast
 def test_a_classifier_change_refiles_known_sessions(world, monkeypatch):
     root = world["root"]
     write_session(root, "-Users-x-scratch-g", "g2", [turn("user", "fix the build")])
@@ -181,6 +190,7 @@ def linked(uuid, parent, kind, content, **rest):
                        "message": {"role": kind, "content": content}, **rest})
 
 
+@pytest.mark.fast
 def test_a_rewound_message_was_never_said(env):
     from engram import capture
     root = env["tmp"] / "projects"
@@ -198,6 +208,7 @@ def test_a_rewound_message_was_never_said(env):
     assert capture.turn_before(s)[5] == "Did the south bed look black or green?"
 
 
+@pytest.mark.fast
 def test_a_tool_calls_forks_stay_and_an_end_without_a_retype_stays(env):
     root = env["tmp"] / "projects"
     p = write_session(root, "-tmp-x", "r2", [

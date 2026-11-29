@@ -3,6 +3,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from test_capture import TOML, reply, said  # noqa: F401  (the capture world's fixture and session helpers)
 from test_capture import world  # noqa: F401
 from engram import capture
@@ -12,6 +14,7 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 
+@pytest.mark.fast
 def test_compare_names_each_difference_and_ignores_meta():
     a = {"meta": {"at": "1"}, "index": {"doc": {"rows": 3, "hash": "x"}}, "filer": {"s1": {"asks": 1}}}
     b = {"meta": {"at": "2"}, "index": {"doc": {"rows": 3, "hash": "y"}}, "filer": {"s1": {"asks": 1}, "s2": {"asks": 0}}}
@@ -19,6 +22,7 @@ def test_compare_names_each_difference_and_ignores_meta():
     assert gate.compare(a, b) == ["filer.s2.asks: (missing) -> 0", "index.doc.hash: x -> y"]
 
 
+@pytest.mark.fast
 def test_index_hash_ignores_row_order_timestamps_and_new_columns(tmp_path):
     cols = {"doc": ["ref", "title"]}
 
@@ -37,6 +41,7 @@ def test_index_hash_ignores_row_order_timestamps_and_new_columns(tmp_path):
     assert gate.index_hash(tmp_path / "a.sqlite", {"missing": ["x"]}) == {"missing": {"rows": 0, "hash": gate.sha("")}}
 
 
+@pytest.mark.fast
 def test_replies_answer_by_kind_and_count_what_was_not_recorded():
     rep = gate.Replies([{"kind": "facts", "prompt": gate.sha("p1"), "reply": "F"},
                         {"kind": "verify", "prompt": gate.sha("other"), "reply": "V"}])

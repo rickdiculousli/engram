@@ -1,7 +1,11 @@
 import json
 import subprocess
 
+import pytest
+
 from engram import daily
+
+pytestmark = pytest.mark.fast
 
 
 def test_the_copy_stops_at_the_first_failing_step_and_health_names_it(env, monkeypatch):

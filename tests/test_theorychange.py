@@ -52,6 +52,7 @@ INSERT = [{"op": "add-node", "id": "node/X", "title": "Hip tightness", "short": 
           {"op": "insert-step", "loop": "loop/1", "after": "node/B", "node": "node/X", "mechanisms": ["knee → hip", "hip → ankle"]}]
 
 
+@pytest.mark.fast
 def test_inserting_a_member_retires_the_step_it_breaks_and_the_loop_still_closes(rec):
     with pytest.raises(tc.ChangeError, match="unknown theory id node/X"):
         tc.apply(rec, INSERT[1:], why="w")
@@ -72,6 +73,7 @@ def test_inserting_a_member_retires_the_step_it_breaks_and_the_loop_still_closes
     assert state == "queued"
 
 
+@pytest.mark.fast
 def test_a_change_that_would_break_a_loop_or_lacks_a_replacement_is_refused(rec):
     with pytest.raises(tc.ChangeError, match="would no longer close"):
         tc.plan(theory.load(rec), [{"op": "add-loop", "id": "loop/2", "path": ["node/A", "node/B", "node/A"]},
@@ -84,6 +86,7 @@ def test_a_change_that_would_break_a_loop_or_lacks_a_replacement_is_refused(rec)
         tc.apply(rec, [{"op": "add-join", "from": "node/B", "to": "node/A", "rel": "causes", "strength": "high", "mechanism": "m"}])
 
 
+@pytest.mark.fast
 def test_a_status_alone_is_not_structural_and_queues_no_recheck(rec):
     r = tc.apply(rec, [{"op": "status", "id": "loop/1", "to": "confirmed"}])
     assert not r.structural and theory.load(rec).status["loop/1"][0] == "confirmed"
@@ -91,6 +94,7 @@ def test_a_status_alone_is_not_structural_and_queues_no_recheck(rec):
         assert c.execute("SELECT count(*) FROM change").fetchone() == (0,)
 
 
+@pytest.mark.fast
 def test_the_recheck_reads_every_record_files_checked_links_and_runs_once(rec):
     r = tc.apply(rec, INSERT, why="w")
     prompts = []
@@ -120,6 +124,7 @@ def said(text, ts="2026-10-18T20:00:00Z"):
     return json.dumps({"type": "user", "timestamp": ts, "cwd": "/x", "message": {"role": "user", "content": text}})
 
 
+@pytest.mark.fast
 def test_the_recheck_reads_long_documents_whole_and_an_errored_one_shows_until_rerun(rec):
     tail = "The last line says the hip tightness began with the knee flare."
     (rec / "consults/long.md").write_text("# Long visit\n\n" + "Routine findings. " * 600 + tail + "\n")  # ~10k characters
@@ -144,6 +149,7 @@ def test_the_recheck_reads_long_documents_whole_and_an_errored_one_shows_until_r
     assert [[i for i, _, _ in b] for b in relink.batches(big, budget=100)] == [["a"], ["b"], ["c"]]  # a big one goes alone
 
 
+@pytest.mark.fast
 def test_the_sweep_files_only_what_the_guards_keep_and_the_second_call_confirms(rec):
     (rec / "evidence").mkdir()
     (rec / "evidence/D01-cold.md").write_text("---\nid: D01\ntitle: Cold mornings stiffen the knee\n---\n# D01\n\nCold stiffens it.\n")
@@ -270,6 +276,7 @@ def test_a_structural_change_rereads_what_engram_placed_on_the_loop_against_its_
     assert ("consults/visit.md", "loop/1") not in {(e.fm["from"], e.fm["to"]) for e in store.Store(placed).events(kind="link")}
 
 
+@pytest.mark.fast
 def test_a_page_row_restating_an_entry_counts_as_that_entry_not_again(rec):
     st = store.Store(rec)
     st.add({"id": "e2", "title": "knee locks on the stairs", "date": "2026-03-05", "kind": "observation",
@@ -298,6 +305,7 @@ def test_a_page_row_restating_an_entry_counts_as_that_entry_not_again(rec):
     assert owner_of("consults/visit.md", "after the long drive") is None  # a reason that isn't the document's own words
 
 
+@pytest.mark.fast
 def test_a_dated_index_row_counts_as_the_entry_it_heads_or_links(rec):
     st = store.Store(rec)
     st.add({"id": "e2", "title": "Knee locks on the stairs", "date": "2026-03-05", "kind": "observation",
@@ -321,6 +329,7 @@ def test_a_dated_index_row_counts_as_the_entry_it_heads_or_links(rec):
     assert [x["from"] for x in out["confirmed"]] == ["e2"] and [d["why"] for d in out["dropped"]] == ["already linked"]
 
 
+@pytest.mark.fast
 def test_a_replay_lands_exactly_the_approved_links_through_every_guard_with_no_calls(rec):
     (rec / "evidence").mkdir()
     (rec / "evidence/D01-cold.md").write_text("---\nid: D01\ntitle: Cold mornings stiffen the knee\n---\n# D01\n\nCold stiffens it.\n")

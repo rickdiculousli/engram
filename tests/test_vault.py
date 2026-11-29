@@ -131,6 +131,7 @@ def test_nothing_engram_runs_changes_a_vault_in_git_or_outside_and_both_read_the
 
 
 # 2. Read your way
+@pytest.mark.fast
 def test_a_scripted_interview_reads_the_vault_each_way_the_owner_said(env):
     v = own_vault(env)
     owner_said(*OWNER)
@@ -155,6 +156,7 @@ def test_a_scripted_interview_reads_the_vault_each_way_the_owner_said(env):
 
 
 # 3. Records stay records
+@pytest.mark.fast
 def test_a_record_repo_with_obsidian_added_reads_exactly_as_before(env):
     repo = make_repo(env["tmp"] / "rec", {".engram/engram.toml": '[domain]\nname = "rec"\n', "notes/a.md": "---\ntags: [x]\n---\n# A\nThe #basil bolted [[b]].\n",
                                           "notes/b.md": "# B\nb\n", ".hidden/c.md": "# C\nkept\n"})
@@ -192,6 +194,7 @@ def test_a_vault_is_searched_by_its_links_and_tags_and_never_filed_or_asked_to_r
 
 
 # 5. Naming a note brings its backlinks
+@pytest.mark.fast
 def test_every_link_form_lights_the_note_that_links_for_the_target_obsidian_opens(env):
     own_vault(env)
     forms = {l["link"] for l in LINKS}
@@ -211,6 +214,7 @@ def test_every_link_form_lights_the_note_that_links_for_the_target_obsidian_open
 
 
 # 6. Corrections and disagreements
+@pytest.mark.fast
 def test_a_correction_folds_the_old_note_under_it_and_a_disagreement_comes_side_by_side(env):
     mapped(env)
     hit = search.search("first frost", ["vault"], limit=5)
@@ -266,6 +270,7 @@ def test_on_8000_notes_a_story_tells_a_timeline_and_none_runs_past_100_rows(env)
     assert sizes["project/greenhouse"] == 30 and max(sizes.values()) <= 100
 
 
+@pytest.mark.fast
 @pytest.mark.skipif(not os.environ.get("ENGRAM_PUBLIC_VAULT"), reason="needs a clone of the public vault")
 def test_on_a_public_vault_no_tag_runs_past_100_rows(env):
     v = Path(os.environ["ENGRAM_PUBLIC_VAULT"])
@@ -292,6 +297,7 @@ def test_a_tag_the_owner_calls_a_story_gives_every_note_it_is_on(env):
 
 
 # 8. Categories weigh real searches
+@pytest.mark.fast
 def test_a_category_lifts_its_tag_and_folder_and_not_a_mention(env):
     mapped(env)
     lift = {h["ref"]: h["factors"].get("lens") for h in search.search("beds gardener book oven", ["vault"], limit=20, surround=False, lens="books")}
@@ -304,6 +310,7 @@ def test_a_category_lifts_its_tag_and_folder_and_not_a_mention(env):
 
 
 # 9. Things asked by name, not by word
+@pytest.mark.fast
 def test_a_tag_asked_by_name_brings_its_sections_and_left_out_it_does_not(env):
     mapped(env)
     swarm, honey = "Garden/Bees.md#The swarm", "Garden/Bees.md#Honey"
@@ -317,6 +324,7 @@ def test_a_tag_asked_by_name_brings_its_sections_and_left_out_it_does_not(env):
 
 
 # 10. Left out means left out
+@pytest.mark.fast
 def test_what_is_left_out_never_shows(env):
     v = mapped(env)
     every = {r for (r,) in db().execute("SELECT ref FROM doc")}
@@ -329,6 +337,7 @@ def test_what_is_left_out_never_shows(env):
 
 
 # 11. Dates
+@pytest.mark.fast
 def test_an_undated_section_carries_its_notes_date(env):
     mapped(env)
     when = lambda ref: db().execute("SELECT date FROM doc WHERE ref = ?", (ref,)).fetchone()[0]
@@ -337,12 +346,14 @@ def test_an_undated_section_carries_its_notes_date(env):
     assert when("Reading/Soil life.md#Soil life") == "2026-07-14"  # a property the owner called a date
 
 
+@pytest.mark.fast
 def test_a_property_not_called_a_date_doesnt_date(env):
     own_vault(env)
     assert db().execute("SELECT date FROM doc WHERE ref = 'Reading/Soil life.md#Soil life'").fetchone()[0] is None
 
 
 # 12. A bad map can't take search down
+@pytest.mark.fast
 @pytest.mark.parametrize("bad, says", [("this isn't toml [", "doesn't load"),
                                        ('jobs = []\n[weights]\nbook = 5\n', "[weights]"),
                                        ('jobs = []\n[read.properties]\nreplaces = "overrules"\n', "overrules"),
@@ -359,6 +370,7 @@ def test_a_bad_map_leaves_the_default_rule_and_health_says_why_in_a_line(env, ca
     assert len(line) == 1 and "default rule" in line[0] and says in line[0]
 
 
+@pytest.mark.fast
 def test_save_refuses_a_draft_it_cannot_use_and_a_job_the_owner_did_not_say(env):
     own_vault(env)
     owner_said(*OWNER)
@@ -374,6 +386,7 @@ def test_save_refuses_a_draft_it_cannot_use_and_a_job_the_owner_did_not_say(env)
 
 
 # 13. The map lasts until you change it
+@pytest.mark.fast
 def test_the_saved_map_outlives_its_session_and_a_second_interview_keeps_the_rest(env):
     from engram.sources import sessions
     own_vault(env)
@@ -395,6 +408,7 @@ def test_the_saved_map_outlives_its_session_and_a_second_interview_keeps_the_res
     assert "book" in on("Reading/Soil life.md#Soil life") and "#todo" in tags_of("Inbox.md#Inbox")
 
 
+@pytest.mark.fast
 def test_a_reading_covers_nested_tags_whatever_their_case(env):
     v = env["tmp"] / "cased"
     (v / ".obsidian").mkdir(parents=True)
@@ -410,6 +424,7 @@ def test_a_reading_covers_nested_tags_whatever_their_case(env):
     assert search.search("one", ["cased"], limit=1, surround=False, lens="h")[0]["factors"]["lens"] == 2
 
 
+@pytest.mark.fast
 def test_map_leaves_code_out_of_a_vaults_properties(env):
     v = env["tmp"] / "coded"
     (v / ".obsidian").mkdir(parents=True)
@@ -418,6 +433,7 @@ def test_map_leaves_code_out_of_a_vaults_properties(env):
     assert list(rewire.vault_facts("coded")["properties"]) == ["rating"]
 
 
+@pytest.mark.fast
 def test_map_lists_a_vaults_tags_and_properties_as_written(env, capsys):
     v = mapped(env)
     cli.main(["rewire", "map", "vault"])
@@ -430,6 +446,7 @@ def test_map_lists_a_vaults_tags_and_properties_as_written(env, capsys):
         cli.main(["rewire", "map", "nothing"])
 
 
+@pytest.mark.fast
 def test_a_record_repo_is_not_a_vault_to_map(env):
     repo = make_repo(env["tmp"] / "rec", {".engram/engram.toml": '[domain]\nname = "rec"\n', ".obsidian/app.json": "{}"})
     env["set_repo"]("rec", repo, pack=None)
@@ -455,6 +472,7 @@ def lit(key: str, name="small", kind="note") -> set[str]:
     return {r for (r,) in db(name).execute("SELECT ref FROM way_ref WHERE kind = ? AND key = ?", (kind, key))}
 
 
+@pytest.mark.fast
 def test_an_unquoted_link_in_a_property_is_the_link_it_looks_like_and_never_stops_the_index(env):
     small(env, {"Old.md": "# Old\nthe old plan\n", "New.md": "---\nsupersedes: [[Old]]\nsource: [[Elaine|E]]\n---\n# New\nthe new plan\n"},
           map_text='jobs = []\n[read.properties]\nsource = "who"\n')
@@ -462,6 +480,7 @@ def test_an_unquoted_link_in_a_property_is_the_link_it_looks_like_and_never_stop
     assert db("small").execute("SELECT author FROM doc WHERE ref = 'New.md#New'").fetchone()[0] == "E"
 
 
+@pytest.mark.fast
 def test_superseding_a_heading_marks_that_section_and_a_whole_note_marks_them_all(env):
     small(env, {"Old.md": "# Part A\na\n# Part B\nb\n", "New.md": '---\nsupersedes: "[[Old#Part A]]"\n---\n# New\nn\n',
                 "Gone.md": "# One\na\n# Two\nb\n", "Then.md": '---\nsupersedes: "[[Gone]]"\n---\n# Then\nn\n'})
@@ -470,17 +489,20 @@ def test_superseding_a_heading_marks_that_section_and_a_whole_note_marks_them_al
     assert flag["Gone.md#One"] == flag["Gone.md#Two"] == 1
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("form", ["| [[T\\|x]] |", "[x](T)", "[x](<T.md>)", '[x](T.md "its title")', "[x](T#Part)", "![[T]]"])
 def test_each_form_obsidian_reads_as_a_link_lights_the_note_that_links(env, form):
     small(env, {"T.md": "# T\nt\n", "A.md": f"# A\n{form}\n"})
     assert "A.md#A" in lit("t")
 
 
+@pytest.mark.fast
 def test_a_frontmatter_link_is_a_backlink_and_a_web_link_or_image_is_none(env):
     small(env, {"T.md": "# T\nt\n", "A.md": '---\nup: "[[T]]"\n---\n# A\na\n', "B.md": "# B\n[x](https://t.example/T) [y](mailto:T) ![z](T.png)\n"})
     assert "A.md#A" in lit("t") and "B.md#B" not in lit("t")
 
 
+@pytest.mark.fast
 def test_a_relative_link_that_misses_goes_on_as_a_path_as_obsidians_does():
     names = vault.Names(["Garden/Tomatoes.md", "Root.md", "Garden/Deep/Soil.md", "Other/Soil.md"])
     assert names.find("./Tomatoes", "Root.md") == "Garden/Tomatoes.md"
@@ -488,6 +510,7 @@ def test_a_relative_link_that_misses_goes_on_as_a_path_as_obsidians_does():
     assert names.find("/Tomatoes", "Root.md") is None
 
 
+@pytest.mark.fast
 def test_a_note_linked_by_more_than_a_timeline_could_read_is_reached_by_its_own_sections(env):
     files = {"Hub.md": "# Hub\nh\n", "Near.md": "# Near\nn\n"}
     files |= {f"a{i}.md": f"# A{i}\n[[Hub]]\n" for i in range(vault.MOST_ROWS + 1)}
@@ -506,6 +529,7 @@ def test_the_default_rule_keeps_a_story_in_a_small_vault_and_drops_a_tag_on_too_
     assert "kind" not in sizes and sizes["story"] == 45  # past 5% of a thousand notes, and within it
 
 
+@pytest.mark.fast
 def test_a_tag_on_one_note_is_a_thread_only_when_the_owner_says(env):
     files = {"A.md": "---\ntags: [solo]\n---\n# A\na\n", "B.md": "---\ntags: [pair]\n---\n# B\nb\n", "C.md": "---\ntags: [pair]\n---\n# C\nc\n"}
     small(env, files)
@@ -514,6 +538,7 @@ def test_a_tag_on_one_note_is_a_thread_only_when_the_owner_says(env):
     assert on("A.md#A", "said") == {"solo"}
 
 
+@pytest.mark.fast
 def test_a_daily_line_with_no_thread_borrows_the_threads_of_the_notes_it_links_to(env):
     small(env, {"X.md": "---\ntags: [project/x]\n---\n# X\nx\n", "Y.md": "---\ntags: [project/x]\n---\n# Y\ny\n", "Plain.md": "# Plain\n[[X]]\n",
                 "2026-01-02.md": "## Log\nDid it [[X]]\n", "2026-01-03.md": "## Log\nOwn one [[X]] #other\n", "2026-01-04.md": "## Log\nOther one [[Y]] #other\n"})
@@ -522,11 +547,13 @@ def test_a_daily_line_with_no_thread_borrows_the_threads_of_the_notes_it_links_t
     assert on("Plain.md#Plain", "small") == set()  # undated: reached through the note's backlinks
 
 
+@pytest.mark.fast
 def test_a_note_lights_what_links_to_it_never_what_only_mentions_it(env):
     small(env, {"Tomatoes.md": "# Tomatoes\nt\n", "A.md": "# A\nThe tomatoes did well\n", "B.md": "# B\n[[Tomatoes]]\n"})
     assert lit("tomatoes") == {"Tomatoes.md#Tomatoes", "B.md#B"}
 
 
+@pytest.mark.fast
 def test_only_a_tag_read_by_name_is_a_way_in(env):
     v = {"A.md": "# A\nThe swarm #jo\n", "B.md": "# B\nHoney #jo\n"}
     small(env, v, "named", 'jobs = []\n[read.tags]\njo = "name"\n')
@@ -535,6 +562,7 @@ def test_only_a_tag_read_by_name_is_a_way_in(env):
     assert lit("jo", "plain", "tag") == set()
 
 
+@pytest.mark.fast
 def test_a_left_out_tag_in_a_heading_leaves_its_title_and_address(env, capsys):
     small(env, {"A.md": "## Shopping #todo\nmilk\n", "B.md": "## Plan #todo\nfirst\n## Plan\nsecond\n"}, map_text='jobs = []\n[read.tags]\ntodo = "out"\n')
     assert not found("todo", "small")
@@ -545,6 +573,7 @@ def test_a_left_out_tag_in_a_heading_leaves_its_title_and_address(env, capsys):
     assert "milk" in capsys.readouterr().out
 
 
+@pytest.mark.fast
 def test_a_tag_in_a_long_section_is_on_every_chunk(env):
     v = small(env, {"A.md": "# A\n" + "plain words here. " * (2 * sections.CHUNK // 18) + "#book\n"},
               map_text='jobs = []\n[lenses.books]\nweights = { "tag:book" = 3 }\n')
@@ -553,6 +582,7 @@ def test_a_tag_in_a_long_section_is_on_every_chunk(env):
     assert search.search("plain words", ["small"], limit=1, surround=False, lens="books")[0]["factors"]["lens"] == 3
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("fmt, name, day", [("DD.MM.YYYY", "02.09.2026", "2026-09-02"), ("YYYYMMDD", "20260903", "2026-09-03"), ("YYYY/MM/YYYY-MM-DD", "2026-09-04", "2026-09-04")])
 def test_a_daily_note_is_dated_by_the_format_its_vault_set(env, fmt, name, day):
     v = env["tmp"] / "fmt"
@@ -565,6 +595,7 @@ def test_a_daily_note_is_dated_by_the_format_its_vault_set(env, fmt, name, day):
     assert not lit(f"{name}".lower(), "fmt")  # a daily note isn't a way in
 
 
+@pytest.mark.fast
 def test_a_hidden_folder_stays_out_in_git_and_outside(env):
     files = {".hidden/secret.md": "# S\nhidden words\n", "A.md": "# A\nseen words\n"}
     small(env, files, "out")

@@ -265,6 +265,7 @@ def test_a_practice_filed_beside_a_note_keeps_its_own_detail(inner):
     assert "once a day, before dinner" in line
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("name", ["note", "status", "title", "thing", "entity"])
 def test_a_pack_detail_named_like_a_field_engram_writes_is_refused(name):
     from engram import pack

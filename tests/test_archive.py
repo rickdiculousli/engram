@@ -1,7 +1,11 @@
 import os
 import sqlite3
 
+import pytest
+
 from engram import archive
+
+pytestmark = pytest.mark.fast
 
 
 def write(p, text, mtime=None):

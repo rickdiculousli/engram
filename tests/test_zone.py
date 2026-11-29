@@ -51,6 +51,7 @@ def fact(line, quote):
     return {"line": line, "text": f"Sam: {quote}", "quote": quote, "date": "not-sure", "kind": "observation"}
 
 
+@pytest.mark.fast
 def test_a_message_typed_in_the_evening_is_dated_that_day_and_last_night_the_day_before(world, env, server):  # tests 1, 2
     server("UTC")
     owner_in(env, "America/Los_Angeles")
@@ -58,6 +59,7 @@ def test_a_message_typed_in_the_evening_is_dated_that_day_and_last_night_the_day
     assert filed_dates([fact(1, "my knee aches tonight"), fact(1, "I couldn't sleep last night")]) == ["2026-11-10", "2026-11-09"]
 
 
+@pytest.mark.fast
 def test_a_chat_past_midnight_dates_each_message_by_its_own_day(world, env, server):  # test 3
     server("UTC")
     owner_in(env, "America/Los_Angeles")
@@ -93,6 +95,7 @@ def test_a_status_saved_and_a_chat_started_in_the_evening_show_that_evenings_dat
     assert "as of 2026-11-10" in capsys.readouterr().out
 
 
+@pytest.mark.fast
 def test_a_zone_the_same_as_the_boxs_changes_no_date_and_rewrites_no_summary(world, env, server, monkeypatch):  # test 5
     server("America/New_York")
     chat(world, said("my knee aches tonight", "2026-11-11T03:30:00Z"), reply("Rest it."))
@@ -105,6 +108,7 @@ def test_a_zone_the_same_as_the_boxs_changes_no_date_and_rewrites_no_summary(wor
     assert filed_dates([fact(1, "my knee aches tonight")]) == dates_before == ["2026-11-10"]
 
 
+@pytest.mark.fast
 def test_with_no_zone_every_date_is_the_boxs_own(world, env, server):  # test 6
     server("Asia/Tokyo")
     config.use_zone()
@@ -113,6 +117,7 @@ def test_with_no_zone_every_date_is_the_boxs_own(world, env, server):  # test 6
     assert filed_dates([fact(1, "my knee aches tonight"), fact(1, "I couldn't sleep last night")]) == ["2026-11-11", "2026-11-10"]
 
 
+@pytest.mark.fast
 def test_a_misspelt_zone_is_refused_rather_than_read_as_utc(env, server):
     server("UTC")
     box = env["tmp"] / "xdg/engram/config.toml"

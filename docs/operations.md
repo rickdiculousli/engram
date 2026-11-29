@@ -83,4 +83,4 @@ How the pass behaves is each repo's rules section of `.engram/README.md` and `sk
 
 ## A clone of engram
 
-A clone turns its own pre-commit on once: `git config core.hooksPath .githooks`. It also runs the tests of each pack the box pins, at its pin.
+A clone turns its own pre-commit on once: `git config core.hooksPath .githooks`. It runs the fast tests ([technical](technical.md#the-instance-lives-in-config)) and the tests of each pack the box pins, at its pin.

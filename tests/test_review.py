@@ -57,6 +57,7 @@ def test_the_hourly_job_reviews_an_idle_session_once_a_day(rv):
     assert "review" not in hourly.session_start(rv["payload"])  # its news never comes at session start
 
 
+@pytest.mark.fast
 def test_the_reviews_own_runs_are_never_captured_or_reviewed(rv, monkeypatch):
     own = session(rv["path"].parent.parent, "own", first=f"{review.MARK}. Below is one session")
     assert review.review(own, "medical", "auto")["skipped"] and not rv["prompts"]
@@ -72,6 +73,7 @@ def test_the_reviews_own_runs_are_never_captured_or_reviewed(rv, monkeypatch):
     assert str(rv["repo"]) not in str(kw.get("cwd"))
 
 
+@pytest.mark.fast
 def test_every_finding_is_recorded_with_its_cause_and_the_call_written_out(rv):
     r = run_review(rv, finding("advisor", "events/a.md"), finding("unrecorded", "x1"), finding("tools"))
     with review.db() as c:
@@ -95,6 +97,7 @@ def test_a_tools_finding_reaches_the_pass_on_engrams_own_repo(rv, monkeypatch):
     assert "value review" not in refine.conversations(rv["repo"])  # a record repo's pass reads its conversations only
 
 
+@pytest.mark.fast
 def test_reading_calls_and_findings():
     assert review.engram_args('cd x && uv run engram search "knee" --as-of 2026-10-01 | head') == ["search", "knee", "--as-of", "2026-10-01"]
     assert review.engram_args("engram capture run") is None and review.engram_args("grep engram x") is None

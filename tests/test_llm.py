@@ -72,6 +72,7 @@ SITES = [  # each call site, the system prompt and effort it sends, and what it 
 ]
 
 
+@pytest.mark.fast
 @pytest.mark.parametrize("call,system,effort,returned", SITES)
 def test_each_call_site_sends_its_own_words_from_an_empty_folder(fake, call, system, effort, returned):
     calls = fake("ok")
@@ -82,6 +83,7 @@ def test_each_call_site_sends_its_own_words_from_an_empty_folder(fake, call, sys
     assert "CLAUDE_EFFORT" not in c["env"] and "CLAUDE_CODE_SESSION_ID" not in c["env"] and c["env"]["FAKE_MODE"] == "ok"
 
 
+@pytest.mark.fast
 def test_no_system_prompt_sends_no_flag(fake):
     calls = fake("ok")
     llm.ask("P", model="m", effort="low")

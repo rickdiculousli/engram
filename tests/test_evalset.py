@@ -1,7 +1,11 @@
 import json
 import subprocess
 
+import pytest
+
 from engram import evalset
+
+pytestmark = pytest.mark.fast
 
 
 def test_eval_matching_rules():

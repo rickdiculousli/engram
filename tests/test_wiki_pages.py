@@ -7,6 +7,8 @@ import pytest
 from engram import wiki
 from engram.wiki import Answer, Concept, Says, Source, Spark, Steelman, Use
 
+pytestmark = pytest.mark.fast
+
 HABITS = "Cues beat willpower. A study of 96 people found a median of 66 days to form a habit."
 TALK = "[00:12] Willpower can be trained like a muscle.\n[01:30] Cues fade when life changes."
 DRAFT = "title: Streaks\n___\nA streak is a story we tell. Cues matter more than streaks.\n"

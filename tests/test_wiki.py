@@ -75,6 +75,7 @@ def ingest():
     ingest.record("essays")
 
 
+@pytest.mark.fast
 def test_a_page_an_image_and_a_spark_are_kept_and_found_with_who_and_when(area, tmp_path):
     (tmp_path / "page.html").write_text(PAGE)
     (tmp_path / "shot.png").write_bytes(b"\x89PNG made-up pixels")
@@ -98,6 +99,7 @@ def test_a_page_an_image_and_a_spark_are_kept_and_found_with_who_and_when(area, 
         assert (hit["ref"], hit["author"], hit["date"]) == (e.id, who, today) and hit["title"].endswith(e.fm["title"])
 
 
+@pytest.mark.fast
 def test_a_kept_file_is_never_edited(area, tmp_path):
     (tmp_path / "shot.png").write_bytes(b"made-up")
     e = intake.add(store.Store(area), "image", "a reading", file=tmp_path / "shot.png")
@@ -106,6 +108,7 @@ def test_a_kept_file_is_never_edited(area, tmp_path):
     assert lint.staged_event_violations(area) == [f"M\t{e.fm['file']}"]
 
 
+@pytest.mark.fast
 def test_nothing_to_keep_is_refused(area):
     with pytest.raises(ValueError):
         intake.add(store.Store(area), "note", "  ")
@@ -115,6 +118,7 @@ def turn(kind, content, ts="2026-10-18T20:00:00Z"):
     return json.dumps({"type": kind, "timestamp": ts, "cwd": "/x", "message": {"role": kind, "content": content}})
 
 
+@pytest.mark.fast
 def test_the_filer_writes_only_the_kinds_the_pack_offers(area, tmp_path):
     path = tmp_path / "projects/-x-essays/s1.jsonl"
     path.parent.mkdir(parents=True)
@@ -132,6 +136,7 @@ def test_the_filer_writes_only_the_kinds_the_pack_offers(area, tmp_path):
     assert res["filed"] == 3 and [e.kind for e in store.Store(area).events()] == ["spark"] * 3
 
 
+@pytest.mark.fast
 def test_entries_compile_once_drafts_after_a_day_and_a_published_post_at_once(area):
     from engram import compile as cmp
     st = store.Store(area)
@@ -437,6 +442,7 @@ def test_a_parked_new_page_s_links_come_out_of_its_siblings_and_a_missing_concep
     assert "## Related\n\n- [[wiki/concepts/Cues|Cues]]\n" in page
 
 
+@pytest.mark.fast
 def test_a_pure_rename_does_not_restart_a_draft_s_day(area):
     from engram import compile as cmp
     since = cmp.items(area)["drafts/streaks.md"].since

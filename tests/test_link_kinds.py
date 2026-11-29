@@ -173,6 +173,7 @@ knee sore after a long walk: - knee sore after a long walk
 </records>"""
 
 
+@pytest.mark.fast
 def test_82_the_medical_record_sends_the_same_records_keeps_strengthens_and_weakens_and_shows_for_and_against(rec):
     """True today: a repo that names no link kinds keeps strengthens and weakens."""
     (rec / "evidence").mkdir()

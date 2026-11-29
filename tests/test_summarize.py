@@ -44,6 +44,7 @@ def test_a_session_past_one_read_keeps_its_ends_and_tells_the_read_its_middle_is
     assert len(data["segments"]) == 1 and data["turns"] == 10
 
 
+@pytest.mark.fast
 def test_cleaning_keeps_sams_words_and_names_who_wrote_the_rest(tmp_path):
     root = tmp_path / "p"
     p = write_session(root, "proj", "s1", [
@@ -99,6 +100,7 @@ def bad(**changes):
     return summarize.lint(summarize.characterize(out, TURNS), TURNS, TEXT, set())
 
 
+@pytest.mark.fast
 def test_lint_holds_summaries_to_the_rules():
     assert bad() == []
     assert bad(**{"claims.0.text": 'He said "my knee is 7/10"'})  # a quote that isn't word for word
@@ -151,6 +153,7 @@ def test_lint_holds_summaries_to_the_rules():
     assert summarize.lint({"topics": []}, TURNS, TEXT, set())
 
 
+@pytest.mark.fast
 def test_who_said_it_comes_from_where_the_evidence_sits_and_record_notes_are_filed():
     out = summarize.characterize(json.loads(json.dumps(GOOD)), TURNS)
     assert [c["by"] for c in out["claims"]] == ["sam", "with-claude"]
@@ -206,6 +209,7 @@ def test_a_session_is_summarized_stored_indexed_and_withdrawn_with_its_session(w
     assert not list(data_path("summaries").glob("*/*.json"))
 
 
+@pytest.mark.fast
 def test_a_failed_call_stops_the_run(world, monkeypatch):
     root = world["root"]
     monkeypatch.setattr(sessions, "ROOT", root)
@@ -283,6 +287,7 @@ def test_a_long_one_segment_session_keeps_its_segments_cap(world, monkeypatch):
     assert len(data["segments"]) == 1 and len(data["stitch"]["summary"]["chronology"]) == 65 and not data["stitch"]["lint"]
 
 
+@pytest.mark.fast
 def test_a_summary_is_withdrawn_once_its_session_turns_out_to_be_a_programs_run(world, monkeypatch):
     root = world["root"]
     monkeypatch.setattr(sessions, "ROOT", root)
@@ -297,6 +302,7 @@ def test_a_summary_is_withdrawn_once_its_session_turns_out_to_be_a_programs_run(
     assert not stale.exists()
 
 
+@pytest.mark.fast
 def test_a_child_claude_never_inherits_the_calling_sessions_effort(monkeypatch):
     from engram import claude_env
     monkeypatch.setenv("CLAUDE_EFFORT", "xhigh")
@@ -307,6 +313,7 @@ def test_a_child_claude_never_inherits_the_calling_sessions_effort(monkeypatch):
     assert env["CLAUDE_CONFIG_DIR"] == "/x" and env["ENGRAM_TAG"] == "t"
 
 
+@pytest.mark.fast
 def test_items_that_still_fail_after_the_retry_are_dropped_and_the_rest_stands(monkeypatch):
     out = json.loads(json.dumps(GOOD))
     out["claims"].append({**GOOD["claims"][0], "evidence": "words that are not there"})
@@ -317,6 +324,7 @@ def test_items_that_still_fail_after_the_retry_are_dropped_and_the_rest_stands(m
     assert len(got["summary"]["claims"]) == 2
 
 
+@pytest.mark.fast
 def test_a_delegated_agents_session_is_never_the_owners_words(tmp_path):
     ex = lambda text: sessions.Exchange(line=1, ts="2026-10-01T10:00:00Z", asked=text)
     agent = sessions.Session(path=tmp_path / "a.jsonl", stem="a", project="-home-sam-notes", entrypoint="sdk-ts",
@@ -327,6 +335,7 @@ def test_a_delegated_agents_session_is_never_the_owners_words(tmp_path):
     assert summarize.speaker(mine, "which bed for the tomatoes?", "Sam") == ("Sam", "which bed for the tomatoes?")
 
 
+@pytest.mark.fast
 def test_a_session_cleaned_up_here_is_fetched_again_only_if_something_could_have_changed(world, env, monkeypatch):
     monkeypatch.setattr(summarize, "LAUNCHED", ("-T-desk-",))
     root = sessions.ROOT

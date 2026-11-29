@@ -5,6 +5,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from conftest import git, make_repo
 from engram import rewire
 
@@ -22,6 +24,7 @@ def session(root, project, stem, lines):
     p.write_text("\n".join(lines) + "\n")
 
 
+@pytest.mark.fast
 def test_turns_keep_only_what_the_owner_typed_in_the_repo(tmp_path):
     root, repo = tmp_path / "projects", Path("/home/sam/notes")
     brief = "# Task\n\n" + "do the thing. " * 199 + "do the thing."
@@ -52,6 +55,7 @@ def test_turns_keep_only_what_the_owner_typed_in_the_repo(tmp_path):
     assert "### 2026-10-03T10:00 a brief\n" in out and "Thin:" in out
 
 
+@pytest.mark.fast
 def test_a_thin_repo_takes_the_owner_s_turns_from_its_jobs_interview(tmp_path):
     root, repo = tmp_path / "projects", Path("/home/sam/notes")
     session(root, "-home-sam-notes", "a", [said("the basil bolted")])
@@ -63,6 +67,7 @@ def test_a_thin_repo_takes_the_owner_s_turns_from_its_jobs_interview(tmp_path):
     assert [m["text"] for m in t["turns"]] == ["the basil bolted", "Everything feeds it."]
 
 
+@pytest.mark.fast
 def test_units_read_every_dated_unit_as_the_record_writes_it():
     text = textwrap.dedent("""\
         # Tomatoes
@@ -192,6 +197,7 @@ def jobs_id(page):
     return rewire.jobs_id(rewire.jobs_section(page.read_bytes()))
 
 
+@pytest.mark.fast
 def test_the_jobs_section_runs_to_the_next_heading_of_its_level():
     page = b"---\njobs: confirmed\n---\n# Garden\nintro\n\n## Jobs\n1. **Keep.** \"x\"\n\n### Failures\n- **Forms.** \"y\"\n\n## Decisions\n- **Z.**\n"
     assert rewire.jobs_section(page) == b"## Jobs\n1. **Keep.** \"x\"\n\n### Failures\n- **Forms.** \"y\"\n"
@@ -208,6 +214,7 @@ def plant_copy(repo):
         (repo / f"notes/{rel}.md").write_text(f"# {rel}\nnothing named here\n")
 
 
+@pytest.mark.fast
 def test_check_finds_an_unhomed_copy_and_drift_since_the_last_rewire(tmp_path):
     repo, run = proposal(tmp_path)
     page = repo / ".engram/README.md"
@@ -247,6 +254,7 @@ def test_drift_judges_what_is_being_committed(tmp_path):
     assert rewire.drift(repo)[0] == ".engram/engram.toml has no [rewire]: the repo has no rewiring on record (the engram-rewire skill)"
 
 
+@pytest.mark.fast
 def test_a_folder_git_doesnt_track_fails_check_instead_of_passing_empty(tmp_path):
     repo, run = proposal(tmp_path)
     plain = tmp_path / "copied"
@@ -255,6 +263,7 @@ def test_a_folder_git_doesnt_track_fails_check_instead_of_passing_empty(tmp_path
         f"{plain} isn't the top of a git repo: analyse reads what git tracks, so clone or init it"]
 
 
+@pytest.mark.fast
 def test_a_page_started_from_the_template_has_every_section_engram_and_the_pass_read():
     for page in (Path(__file__).resolve().parents[1] / "skills/engram-rewire/page.md", NOTES / ".engram/README.md"):
         text = page.read_text()
@@ -263,6 +272,7 @@ def test_a_page_started_from_the_template_has_every_section_engram_and_the_pass_
             ["Jobs", "Decisions", "How the weekly pass may change this repo"]
 
 
+@pytest.mark.fast
 def test_a_session_the_owner_opens_with_a_long_paste_is_still_theirs(tmp_path):
     root, repo = tmp_path / "projects", Path("/home/sam/notes")
     paste = "# My notes\n\n" + "the beds this spring. " * 120
@@ -271,6 +281,7 @@ def test_a_session_the_owner_opens_with_a_long_paste_is_still_theirs(tmp_path):
     assert [(m["brief"], m["text"][:9]) for m in t["turns"]] == [(True, "# My note"), (False, "which bed")]
 
 
+@pytest.mark.fast
 def test_an_agents_report_is_never_the_owners_turn(tmp_path):
     root, repo = tmp_path / "projects", Path("/home/sam/notes")
     session(root, "-home-sam-notes", "r", [said("Delegated task node:x (build) [completed]: all done, merge it"),
@@ -279,6 +290,7 @@ def test_an_agents_report_is_never_the_owners_turn(tmp_path):
     assert [m["text"] for m in rewire.turns(repo, from_roots=[root])["turns"]] == ["thanks, which bed next?"]
 
 
+@pytest.mark.fast
 def test_prose_around_the_jobs_isnt_drift_but_a_quote_is(tmp_path):
     repo, _ = proposal(tmp_path)
     page = repo / ".engram/README.md"

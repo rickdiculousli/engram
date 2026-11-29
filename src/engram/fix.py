@@ -72,7 +72,7 @@ def apply(st: store.Store, paths: list[str], why: str, drop_links: list[str] = (
             if not (root / p).exists():
                 deleted.append(Path(p).stem)
                 continue
-            fm, _ = frontmatter.split((root / p).read_text())
+            fm, _ = frontmatter.split((root / p).read_text(), entry=True)
             if fm is None or fm.get("id") != Path(p).stem:
                 raise Refused(f"{p} no longer parses with its own id")
         if others := sorted(dirty - set(paths) - {links}):

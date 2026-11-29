@@ -2,10 +2,14 @@
 import yaml
 
 
-def split(text: str) -> tuple[dict | None, str]:
+def split(text: str, entry: bool = False) -> tuple[dict | None, str]:
+    """The front matter and the text after it. An entry, which always has front matter, may end its file on the closing
+    line; a document whose last line is its only other `---` has none."""
     if not text.startswith("---\n"):
         return None, text
-    end = (text if text.endswith("\n") else text + "\n").find("\n---\n", 4)  # the closing line may end the file
+    end = text.find("\n---\n", 4)
+    if end == -1 and entry and text.endswith("\n---"):
+        end = len(text) - 4
     if end == -1:
         return None, text
     fields = yaml.load(text[4:end], Loader=yaml.BaseLoader) or {}

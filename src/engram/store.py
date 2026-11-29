@@ -100,7 +100,7 @@ class Store:
                 if rel.startswith(f"{self.events_dir}/{FILES}/"):  # a file handed over, kept beside its entry
                     continue
                 try:  # a malformed entry stops the read, naming itself, rather than vanish from the record
-                    fm, body = frontmatter.split(p.read_text())
+                    fm, body = frontmatter.split(p.read_text(), entry=True)
                     if fm is None:
                         raise ValueError("no front matter")
                 except (ValueError, yaml.YAMLError) as e:

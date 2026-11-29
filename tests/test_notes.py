@@ -171,6 +171,50 @@ def test_a_refiled_session_is_read_again_beside_its_note_which_never_changes(inn
     assert len(w.mine()) == 1
 
 
+def test_a_refile_beside_a_note_that_doesnt_read_waits_and_goes_ahead_once_it_is_mended(inner):
+    from engram import capture
+    w = inner(record=False)
+    w.chat(1, upto=40)
+    w.run(Model(chat1_note()))
+    path = w.repo / one_note(w)["path"]
+    good = path.read_bytes()
+    path.write_text(path.read_text().replace("---\n", "---\nstories: [x\n", 1))  # a hand edit gone wrong
+    broken = path.read_bytes()
+    capture.refile(["5e110000"])
+    reply = chat1_note()
+    reply["facts"] = [fact(1, "it's the kitchen in the old house", "The feeling goes back to the old kitchen.")]
+    filer = Model(reply)
+    out = w.run(filer, now=LATER + timedelta(hours=1))
+    assert not filer.of("file") and path.read_bytes() == broken and not w.mine()  # never asked for a new note
+    assert [d for d in out["dropped"] if path.relative_to(w.repo).as_posix() in d["why"]]
+    path.write_bytes(good)  # mended
+    w.run(filer, now=LATER + timedelta(hours=2))
+    [kept] = w.mine()
+    assert "kitchen" in kept.body and path.read_bytes() == good
+    w.run(filer, now=LATER + timedelta(hours=3))  # the mark is back: filed once
+    assert len(w.mine()) == 1 and len(filer.of("file")) == 1
+
+
+def test_a_refile_of_two_sessions_waits_whole_while_the_first_ones_note_doesnt_read(inner):
+    from engram import capture
+    w = inner(record=False)
+    w.chat(1, upto=40)
+    w.run(Model(chat1_note()))
+    w.chat(1)  # two days later, the same chat: its second session
+    w.run(Model(chat1_second_note()), now=LATER + timedelta(days=1))
+    first, second = (n["path"] for n in w.notes_of(1))
+    good = first.read_bytes()
+    first.write_text(first.read_text().replace("---\n", "---\nstories: [x\n", 1))
+    capture.refile(["5e110000"])
+    filer = Model(chat1_note())
+    w.run(filer, now=LATER + timedelta(days=1, hours=1))
+    assert not filer.of("file")  # the second session isn't refiled alone, which would end the refile for the first
+    first.write_bytes(good)
+    w.run(filer, now=LATER + timedelta(days=1, hours=2))
+    assert len(filer.of("file")) == 2  # both sessions read again, each beside its note
+    assert len(w.notes_of(1)) == 2 and first.read_bytes() == good
+
+
 def test_25_a_check_in_gets_no_note_and_its_one_fact_is_an_entry(inner):
     """True today in full: notes aren't written yet, and the fact is filed as it always was."""
     w = inner(3)

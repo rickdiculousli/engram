@@ -1441,7 +1441,8 @@ def file_session(domain: str, root: Path, path: Path, ask=None, dry_run: bool = 
     (`mark`), which the caller writes once all its steps on the session have succeeded, and, for a dry run, what it
     would file. The domain's pack says what's worth writing down; with no `file` words in it, nothing is filed. In a
     repo with notes, each session of the chat (`notes.parts`) is its own call, in order, and one whose note is refused
-    the first time holds the mark before it, as does any while the theory has a page that doesn't read."""
+    the first time holds the mark before it, as does any while the theory has a page that doesn't read; a refile waits
+    whole, the mark where it is, while a session it would read has a note on disk that doesn't read."""
     p = pack.load(domain)
     if not p.prompts.get("file"):
         raise RuntimeError(f"engram files only for an area whose pack says what to write down; {domain}'s has no `file` words")
@@ -1461,10 +1462,19 @@ def file_session(domain: str, root: Path, path: Path, ask=None, dry_run: bool = 
             res["mark"] = (domain, path, upto, 0)
         return res
     again = not upto  # a refile cleared the mark: a session with a note is read again beside it, for what was missed
-    for part in notes.parts(s, gap):  # each session its own call, its note written once
-        later = {l: w for l, w in owners(s, upto).items() if part.first <= l <= part.last}
-        have = notes.noted(root, path.stem, part)
-        if not later or (have and not again):  # a session saved once: a rewritten chat keeps its note
+    split = [(part, {l: w for l, w in owners(s, upto).items() if part.first <= l <= part.last}, notes.noted(root, path.stem, part))
+             for part in notes.parts(s, gap)]
+    unread = {part.first: rel for part, later, have in split
+              if later and not have and (root / (rel := notes.note_path(cfg, notes.note_id(path.stem, part)))).exists()}
+    for first, rel in unread.items():  # its note is there but isn't read: never asked for again, nor written over
+        res["dropped"].append({"session": path.stem[:8], "line": first, "text": "the session's note",
+                               "why": f"its note {rel} doesn't read or isn't taken as this session's: "
+                                      + ("the refile waits until it's mended" if again else "mend it and refile")})
+    if again and unread:  # the whole refile waits: a part read first would move the mark, which ends the refile
+        res["mark"] = (domain, path, upto, 0)
+        return res
+    for part, later, have in split:  # each session its own call, its note written once
+        if not later or (have and not again) or part.first in unread:  # a session saved once: a rewritten chat keeps its note
             upto = max([upto, *later])
             continue
         one = dataclasses.replace(s, exchanges=part.exchanges)

@@ -1,5 +1,5 @@
-"""Session summaries (docs/summaries.md): cleaned segments, a Haiku pass per segment, a lint in code, Opus stitching,
-stored as JSON per session and indexed as class summary.
+"""Session summaries (docs/summaries.md): a cleaned session read whole by one call and checked by a second, a lint in
+code, stored as JSON per session and indexed as class summary.
 
 A turn is one exchange: the owner's words, any messages he sent while Claude worked, and Claude's replies, cited by the
 line of his turn in the session file.
@@ -35,13 +35,11 @@ def segment_version(domain: str) -> str:
     return SEGMENT_VERSION + r[0] if (r := rules(domain)) else SEGMENT_VERSION
 # Measured 2026-10-20, blind review of four variants on three sessions: Opus at low effort reading the whole
 # session had the fewest unfaithful items (10 against 15 to 22) and cost less than Haiku segments with Opus stitching.
-SEGMENT_MODEL = STITCH_MODEL = "claude-opus-5-5"
-SEGMENT_EFFORT = STITCH_EFFORT = "low"
-# A re-read of each part against its own first reading. Blind review, four sessions, 2026-10-20: 12 unfaithful
+SEGMENT_MODEL, SEGMENT_EFFORT = "claude-opus-5-5", "low"
+# A re-read of the session against its own first reading. Blind review, four sessions, 2026-10-20: 12 unfaithful
 # items against 18 for one pass, 6 missed points against 23, ranked best in every session; about 3 times the cost.
 SECOND_PASS = True
-SEG_TURNS, SEG_CHARS, OVERLAP = 100000, 200000, 2  # a whole session is one part unless it's longer than this
-GROUP = 8  # one stitch reads at most this many summaries; a longer session is stitched in overlapping groups, then once more
+READ = 300000  # characters of cleaned conversation one call reads, with room for the prompt and the second pass
 CLIP = 20000  # either side of a turn longer than this keeps its head and tail
 IDLE = timedelta(hours=2)  # a session written to more recently than this may still be going
 SYSTEM = "You turn conversation transcripts into strict JSON summaries. Reply with JSON only."
@@ -153,22 +151,22 @@ def clean(s: sessions.Session) -> list[Turn]:
     return out if any(re.search(_owner_turn(owner), t.text, re.M) for t in out) else []
 
 
-def segments(turns: list[Turn]) -> list[list[Turn]]:
-    """About 8 turns or 12,000 characters each, overlapping the next by 2 turns, and always holding at least one turn
-    the last segment didn't. Boundaries depend only on the turns before them, so a session that grows changes only
-    its last segments."""
-    out, i, new = [], 0, 0
-    while i < len(turns):
-        seg, size, j = [], 0, i
-        while j < len(turns) and (not seg or j == new or (len(seg) < SEG_TURNS and size + len(turns[j].text) <= SEG_CHARS)):
-            seg.append(turns[j])
-            size += len(turns[j].text)
-            j += 1
-        out.append(seg)
-        if j >= len(turns):
-            break
-        i, new = max(i + 1, j - OVERLAP), j
-    return out
+def fit(turns: list[Turn]) -> list[Turn]:
+    """The turns one call reads: all of them, or, in a session past READ characters, as many of its first and of its
+    last turns as fill half of READ each, one at least, with the middle left out."""
+    if sum(len(t.text) for t in turns) <= READ:
+        return turns
+
+    def take(ts):
+        out, size = [], 0
+        for t in ts:
+            if out and size + len(t.text) > READ // 2:
+                break
+            out.append(t)
+            size += len(t.text)
+        return out
+    head = take(turns)
+    return head + take(reversed(turns[len(head):]))[::-1]
 
 
 def render_turns(turns: list[Turn]) -> str:
@@ -559,43 +557,8 @@ The segment:
 <<<
 """
 
-STITCH_PROMPT = """You join the summaries of consecutive parts of one conversation between {owner} and Claude, his {domain} advisor, into one summary of the whole. Consecutive parts overlap, and the raw text of the overlapping turns is given so you can merge repeats.
-
-{by_rules}
-
-Each part summary saw only its own turns. So a part may leave untaken a suggestion of Claude's that a later part shows {owner} took up: then set `taken_up_at` and `uptake_evidence` to his turn. And a part may list as open something a later part settles: then it leaves `open`.
-
-Rules:
-- Merge repeats. Keep each item's line, relayed_from, act, taken_up_at, uptake_evidence, raised_first_at, confidence, basis, evidence and quote exactly as the parts give them.
-- When two parts label the same claim differently, decide from the raw overlapping turns, using the rules above.
-- Add no claim the parts don't make, and no reason they don't give.
-- When a later part changes a status (a task finished, a plan dropped), keep only the latest status, in `chronology` and in `open`.
-- `contradictions`: keep the ones the parts record, and add any between parts: something recorded earlier that a later turn contradicts. A change over time (a plan changed, a task got done) is not a contradiction.
-- `filed` and `updates` merge across parts like the rest; an update between parts goes in `updates`. An open item a later part settles leaves `open`.
-- `chronology`: the claims in order. Drop intermediate steps.
-- `complaints`: one entry per complaint tag, with its course in order.
-- `tenor`: the arc of how {owner} came across over the whole, plus up to 5 quotes taken from the part summaries.
-- Quotation marks mean word for word. Write no date that isn't in the input. At most {cap} chronology items, each under 300 characters.
-
-Reply with JSON only, in this shape:
-{"topics": ["..."],
- "chronology": [{"line": 0, "text": "...", "relayed_from": "own", "act": "report|finding|analysis|plan", "taken_up_at": null, "uptake_evidence": null, "raised_first_at": null, "raised_first_evidence": null, "confidence": "...", "basis": "...", "evidence": "...", "quote": false},
-                {"line": 0, "text": "<the advice, copied exactly with its conditions>", "relayed_from": "own", "act": "advice", "taken_up_at": null, "uptake_evidence": null, "raised_first_at": null, "raised_first_evidence": null, "confidence": "...", "basis": "...", "evidence": "<the same words>", "quote": true}],
- "reported": [{"line": 0, "text": "...", "when_said": "...", "evidence": "..."}],
- "complaints": [{"tag": "...", "course": [{"line": 0, "intensity": "...", "direction": "..."}]}],
- "decisions": [{"line": 0, "text": "...", "why": "...", "why_evidence": "...", "claude_reason": null, "evidence": "..."}],
- "updates": [{"line": 0, "earlier_line": 0, "what": "...", "before": "...", "after": "...", "evidence": "..."}],
- "contradictions": [{"lines": [0, 0], "text": "...", "later": 0}],
- "filed": [{"line": 0, "what": "...", "where": "..."}],
- "open": [{"line": 0, "text": "...", "evidence": "..."}],
- "tenor": {"arc": "...", "quotes": [{"line": 0, "text": "..."}]}}
-
-"""
-
-
 def _claude(prompt: str, model: str) -> tuple[str, dict]:
-    effort = STITCH_EFFORT if model == STITCH_MODEL and model != SEGMENT_MODEL else SEGMENT_EFFORT
-    text, used = llm.ask(prompt, SYSTEM, model=model, effort=effort)
+    text, used = llm.ask(prompt, SYSTEM, model=model, effort=SEGMENT_EFFORT)
     return text.strip(), used
 
 
@@ -679,24 +642,20 @@ Reply with the revised JSON only, in the same shape.
 
 
 
-def _place(n: int, total: int, title: str, day: str) -> str:
-    """Tells the segment model it sees a window of a session, so it doesn't treat the window as the whole story."""
+def _place(title: str, day: str, cut: int) -> str:
+    """Tells the model what of the session it reads: the whole, or its ends with `cut` turns between them left out."""
     session = f'one session ("{title}", from {day})' if title else f"one session, from {day}"
-    if total == 1:
-        return (f"This segment is the whole of {session}. `open` holds only what is still open at its end: drop a question "
-                "a later turn answered.")
-    where = [f"This is segment {n} of {total} from {session}."]
-    where.append("It starts the session." if n == 1 else "Its first turns repeat the end of the segment before it.")
-    where.append("It ends the session." if n == total else "The session goes on after it.")
-    return " ".join(where) + """ You see only these turns, so:
-- What looks settled here may have been decided earlier or reversed later. Report statuses as of these turns, and call nothing final or resolved unless the turns do.
-- Don't conclude that something wasn't said or done because it isn't here.
-- An analysis of Claude's that {owner} hasn't taken up within these turns is a claude-suggestion. A later segment may show him taking it up; the next step judges that.
-- `open` holds what is still open at the end of these turns: drop a question a later turn answered."""
+    if cut:
+        return (f"This segment is the start and the end of {session}: {cut} turns in its middle are left out, so don't "
+                "conclude that something wasn't said or done because it isn't here. `open` holds only what is still open "
+                "at its end: drop a question a later turn answered.")
+    return (f"This segment is the whole of {session}. `open` holds only what is still open at its end: drop a question "
+            "a later turn answered.")
 
 
 def _refine_prompt(domain: str, text: str, vocab: set[str], place: str, near: list) -> str:
-    """The second pass: the segment again, with the first readings of its neighbours and its own."""
+    """The second pass: the session again, with its first reading as `near` holds it, [None, reading, None], the shape
+    the prompt's bytes and the stored marks were made from."""
     ctx = zip(("before", "this segment, first reading", "after"), near)
     refine = REFINE
     if r := rules(domain):
@@ -719,54 +678,6 @@ def _segment_prompt(domain: str, text: str, vocab: set[str], place: str) -> str:
                         .replace("{vocab}", known).replace("{claims_cap}", str(claims_cap(text)))) + text + "\n>>>"
 
 
-def _stitch_prompt(domain: str, parts: list[dict], overlaps: list[Turn], cap: int) -> str:
-    body = "Part summaries, in order:\n" + "\n".join(
-        json.dumps({"part": i, "first_line": s["first_line"], "last_line": s["last_line"], **(s["summary"] or {})}, ensure_ascii=False)
-        for i, s in enumerate(parts, 1))
-    body += "\n\nOverlapping turns, raw:\n<<<\n" + render_turns(overlaps) + "\n>>>"
-    return config.voice(STITCH_PROMPT.replace("{domain}", domain).replace("{by_rules}", BY_RULES).replace("{cap}", str(cap))) + body
-
-
-def chronology_cap(segments_: int) -> int:
-    return max(CHRONOLOGY_CAP, 6 * segments_)
-
-
-def _overlaps(groups: list[list[Turn]]) -> list[Turn]:
-    seen, out = set(), []
-    for g in groups:
-        for t in g:
-            if t.line in seen and t not in out:
-                out.append(t)
-            seen.add(t.line)
-    return out
-
-
-def _stitch(domain: str, segs: list[dict], seg_turns: list[list[Turn]], vocab: set[str]) -> dict:
-    """Up to GROUP segment summaries in one Opus call. A longer session is stitched in groups of GROUP that share a
-    segment, and the group summaries are stitched once more, so no call reads a whole long session at once."""
-    def lines_of(groups):
-        turns = {t.line: t for g in groups for t in g}
-        return {k: t.text for k, t in turns.items()}, render_turns(sorted(turns.values(), key=lambda t: t.line))
-
-    if len(segs) <= GROUP:
-        lines, text = lines_of(seg_turns)
-        cap = chronology_cap(len(segs))
-        return _ask(_stitch_prompt(domain, segs, _overlaps(seg_turns), cap), STITCH_MODEL, lines, text, vocab, True, cap)
-    parts, used, shared = [], {}, []
-    for k in range(0, len(segs), GROUP - 1):
-        part = _stitch(domain, segs[k:k + GROUP], seg_turns[k:k + GROUP], vocab)
-        used = _add(used, part["usage"])
-        parts.append({"first_line": seg_turns[k][0].line, "last_line": seg_turns[min(k + GROUP, len(segs)) - 1][-1].line,
-                      "summary": as_part(part["summary"] or {})})
-        if k + GROUP >= len(segs):
-            break
-        shared += seg_turns[k + GROUP - 1]
-    lines, text = lines_of(seg_turns)
-    cap = chronology_cap(len(segs))
-    final = _ask(_stitch_prompt(domain, parts, shared, cap), STITCH_MODEL, lines, text, vocab, True, cap)
-    return {**final, "parts": len(parts), "usage": _add(final["usage"], used)}
-
-
 def as_session(seg: dict) -> dict:
     """A one-segment session needs no stitching: its segment summary, in the session shape."""
     return {"topics": seg.get("topics", []), "chronology": seg.get("claims", []), "reported": seg.get("reported", []),
@@ -775,15 +686,6 @@ def as_session(seg: dict) -> dict:
             "decisions": seg.get("decisions", []), "contradictions": seg.get("contradictions", []), "open": seg.get("open", []),
             **{k: seg.get(k, []) for k in ("updates", "filed")},
             "tenor": {"arc": seg.get("tenor", {}).get(config.owner_id(), ""), "quotes": seg.get("tenor", {}).get("quotes", [])}}
-
-
-def as_part(st: dict) -> dict:
-    """A group's stitched summary, in the shape the final stitch reads."""
-    return {"topics": st.get("topics", []), "claims": st.get("chronology", []), "reported": st.get("reported", []),
-            "complaints": [{"tag": c.get("tag"), **step} for c in st.get("complaints", []) for step in c.get("course", [])],
-            "decisions": st.get("decisions", []), "contradictions": st.get("contradictions", []), "open": st.get("open", []),
-            **{k: st.get(k, []) for k in ("updates", "filed")},
-            "tenor": {config.owner_id(): st.get("tenor", {}).get("arc", ""), "quotes": st.get("tenor", {}).get("quotes", [])}}
 
 
 def _versions(stored: dict | None) -> dict:
@@ -870,16 +772,15 @@ def plan(path: Path, domain: str) -> dict | None:
     turns = clean(s)
     if not turns:
         return {"path": path, "domain": domain, "empty": True}
-    segs = segments(turns)
-    texts = [render_turns(seg) for seg in segs]
-    # the last segment is told the session ends there, so it's redone once the session grows past it
-    shas = [_sha(segment_version(domain) + ("|last" if i == len(texts) - 1 else "") + t) for i, t in enumerate(texts)]
+    seg = fit(turns)
+    text = render_turns(seg)
+    sha = _sha(segment_version(domain) + "|last" + text)  # "|last": the read is told the session ends there
     stored_p = store_dir(domain) / f"{path.stem}.json"
     stored = json.loads(stored_p.read_text()) if stored_p.exists() else None
     current = (bool(stored) and _versions(stored) == {"segment": segment_version(domain), "stitch": STITCH_VERSION}
-               and [g["sha"] for g in stored["segments"]] == shas)
-    return {"path": path, "domain": domain, "session": s, "turns": turns, "segs": segs, "texts": texts, "shas": shas,
-            "stored": stored, "current": current, "chars": sum(len(t) for t in texts)}
+               and [g["sha"] for g in stored["segments"]] == [sha])
+    return {"path": path, "domain": domain, "session": s, "turns": turns, "seg": seg, "text": text, "sha": sha,
+            "stored": stored, "current": current, "chars": len(text)}
 
 
 def _days(turns: list[Turn]) -> dict[str, str]:
@@ -904,33 +805,27 @@ def complete(pl: dict) -> bool:
 
 def summarize_session(pl: dict, vocab: set[str]) -> tuple[dict, dict]:
     """The session's summary, stored, and what this call spent; the stored usage is the session's running total."""
-    s, domain, turns, segs = pl["session"], pl["domain"], pl["turns"], pl["segs"]
-    old = {g["sha"]: g for g in (pl["stored"] or {}).get("segments", []) if _versions(pl["stored"])["segment"] == segment_version(domain)}
-    out_segs, used, fresh = [], {}, False
-    all_lines = {t.line: t.text for t in turns}
-    places = [_place(i, len(segs), s.title, turns[0].ts[:10]) for i in range(1, len(segs) + 1)]
-    for i, (seg, text, sha) in enumerate(zip(segs, pl["texts"], pl["shas"])):
-        if sha in old:
-            g = {**old[sha], "segment": i + 1}
-        else:
-            fresh = True
-            g = {"segment": i + 1, "first_line": seg[0].line, "last_line": seg[-1].line, "start": seg[0].ts, "end": seg[-1].ts,
-                 "sha": sha, "first": _ask(_segment_prompt(domain, text, vocab, places[i]), SEGMENT_MODEL,
-                                           {t.line: t.text for t in seg}, text, vocab, False, claims_cap(text))}
-            used = _add(used, g["first"]["usage"])
-        out_segs.append(g)
-    # The second pass re-reads each segment with its neighbours' first readings, and is redone when any of them changes.
-    # It stands unless it fails lint where the first reading passed.
-    for i, (seg, text, g) in enumerate(zip(segs, pl["texts"], out_segs)):
-        near = [out_segs[j]["first"]["summary"] if 0 <= j < len(out_segs) else None for j in (i - 1, i, i + 1)]
-        ctx = _sha(json.dumps(near, sort_keys=True)) if SECOND_PASS else "one pass"
-        if g.get("context") == ctx and "summary" in g:
-            continue
-        fresh = True
+    s, domain, turns, seg, text, sha = (pl[k] for k in ("session", "domain", "turns", "seg", "text", "sha"))
+    prev = pl["stored"] or {}
+    old = {g["sha"]: g for g in prev.get("segments", []) if _versions(prev)["segment"] == segment_version(domain)}
+    used, lines, all_lines = {}, {t.line: t.text for t in seg}, {t.line: t.text for t in turns}
+    place = _place(s.title, turns[0].ts[:10], len(turns) - len(seg))
+    if sha in old:
+        g = {**old[sha], "segment": 1}
+    else:
+        g = {"segment": 1, "first_line": seg[0].line, "last_line": seg[-1].line, "start": seg[0].ts, "end": seg[-1].ts,
+             "sha": sha, "first": _ask(_segment_prompt(domain, text, vocab, place), SEGMENT_MODEL, lines, text, vocab, False,
+                                       claims_cap(text))}
+        used = _add(used, g["first"]["usage"])
+    # The second pass re-reads the session with its first reading, and is redone when that changes. It stands unless it
+    # fails lint where the first reading passed.
+    near = [None, g["first"]["summary"], None]
+    ctx = _sha(json.dumps(near, sort_keys=True)) if SECOND_PASS else "one pass"
+    if g.get("context") != ctx or "summary" not in g:
         second, pick = None, g["first"]
         if SECOND_PASS and g["first"]["summary"] is not None:
-            second = _ask(_refine_prompt(domain, text, vocab, places[i], near), SEGMENT_MODEL, {t.line: t.text for t in seg},
-                          text, vocab, False, claims_cap(text), reach=all_lines)
+            second = _ask(_refine_prompt(domain, text, vocab, place, near), SEGMENT_MODEL, lines, text, vocab, False,
+                          claims_cap(text), reach=all_lines)
             used = _add(used, second["usage"])
             if not second["flagged"] or g["first"]["flagged"]:
                 pick = second
@@ -938,25 +833,15 @@ def summarize_session(pl: dict, vocab: set[str]) -> tuple[dict, dict]:
                   "pass": "second" if pick is second else "first",
                   "second": second and {k: second[k] for k in ("lint", "flagged", "tries", "usage")}})
     full = render_turns(turns)
-    prev = pl["stored"] or {}
-    if len(out_segs) == 1:
-        session = as_session(out_segs[0]["summary"] or {})
-        # its chronology is the segment's claims, so a long segment's own cap holds
-        cap = max(chronology_cap(1), claims_cap(full))
-        stitch = {"summary": session, "lint": lint(session, all_lines, full, vocab, True, cap), "tries": 0, "usage": {}}
-        stitch["flagged"] = bool(stitch["lint"])
-        stitch_model = None
-    elif not fresh and prev.get("stitch") and _versions(prev)["stitch"] == STITCH_VERSION:
-        stitch, stitch_model = prev["stitch"], prev["models"].get("stitch")
-    else:
-        stitch = _stitch(domain, out_segs, segs, vocab)
-        used = _add(used, stitch["usage"])
-        stitch_model = STITCH_MODEL
+    session = as_session(g["summary"] or {})
+    cap = max(CHRONOLOGY_CAP, claims_cap(full))  # its chronology is the read's claims, so a long read's own cap holds
+    stitch = {"summary": session, "lint": lint(session, all_lines, full, vocab, True, cap), "tries": 0, "usage": {}}
+    stitch["flagged"] = bool(stitch["lint"])
     data = {"stem": s.stem, "domain": domain, "path": str(pl["path"]), "title": s.title, "project": s.project,
-            "prompt_version": {"segment": segment_version(domain), "stitch": STITCH_VERSION}, "models": {"segment": SEGMENT_MODEL, "stitch": stitch_model}, "made": now(),
+            "prompt_version": {"segment": segment_version(domain), "stitch": STITCH_VERSION}, "models": {"segment": SEGMENT_MODEL, "stitch": None}, "made": now(),
             "turns": len(turns), "first": turns[0].ts, "last": turns[-1].ts, "days": _days(turns),
-            "segments": out_segs, "stitch": stitch,
-            "flagged": [g["segment"] for g in out_segs if g["flagged"]] + (["stitch"] if stitch["flagged"] else []),
+            "segments": [g], "stitch": stitch,
+            "flagged": ([1] if g["flagged"] else []) + (["stitch"] if stitch["flagged"] else []),
             "usage": _add(prev.get("usage", {}) if pl["stored"] else {}, used)}
     _write(store_dir(domain) / f"{s.stem}.json", data)
     for other in config.load():
@@ -1018,42 +903,28 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
 
 
 def estimate(domain: str | None = None) -> dict:
-    """Calls and list-price dollars a full run would take, before anything is spent, from what summaries already made
-    cost: a Haiku call per segment, and Opus stitching that grows with the segments it reads. A session over GROUP
-    segments is priced at 1.5 times, for its group stitches and the final one."""
+    """Sessions and list-price dollars a full run would take, before anything is spent, priced at what a session's read
+    and its second pass have cost so far."""
     made = [json.loads(p.read_text()) for p in (data_path("summaries")).glob("*/*.json")]
-    seg_calls = [{"usage": _add((g.get("first") or g).get("usage") or {}, (g.get("second") or {}).get("usage") or {})}
-                 for d in made for g in d["segments"] if (g.get("first") or g).get("usage")]
-    stitched = [d for d in made if d["stitch"].get("usage")]
-    per_seg = sum(g["usage"]["usd"] for g in seg_calls) / len(seg_calls) if seg_calls else None
-    per_stitched_seg = (sum(d["stitch"]["usage"]["usd"] for d in stitched) / sum(len(d["segments"]) for d in stitched)
-                        if stitched else None)
+    reads = [_add((g.get("first") or g).get("usage") or {}, (g.get("second") or {}).get("usage") or {})
+             for d in made for g in d["segments"] if (g.get("first") or g).get("usage")]
+    per = sum(r["usd"] for r in reads) / len(reads) if reads else None
     out: dict = {}
     for path, dom in known_sessions(domain):
         pl = plan(path, dom)
         if pl is None or pl.get("empty"):
             continue
-        o = out.setdefault(dom, {"sessions": 0, "current": 0, "segments": 0, "stitched_sessions": 0, "stitched_segments": 0,
-                                 "chars": 0, "usd_list": 0.0})
+        o = out.setdefault(dom, {"sessions": 0, "current": 0, "chars": 0, "usd_list": 0.0})
         if pl["current"]:
             o["current"] += 1
             continue
-        n = len(pl["segs"])
         o["sessions"] += 1
-        o["segments"] += n
         o["chars"] += pl["chars"]
-        if per_seg is not None:
-            o["usd_list"] += n * per_seg
-        if n > 1:
-            o["stitched_sessions"] += 1
-            o["stitched_segments"] += n
-            if per_stitched_seg is not None:
-                o["usd_list"] += n * per_stitched_seg * (1.5 if n > GROUP else 1)
+        o["usd_list"] += per or 0.0
     for o in out.values():
         o["usd_list"] = round(o["usd_list"], 2)
-    return {"by_domain": out, "usd_list": round(sum(o["usd_list"] for o in out.values()), 2),
-            "measured_from": {"segments": len(seg_calls), "stitched_sessions": len(stitched)},
-            "usd_per_segment": per_seg and round(per_seg, 4), "usd_per_stitched_segment": per_stitched_seg and round(per_stitched_seg, 4)}
+    return {"by_domain": out, "usd_list": round(sum(o["usd_list"] for o in out.values()), 2), "measured_from": len(reads),
+            "usd_per_session": per and round(per, 4)}
 
 
 def _who(by: str) -> str:

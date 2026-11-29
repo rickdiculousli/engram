@@ -15,22 +15,33 @@ def reply(text):
     return turn("assistant", [{"type": "text", "text": text}])
 
 
-def test_segments_overlap_and_hold_still_as_a_session_grows(monkeypatch):
-    monkeypatch.setattr(summarize, "SEG_TURNS", 8)
-    monkeypatch.setattr(summarize, "SEG_CHARS", 12000)
-    turns = [summarize.Turn(i, "2026-10-18T20:00:00", "x" * 1000) for i in range(20)]
-    segs = summarize.segments(turns)
-    assert all(len(s) <= 8 for s in segs)
-    assert [t.line for t in segs[1][:2]] == [t.line for t in segs[0][-2:]]
-    assert {t.line for s in segs for t in s} == set(range(20))
-    grown = summarize.segments(turns + [summarize.Turn(20, "", "y")])
-    assert grown[:len(segs) - 1] == segs[:-1]
-    big = [summarize.Turn(1, "", "x" * 13000), summarize.Turn(2, "", "y" * 100)]
-    assert [len(s) for s in summarize.segments(big)] == [1, 1]
-    # a turn too big to join the overlap still comes in, so no segment sits inside the one before it
-    mixed = [summarize.Turn(i, "", "x" * 3000) for i in range(3)] + [summarize.Turn(3, "", "y" * 11000)]
-    segs = summarize.segments(mixed)
-    assert all(not {t.line for t in b} <= {t.line for t in a} for a, b in zip(segs, segs[1:]))
+def test_a_session_past_one_read_keeps_its_ends_and_tells_the_read_its_middle_is_left_out(world, monkeypatch):
+    root = world["root"]
+    monkeypatch.setattr(sessions, "ROOT", root)
+    monkeypatch.setattr(summarize, "READ", 3000)
+    lines = []
+    for i in range(10):  # each turn about 350 characters: 10 of them past the read
+        lines += [turn("user", f"a question about the same topic {i} " + "x" * 300), reply(f"answer {i}")]
+    p = write_session(root, "-Users-x-repos-health-notes", "long", lines)
+    os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
+    sessions.ingest(world["doms"], root)
+    prompts = []
+
+    def fake(prompt, model):
+        prompts.append(prompt)
+        line = int(prompt.split("<<<\n[L")[1].split(" ")[0])
+        claim = {"line": line, "text": "x", "relayed_from": "own", "act": "report", "confidence": "unstated", "basis": "y",
+                 "evidence": "a question about the", "quote": False}
+        return json.dumps({"topics": [], "claims": [claim], "reported": [], "complaints": [], "decisions": [], "updates": [],
+                           "contradictions": [], "filed": [], "open": [], "tenor": {"sam": "calm", "quotes": []}}), {"usd": 0.01}
+
+    monkeypatch.setattr(summarize, "_claude", fake)
+    assert summarize.run()["flagged"] == 0
+    read = prompts[0].split("<<<\n", 1)[1]
+    assert "topic 0 " in read and "topic 9 " in read and "topic 4 " not in read and "topic 5 " not in read
+    assert "turns in its middle are left out" in prompts[0] and len(prompts) == 2  # one read and its second pass
+    data = json.loads((summarize.store_dir("medical") / "long.json").read_text())
+    assert len(data["segments"]) == 1 and data["turns"] == 10
 
 
 def test_cleaning_keeps_sams_words_and_names_who_wrote_the_rest(tmp_path):
@@ -211,43 +222,32 @@ def test_a_failed_call_stops_the_run(world, monkeypatch):
     assert out["stopped"] == "You've hit your weekly limit" and out["summarized"] == 0
 
 
-def test_a_long_session_is_stitched_in_groups_then_once_more(world, monkeypatch):
+def test_a_session_is_read_once_and_checked_once_and_an_old_summary_gets_its_days_with_no_call(world, monkeypatch):
     root = world["root"]
     monkeypatch.setattr(sessions, "ROOT", root)
-    monkeypatch.setattr(summarize, "GROUP", 3)
-    for name, value in {"SEG_TURNS": 8, "SEG_CHARS": 12000, "SECOND_PASS": True, "SEGMENT_MODEL": "segment-model",
-                        "STITCH_MODEL": "stitch-model"}.items():
-        monkeypatch.setattr(summarize, name, value)
     lines = []
     for i in range(30):
         lines += [turn("user", f"a question about the same topic {i}"), reply(f"answer {i}")]
     p = write_session(root, "-Users-x-repos-health-notes", "long", lines)
     os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
     sessions.ingest(world["doms"], root)
-    calls, prompts = [], []
+    prompts = []
 
     def fake(prompt, model):
-        calls.append(model)
         prompts.append(prompt)
-        claim = {"text": "x", "relayed_from": "own", "act": "report", "confidence": "unstated", "basis": "y", "evidence": "a question about the",
-                 "quote": False}
-        if model == summarize.SEGMENT_MODEL:
-            line = int(prompt.split("<<<\n[L")[1].split(" ")[0])
-            return json.dumps({"topics": [], "claims": [{**claim, "line": line}], "reported": [], "complaints": [],
-                               "decisions": [], "updates": [], "contradictions": [], "filed": [], "open": [],
-                               "tenor": {"sam": "calm", "quotes": []}}), {"usd": 0.01}
-        line = int(prompt.split('"first_line": ')[1].split(",")[0])
-        return json.dumps({"topics": [], "chronology": [{**claim, "line": line}], "reported": [], "complaints": [],
-                           "decisions": [], "updates": [], "contradictions": [], "filed": [], "open": [],
-                           "tenor": {"arc": "calm", "quotes": []}}), {"usd": 0.1}
+        line = int(prompt.split("<<<\n[L")[1].split(" ")[0])
+        claim = {"line": line, "text": "x", "relayed_from": "own", "act": "report", "confidence": "unstated", "basis": "y",
+                 "evidence": "a question about the", "quote": False}
+        return json.dumps({"topics": [], "claims": [claim], "reported": [], "complaints": [], "decisions": [], "updates": [],
+                           "contradictions": [], "filed": [], "open": [], "tenor": {"sam": "calm", "quotes": []}}), {"usd": 0.01}
 
     monkeypatch.setattr(summarize, "_claude", fake)
     assert summarize.run()["flagged"] == 0
     data = json.loads((summarize.store_dir("medical") / "long.json").read_text())
-    assert len(data["segments"]) == 5 and data["stitch"]["parts"] == 2
+    assert len(prompts) == 2 and "this segment, first reading: " in prompts[1]  # the whole session, then its second pass
+    assert len(data["segments"]) == 1 and data["segments"][0]["pass"] == "second"
     assert len(data["days"]) == data["turns"] and set(data["days"].values()) == {data["first"][:10]}  # the day each turn was said
-    # a current summary made before those were kept gets them from its session, and each update's speaker, with no call:
-    # in the stitched summary and in the segments a later stitch is rebuilt from
+    # a current summary made before those were kept gets them from its session, and each update's speaker, with no call
     days = data.pop("days")
     line = int(next(iter(days)))
     change = {"line": line, "what": "plan", "before": "rest", "after": "walk", "evidence": "a question about the"}
@@ -258,10 +258,6 @@ def test_a_long_session_is_stitched_in_groups_then_once_more(world, monkeypatch)
     data = json.loads((summarize.store_dir("medical") / "long.json").read_text())
     assert data["days"] == days
     assert data["stitch"]["summary"]["updates"][0]["speaker"] == data["segments"][0]["summary"]["updates"][0]["speaker"] == "sam"
-    assert calls.count(summarize.STITCH_MODEL) == 3 and calls.count(summarize.SEGMENT_MODEL) == 10
-    assert all(g["pass"] == "second" for g in data["segments"])
-    second = [p for p in prompts if "this segment, first reading: " in p]
-    assert len(second) == 5 and "after: " in second[0] and "before: " not in second[0] and "before: " in second[-1]
 
 
 def test_a_long_one_segment_session_keeps_its_segments_cap(world, monkeypatch):

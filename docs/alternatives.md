@@ -28,7 +28,7 @@ DuckDB suits an area's own analytics over rows it keeps; a pack can read those r
 | Index privacy | one file per domain; scope opens files | one file with a domain column: privacy would hang on every WHERE clause |
 | Concurrency | one lock around add and commit | a writer daemon: an extra process, plus lag before a phone shows the change |
 | Archive granularity | a row per store line; sha256 per file | sha256 per file: a grown file would be stored again whole |
-| Summaries | whole sessions read by Opus, lint, and stitching via `claude -p` | none: the owner set the bar instead |
+| Summaries | whole sessions read by Opus and lint, via `claude -p` | none: the owner set the bar instead |
 | Recency | per class; none for models, threads and raw items | one global decay: it would bury an old imaging result or a standing rule |
 | Deletion | never; rank lower | a periodic sweep: storage is cheap and recall isn't |
 

@@ -1,5 +1,5 @@
 """What the owner said in a session, as rows on his stories (.engram/README.md, "What he said in a session is a row on its
-story"). Each session's stitched summary already picks out the passages that count, every one tied to its line: symptom
+story"). Each session's summary already picks out the passages that count, every one tied to its line: symptom
 reports, other things he reported, his decisions, and the changes he stated himself. Each becomes a record, quoted,
 dated the day it was said, and placed on the stories it bears on: a symptom report by its recurring symptom's stories, anything else by
 the stories its words find. Only sessions the index already holds are used, so sessions kept out of it stay out."""

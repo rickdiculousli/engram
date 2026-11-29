@@ -101,7 +101,7 @@ def test_a_zone_the_same_as_the_boxs_changes_no_date_and_rewrites_no_summary(wor
     dates_before = filed_dates([fact(1, "my knee aches tonight")])
     owner_in(env, "America/New_York")
     after = summarize.plan(world["path"], "medical")
-    assert after["shas"] == before["shas"] and [t.ts for t in after["turns"]] == [t.ts for t in before["turns"]]
+    assert after["sha"] == before["sha"] and [t.ts for t in after["turns"]] == [t.ts for t in before["turns"]]
     assert filed_dates([fact(1, "my knee aches tonight")]) == dates_before == ["2026-11-10"]
 
 

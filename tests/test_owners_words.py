@@ -89,13 +89,13 @@ def test_stored_summaries_stay_current_with_no_call(world, monkeypatch, server):
     sessions.ingest(world["doms"], root)
     made = summarize.plan(p, "medical")
     stored = {"prompt_version": {"segment": summarize.segment_version("medical"), "stitch": summarize.STITCH_VERSION},
-              "segments": [{"sha": sha} for sha in made["shas"]], "days": {}, "stitch": {"summary": None, "flagged": True}}
+              "segments": [{"sha": made["sha"]}], "days": {}, "stitch": {"summary": None, "flagged": True}}
     (summarize.store_dir("medical")).mkdir(parents=True)
     (summarize.store_dir("medical") / "m1.json").write_text(json.dumps(stored))
     monkeypatch.setattr(summarize, "_claude", lambda *a: pytest.fail("a call was made"))
     out = summarize.run()
     assert (out["current"], out["summarized"]) == (1, 0)
-    assert made["shas"] == SHAS
+    assert [made["sha"]] == SHAS
 
 
 @pytest.mark.parametrize("quote, words, found", [("no", "I know", False), ("mm", "summer", False), ("I know", "well, I know.", True),

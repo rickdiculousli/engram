@@ -10,8 +10,8 @@ from engram.paths import index_path
 from engram.sources import sessions
 
 
-def turn(kind, content, ts="2026-10-18T20:00:00Z", cwd="/tmp/x"):
-    return json.dumps({"type": kind, "timestamp": ts, "cwd": cwd, "message": {"role": kind, "content": content}})
+def turn(kind, content, ts="2026-10-18T20:00:00Z", cwd=None):
+    return json.dumps({"type": kind, "timestamp": ts, **({"cwd": cwd} if cwd else {}), "message": {"role": kind, "content": content}})
 
 
 def write_session(root, project, stem, lines):
@@ -105,14 +105,18 @@ def test_a_worktree_or_subfolder_of_the_repo_counts_and_a_sibling_named_like_it_
     started("live", med.parent.parent / "elsewhere/wt-live/logs")
     started("gone", Path("/Users/x/.t3/worktrees/health_notes/t3code-1a2b"))  # a worktree since removed
     started("sub", med / "logs")
-    write_session(root, "-Users-x-repos-health-notes", "named", [turn("user", "hm")])  # a folder gone, by its name
+    write_session(root, "-Users-x-repos-health-notes", "named", [turn("user", "hm")])  # no working folder: by the project's
+    started("gone-named", Path("/Users/x/repos/health_notes"))  # a folder gone, by its own name
+    (punct := med.parent / "health-notes").mkdir()  # Claude Code names its project folder as the repo's
+    started("punct", punct)
+    started("punct-gone", Path("/Users/x/repos/health-notes"))
     (sibling := med.parent / "health_notes-tools").mkdir()
     started("sibling", sibling)
     started("cousin", Path("/Users/x/.t3/worktrees/health_notes-tools/t3code-9z9z"))
     write_session(root, "-Users-x-repos-health-notes-logs", "prefix", [turn("user", "hm")])
     sessions.ingest(world["doms"], root)
-    assert filed("medical") == {"live", "gone", "sub", "named"}
-    assert {"sibling", "cousin", "prefix"} <= filed("general")
+    assert filed("medical") == {"live", "gone", "sub", "named", "gone-named"}
+    assert {"sibling", "cousin", "prefix", "punct", "punct-gone"} <= filed("general")
 
 
 @pytest.mark.fast

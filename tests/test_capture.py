@@ -21,7 +21,7 @@ prefixes = ["series", "story"]
 
 
 def turn(kind, content, ts="2026-10-18T20:00:00Z", meta=False):
-    e = {"type": kind, "timestamp": ts, "cwd": "/x", "message": {"role": kind, "content": content}}
+    e = {"type": kind, "timestamp": ts, "message": {"role": kind, "content": content}}
     if meta:
         e["isMeta"] = True
     return json.dumps(e)

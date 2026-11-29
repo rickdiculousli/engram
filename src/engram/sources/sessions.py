@@ -248,22 +248,22 @@ def _dashed(name: str) -> str:
 def started_in(s: Session, repo: Path | None) -> bool:
     """Whether the session was started in the repo, a folder under it, or a worktree of it, by the exact path of its
     first working folder, resolved; a live worktree by its `.git` naming the repo. A folder that's gone can't be told
-    by git, so it counts by its name: Claude Code's project folder (every character but letters and digits a dash)
-    ending in the repo's name, or a folder kept as `worktrees/<the repo's name>/<one>`, where worktree tools keep them.
-    A name never counts by a prefix: `<repo>-tools` is a sibling."""
+    by git, so it counts by its own name, or as a folder kept as `worktrees/<the repo's name>/<one>`, where worktree
+    tools keep them. Only a session with no working folder counts by Claude Code's project folder (every character but
+    letters and digits a dash) ending in the repo's name, since that name can't tell `health-notes` from
+    `health_notes`. A name never counts by a prefix: `<repo>-tools` is a sibling."""
     if not repo:
         return False
     root = Path(os.path.realpath(repo))
-    if s.project in {_dashed(str(repo)), _dashed(str(root))}:
+    if not s.cwd:
+        return s.project.endswith("-" + _dashed(root.name))
+    cwd = Path(os.path.realpath(s.cwd))
+    if cwd == root or root in cwd.parents:
         return True
-    cwd = Path(os.path.realpath(s.cwd)) if s.cwd else None
-    if cwd and (cwd == root or root in cwd.parents):
-        return True
-    if cwd and cwd.exists():
+    if cwd.exists():
         return _worktree_of(cwd, root)
-    parts = cwd.parts if cwd else ()
-    return s.project.endswith("-" + _dashed(root.name)) or \
-        any(parts[i:i + 2] == ("worktrees", root.name) for i in range(len(parts) - 2))
+    parts = cwd.parts
+    return cwd.name == root.name or any(parts[i:i + 2] == ("worktrees", root.name) for i in range(len(parts) - 2))
 
 
 def _worktree_of(cwd: Path, root: Path) -> bool:

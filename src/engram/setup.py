@@ -17,6 +17,7 @@ session-start check in the owner's own Claude Code settings that keeps it runnin
 What setup found before it changed anything is kept in the data folder, so teardown restores it exactly. Every hourly
 run and every session start checks the pieces and re-installs a missing or stale one; each repair is recorded."""
 import contextlib
+import fcntl
 import functools
 import json
 import os
@@ -112,6 +113,38 @@ def _hook_cmd(sub: str) -> str:
     return " ".join(map(shlex.quote, engram_cmd())) + f" {sub}  {TAG}"
 
 
+@contextlib.contextmanager
+def _editing(p: Path):
+    """One writer of a settings file at a time on the box, from its read to its write: session starts that open at
+    once each repair the same file, and one's write mustn't drop another's. The lock is its real folder's."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(p.resolve().parent, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _write(p: Path, text: str):
+    """The file written whole or not at all: a session starting meanwhile reads the old one or the new, never half.
+    A link stays a link, the file it points at written, and the file keeps its mode, which the new text has from its
+    first byte: a 0600 file's contents never sit beside it readable by others."""
+    p = p.resolve()
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    mode = p.stat().st_mode & 0o7777 if p.exists() else None
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if mode is None else mode)
+        with open(fd, "w") as f:
+            if mode is not None:  # past the umask, and on a temp file an earlier write left
+                os.fchmod(fd, mode)
+            f.write(text)
+        tmp.replace(p)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _ours(entry: dict) -> bool:
     return any(TAG in str(h.get("command", "")) for h in entry.get("hooks", []))
 
@@ -156,33 +189,34 @@ def _restore(sp: Path, man: dict):
     """Settings as setup found them: byte for byte when only engram has changed them since, else with engram's taken out."""
     if not sp.exists():
         return
-    conf = _norm(json.loads(sp.read_text()), man)
-    before = man.get("settings_before")
-    if before is not None and _norm(json.loads(before), man) == conf:
-        sp.write_text(before)  # byte for byte what was there
-    elif before is None and not conf:
-        sp.unlink()
-        if not man.get("claude_dir_existed"):
-            with contextlib.suppress(OSError):
-                sp.parent.rmdir()
-    else:
-        sp.write_text(json.dumps(conf, indent=2) + "\n")
+    with _editing(sp):
+        conf = _norm(json.loads(sp.read_text()), man)
+        before = man.get("settings_before")
+        if before is not None and _norm(json.loads(before), man) == conf:
+            _write(sp, before)  # byte for byte what was there
+        elif before is None and not conf:
+            sp.unlink()
+        else:
+            _write(sp, json.dumps(conf, indent=2) + "\n")
+    if not sp.exists() and not man.get("claude_dir_existed"):
+        with contextlib.suppress(OSError):
+            sp.parent.rmdir()
 
 
 def install_settings(root: Path, man: dict):
     p = _settings_path(root)
-    conf = json.loads(p.read_text()) if p.exists() else {}
-    for event, sub in HOOKS.items():
-        _with_hook(conf, event, sub)
-    allow = conf.setdefault("permissions", {}).setdefault("allow", [])
-    if ALLOW not in allow:
-        allow.append(ALLOW)
-        man["added_allow"] = True
-    if WINDOW_KEY not in conf:
-        conf[WINDOW_KEY] = BASH_BUDGET
-        man["added_window"] = True
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(conf, indent=2) + "\n")
+    with _editing(p):
+        conf = json.loads(p.read_text()) if p.exists() else {}
+        for event, sub in HOOKS.items():
+            _with_hook(conf, event, sub)
+        allow = conf.setdefault("permissions", {}).setdefault("allow", [])
+        if ALLOW not in allow:
+            allow.append(ALLOW)
+            man["added_allow"] = True
+        if WINDOW_KEY not in conf:
+            conf[WINDOW_KEY] = BASH_BUDGET
+            man["added_window"] = True
+        _write(p, json.dumps(conf, indent=2) + "\n")
 
 
 def install_git(root: Path, man: dict):
@@ -227,16 +261,16 @@ def install(agents: Path | None = None, load: bool = True) -> list[str]:
     if why := refused().get("job"):
         raise SystemExit(f"engram: the hourly job isn't installed from here: {why}")
     sp = user_settings()
-    try:
-        conf = json.loads(sp.read_text()) if sp.exists() else {}
-    except json.JSONDecodeError as e:
-        raise SystemExit(f"engram: {sp} doesn't parse ({e}); nothing installed")
     man = _installed() or {"launch_agents_dir": str(agents or jobs.default_dir()), "load": load, "settings": str(sp),
                            "settings_before": sp.read_text() if sp.exists() else None, "claude_dir_existed": sp.parent.exists()}
-    job = install_job(man)
-    _with_hook(conf, "SessionStart", VAULT_CHECK)
-    sp.parent.mkdir(parents=True, exist_ok=True)
-    sp.write_text(json.dumps(conf, indent=2) + "\n")
+    with _editing(sp):
+        try:
+            conf = json.loads(sp.read_text()) if sp.exists() else {}
+        except json.JSONDecodeError as e:
+            raise SystemExit(f"engram: {sp} doesn't parse ({e}); nothing installed")
+        job = install_job(man)
+        _with_hook(conf, "SessionStart", VAULT_CHECK)
+        _write(sp, json.dumps(conf, indent=2) + "\n")
     data_path("capture-install.json").write_text(json.dumps(man))
     return [f"hourly job: {job}", f"session-start check: {sp}"]
 

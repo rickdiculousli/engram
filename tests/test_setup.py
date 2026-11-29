@@ -45,3 +45,55 @@ def test_a_launcher_that_runs_no_engram_reads_as_none_and_never_stops_a_repair(t
 @pytest.mark.fast
 def test_a_launcher_whose_first_line_leaves_a_quote_open_runs_no_engram(tmp_path):
     assert setup.code_of(launcher(tmp_path, "open", '#!/usr/bin/env "python3\nimport engram\n')) is None
+
+
+def test_session_starts_repairing_the_same_settings_at_once_never_see_or_leave_it_half_written(tmp_path):
+    import json
+    import subprocess
+    import time
+    sp = tmp_path / "repo/.claude/settings.json"
+    sp.parent.mkdir(parents=True)
+    mine = {f"key{i}": "x" * 200 for i in range(2000)}  # a big file, so a write takes a while
+    sp.write_text(json.dumps(mine))
+    starts = ("import json, sys, time\nfrom pathlib import Path\nfrom engram import setup\n"
+              "time.sleep(float(sys.argv[2]) - time.time())\n"
+              "for _ in range(30):\n"
+              "    setup.install_settings(Path(sys.argv[1]), {})\n"
+              "    p = Path(sys.argv[1]) / '.claude/settings.json'\n"
+              "    json.loads(p.read_text())\n")
+    at = str(time.time() + 2)  # all of them in the same instant
+    ps = [subprocess.Popen([sys.executable, "-c", starts, str(tmp_path / "repo"), at], stderr=subprocess.PIPE, text=True)
+          for _ in range(6)]
+    assert [(p.wait(), p.stderr.read()[-300:]) for p in ps] == [(0, "")] * 6
+    conf = json.loads(sp.read_text())
+    assert {k: conf[k] for k in mine} == mine and setup.ALLOW in conf["permissions"]["allow"]
+    assert [p.name for p in sp.parent.iterdir()] == ["settings.json"]  # nothing left beside it
+
+
+@pytest.mark.fast
+def test_a_linked_settings_file_stays_a_link_and_keeps_its_mode(tmp_path):
+    real = tmp_path / "dotfiles/settings.json"
+    real.parent.mkdir()
+    real.write_text("{}\n")
+    real.chmod(0o600)
+    sp = tmp_path / "repo/.claude/settings.json"
+    sp.parent.mkdir(parents=True)
+    sp.symlink_to(real)
+    setup.install_settings(tmp_path / "repo", {})
+    assert sp.is_symlink() and setup.ALLOW in real.read_text() and real.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.fast
+def test_a_settings_write_that_stops_partway_leaves_no_copy_readable_wider_than_the_file(tmp_path):
+    sp = tmp_path / "claude/settings.json"
+    sp.parent.mkdir()
+    sp.write_text("{}\n")
+    sp.chmod(0o600)
+    old = os.umask(0o022)
+    try:
+        with pytest.raises(UnicodeEncodeError):
+            setup._write(sp, '{"a": "\ud800"}\n')  # stops after the new file is made, before it's whole
+    finally:
+        os.umask(old)
+    assert sp.read_text() == "{}\n"
+    assert all(p.stat().st_mode & 0o077 == 0 for p in sp.parent.iterdir()), [(p.name, oct(p.stat().st_mode)) for p in sp.parent.iterdir()]

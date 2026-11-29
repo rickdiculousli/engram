@@ -634,6 +634,47 @@ def test_as_of_reads_one_date_the_commits_own_and_follows_a_rename(tmp_path):
     assert asof.section(repo, "plan de soins – été.md", "Plan", "2026-01-26") == ("2026-01-25", "## Plan\nRest, then walk.")
 
 @pytest.mark.fast
+def test_as_of_lists_and_cuts_on_the_owners_day_and_reads_a_merge_as_its_own_version(tmp_path):
+    import os
+    import time
+    from engram import asof
+    repo = tmp_path / "r"
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+    def git_(*args, at=None):
+        stamp = {**env, "GIT_AUTHOR_DATE": at, "GIT_COMMITTER_DATE": at} if at else env
+        subprocess.run(["git", "-C", str(repo), *args], check=False, env=stamp, capture_output=True)
+
+    def commit(text, at):
+        (repo / "plan.md").write_text(f"## Plan\n{text}\n")
+        git_("add", "-A")
+        git_("commit", "-qm", text, at=at)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    was = os.environ.get("TZ")
+    os.environ["TZ"] = "America/Los_Angeles"  # the owner's zone, as config.use_zone sets it
+    time.tzset()
+    try:
+        commit("Rest.", "2026-01-07T23:30:00-10:00")  # recorded on the 7th in another zone: the owner's 8th
+        assert asof.revised(repo, "plan.md") == ["2026-01-08"]
+        assert asof.section(repo, "plan.md", "Plan", "2026-01-07") is None
+        assert asof.section(repo, "plan.md", "Plan", "2026-01-08") == ("2026-01-08", "## Plan\nRest.")
+        git_("checkout", "-qb", "side")
+        commit("Walk.", "2026-02-03T12:00:00")
+        git_("checkout", "-q", "main")
+        commit("Swim.", "2026-02-04T12:00:00")
+        git_("merge", "-q", "side", "-m", "merge")  # a conflict, resolved by hand into a version of its own
+        commit("Walk, then swim.", "2026-02-05T12:00:00")
+        git_("mv", "plan.md", "care-plan.md")
+        git_("commit", "-qm", "renamed", at="2026-02-06T12:00:00")
+        assert asof.revised(repo, "care-plan.md") == ["2026-01-08", "2026-02-04", "2026-02-05", "2026-02-06"]
+        assert asof.section(repo, "care-plan.md", "Plan", "2026-02-03") == ("2026-01-08", "## Plan\nRest.")  # not yet merged
+        assert asof.section(repo, "care-plan.md", "Plan", "2026-02-05") == ("2026-02-05", "## Plan\nWalk, then swim.")
+    finally:
+        os.environ.pop("TZ", None) if was is None else os.environ.__setitem__("TZ", was)
+        time.tzset()
+
+
+@pytest.mark.fast
 def test_as_of_takes_a_day_and_refuses_anything_else_in_one_line(capsys):
     from engram.cli import main
     for argv in (["show", "x"], ["search", "knee"], ["theory"]):

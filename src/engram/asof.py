@@ -26,9 +26,11 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def revised(repo: Path, rel: str) -> list[str]:
-    """The days a file was committed, oldest first, under any name it had. Every date here is the commit's own
-    (committer) date, which `--before` reads too, never the author date a rebase keeps."""
-    return sorted(set(_git(repo, "log", "--follow", "--format=%cd", "--date=short", "--", rel).split()))
+    """The days a file was committed, oldest first, under any name it had, each in this process's zone (the owner's), as
+    `_commit` cuts them. Every date here is the commit's own (committer) date, never the author date a rebase keeps; a
+    merge counts on the day it landed, and a side branch's commits only through it (first parent)."""
+    log = _git(repo, "log", "--first-parent", "--follow", "--format=%cd", "--date=short-local", "--", rel)
+    return sorted(set(log.split()))
 
 
 def _commit(repo: Path, rel: str, when: str) -> tuple[str, str, str] | None:
@@ -36,7 +38,8 @@ def _commit(repo: Path, rel: str, when: str) -> tuple[str, str, str] | None:
     None if it didn't exist then (not yet committed, or already deleted)."""
     end = datetime.fromisoformat(f"{when}T23:59:59").timestamp()  # the day's end, here, as `--before` would read it
     # every version, newest first (`--before` would stop the follow at a later rename); -z: each name as it is, unquoted
-    log = _git(repo, "log", "-z", "--follow", "--format=%H %ct %cd", "--date=short", "--name-only", "--", rel)
+    log = _git(repo, "log", "-z", "--first-parent", "--follow", "--format=%H %ct %cd", "--date=short-local", "--name-only",
+               "--", rel)
     head = None
     for t in (x.lstrip("\n") for x in log.split("\x00")):  # a commit's line, then its name
         if HEAD.fullmatch(t):

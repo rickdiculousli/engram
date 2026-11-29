@@ -622,6 +622,8 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
                 if isinstance(e, llm.Unreadable):  # paid, and counted toward the cap: the next batch is read
                     continue
                 raise
+            if path and not dry_run:
+                parking.clear(LINKING, inputs(b))
             out["links"] += got["links"]
             state["pending"] += got["links"]
             if added:

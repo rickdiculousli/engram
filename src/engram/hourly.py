@@ -44,7 +44,6 @@ HUNG = timedelta(days=1)
 # a usage limit, or `claude` not starting) is the whole run's instead: no job after it calls a model, in any area, so no
 # later mark moves.
 FAILED = (Exception, SystemExit)
-FILING = "filing"  # the filer's job in `parking`: a session, by its id, on its size
 
 
 def due(domain: str, now: datetime | None = None, root: Path | None = None) -> dict[Path, int]:
@@ -214,7 +213,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
     """One repo's part of the run: its due sessions filed and renewed, then its own jobs after filing. A session that
     failed twice as it is, past a paid call, is set aside (`parking`) until it grows."""
     idle, held = due(d, now, root), set()
-    aside = parking.held(FILING, {p.stem: str(n) for p, n in idle.items()})
+    aside = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()})
     for p, size in idle.items():
         if p.stem in aside:
             continue
@@ -225,7 +224,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         def failed(what: str, e: BaseException):  # recorded; the mark stays, so the next run reads the session again,
             why = f"{type(e).__name__}: {e}"  # unless this was its second failed read past a paid call since it grew
             paid = not dry_run and len(llm.calls(run=llm.where()["run"])) > calls
-            aside = paid and parking.failed(FILING, {p.stem: str(size)}, why)
+            aside = paid and parking.failed(capture.FILING, {p.stem: str(size)}, why)
             _error(out, f"{what}{p.stem[:8]}: {why}" + ("; set aside" if aside else ""))
         try:
             with llm.on(stage="file"):
@@ -247,6 +246,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         else:
             if not dry_run:
                 capture.mark(*r["mark"])
+                parking.clear(capture.FILING, [p.stem])
         out["sessions"] += 1
         out["filed"] += r["filed"]
         out["dropped"] += r["dropped"]

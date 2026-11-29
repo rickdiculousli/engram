@@ -48,13 +48,14 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from engram import beliefs, commitmsg, config, dates, fix, frontmatter, llm, notes, pack, periods, recsum, store, summarize, threads, units, verbatim
+from engram import beliefs, commitmsg, config, dates, fix, frontmatter, llm, notes, pack, parking, periods, recsum, store, summarize, threads, units, verbatim
 from engram import now as now_mod
 from engram import theory as theory_mod
 from engram.index import glob
 from engram.paths import data_path, record_toml
 from engram.sources import sessions, waysin
 
+FILING = "filing"  # the filer's job in `parking`: a session, by its id, on its size
 MAX_CHARS = 600_000  # a session longer than this is read from a little before where it was filed up to
 FILED = re.compile(r"\bengram (add|status|link)\b")
 
@@ -1954,15 +1955,16 @@ def app_rows(domain: str, root: Path) -> int:
 
 
 def refile(prefixes: list[str]) -> dict[str, list[str]]:
-    """Clear the filed mark of the sessions whose ids start with each prefix, so the next run reads them whole again.
-    Nothing is deleted: the entries already filed from them are shown to the model as already filed, and a session
-    with a note keeps it as written, what's new being filed beside it."""
+    """Clear the filed mark of the sessions whose ids start with each prefix, so the next run reads them whole again,
+    set aside or not. Nothing is deleted: the entries already filed from them are shown to the model as already filed,
+    and a session with a note keeps it as written, what's new being filed beside it."""
     out = {}
     with contextlib.closing(db()) as c, c:
         for pre in prefixes:
             hits = [r for (r,) in c.execute("SELECT session FROM filed WHERE session GLOB ? ORDER BY session", (glob(pre) + "*",))]
             c.executemany("UPDATE filed SET upto = 0, bytes = 0 WHERE session = ?", [(h,) for h in hits])
             out[pre] = hits
+    parking.clear(FILING, [h for hits in out.values() for h in hits])
     return out
 
 

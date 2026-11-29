@@ -2,7 +2,8 @@
 "Set aside"): a session the filer or its summary can't get through, a record whose summary doesn't come back, a record
 the linking job's read of can't be read. An item set aside isn't tried, nor paid for, again until its input changes (the
 session grows, the record's text changes) or `engram capture retry` brings every one back; `engram capture status` and
-`engram health` say how many there are, with their errors. Each job says what counts as a failed try of its own."""
+`engram health` say how many there are, with their errors. Each job says what counts as a failed try of its own, and
+a try that goes through starts the count over: only failures in a row set an item aside."""
 import contextlib
 import sqlite3
 from datetime import datetime
@@ -40,6 +41,13 @@ def failed(job: str, inputs: dict[str, str], error: str, tries: int = 1) -> set[
         c.executemany("INSERT OR REPLACE INTO item VALUES (?, ?, ?, ?, ?, ?)",
                       [(job, i, inputs[i], n, " ".join(error.split())[:300], at) for i, n in counts.items()])
     return {i for i, n in counts.items() if n >= TRIES}
+
+
+def clear(job: str, items) -> None:
+    """These items start their counts over: they went through, or the owner asked for them again."""
+    if (items := list(items)) and data_path("parked.sqlite").exists():
+        with contextlib.closing(_db()) as c, c:
+            c.executemany("DELETE FROM item WHERE job = ? AND item = ?", [(job, i) for i in items])
 
 
 def parked() -> list[dict]:

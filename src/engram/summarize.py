@@ -919,6 +919,7 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
             else:
                 parking.failed(SUMMARY, mine, counts["stopped"], tries=2 if isinstance(e, llm.Unreadable) else 1)
             return
+        parking.clear(SUMMARY, mine)
         with lock:
             counts["summarized"] += 1
             counts["flagged"] += bool(data["flagged"])

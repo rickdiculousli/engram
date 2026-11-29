@@ -112,6 +112,7 @@ def run(domain: str, limit: int | None = None) -> dict:
             raise
         if left := [w for n, w in enumerate(batch) if str(n) not in got]:
             parking.failed(JOB, inputs(left), "the reply left it out")
+        parking.clear(JOB, inputs([w for n, w in enumerate(batch) if str(n) in got]))
         for n, (ref, _, body) in enumerate(batch):
             if str(n) not in got:
                 continue

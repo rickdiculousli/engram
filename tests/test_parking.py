@@ -75,6 +75,21 @@ def test_a_session_set_aside_is_read_again_after_engram_capture_retry(world, mod
         assert c.execute("SELECT session FROM filed").fetchall() == [("s1",)]
 
 
+def test_a_filed_session_set_aside_after_it_grew_is_read_again_after_engram_capture_refile(world, model, monkeypatch):
+    facts = []
+    model(lambda prompt, system: json.dumps({"facts": facts}))
+    runs(1, summaries=False)  # filed
+    with world["path"].open("a") as f:
+        f.write(said("the ache is better", ts="2026-10-18T20:30:00Z") + "\n")
+    facts.append({"line": 9, "text": "Sam's ache is better.", "quote": "the ache is better", "date": "not-sure"})
+    monkeypatch.setattr(capture, "check", lambda *a, **k: 1 / 0)
+    runs(summaries=False)
+    assert len(llm.calls(stage="file")) == 3 and "filing s1" in status()
+    capture.refile(["s1"])
+    runs(1, summaries=False)
+    assert len(llm.calls(stage="file")) == 4  # the owner asked for it: read again at the same size
+
+
 def test_a_failure_before_any_paid_call_never_sets_a_session_aside(world, model, monkeypatch):
     model(lambda prompt, system: json.dumps({"facts": []}))
     monkeypatch.setattr(capture, "record_context", lambda *a, **k: 1 / 0)  # before the filer's call
@@ -165,3 +180,5 @@ def test_an_item_comes_back_when_its_input_changes_and_its_count_starts_over(env
     assert parking.held("filing", {"s1": "100", "s2": "5"}) == {"s1"} and parking.held("summary", {"s1": "100"}) == set()
     assert parking.held("filing", {"s1": "250"}) == set()  # it grew: back
     assert parking.failed("filing", {"s1": "250"}, "boom") == set() and not parking.parked()
+    parking.clear("filing", ["s1"])  # it went through: only failures in a row count
+    assert parking.failed("filing", {"s1": "250"}, "boom") == set()

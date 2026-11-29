@@ -222,6 +222,122 @@ def test_session_start_shows_only_files_that_wont_parse(served):
     assert refine.surface(med) == ""
 
 
+def opener(code=0):
+    """A stand-in for the Mac's `open`: records each page it's handed. Anything else would be a model call."""
+    calls = []
+
+    def run(cmd, **kw):
+        assert cmd[0] == "open", cmd
+        calls.append(cmd)
+        return type("P", (), {"returncode": code})()
+    return run, calls
+
+
+SPEC = """---
+status: {status}
+---
+# Spec {name}
+
+- **Job:** keep
+- **Value to the user:** fewer notes to read
+  - one a day
+- **Cost:** an hour
+- **Recommendation:** yes
+- **Evidence:** you asked twice
+- **Plan:** merge them
+"""
+
+
+def test_a_page_brings_each_spec_waiting_on_the_owner_and_each_change_once(served, monkeypatch):
+    monkeypatch.setattr(refine.sys, "platform", "darwin")
+    med = served["med"]
+    (med / ".engram/specs").mkdir()
+    for f, status in (("a", "open"), ("b", "approved"), ("c", "deferred"), ("d", "approved\nblocked: it would rewrite the record")):
+        (med / f".engram/specs/{f}.md").write_text(SPEC.format(status=status, name=f))
+    git(med, "add", "-A")
+    git(med, "commit", "-q", "--date", "2020-01-04T12:00:00", "-m", "Old\n\nRefinement: an old change")  # before any page
+    git(med, "commit", "-q", "--allow-empty", "-m", "Shorter rules\n\nRefinement: the advisor's rules are shorter\n\n"
+        "Co-Authored-By: Claude <noreply@anthropic.com>")  # not git's trailer block
+    git(med, "commit", "-q", "--allow-empty", "-m", "not the pass's")
+    git(med, "commit", "-q", "--allow-empty", "-m", "Tidy\n\nRefinement: none: the helpers are tidier")
+    run, calls = opener()
+    path = refine.page({"med": med}, run)
+    page = Path(path).read_text()
+    assert path == str(served["data"] / f"refine/pages/{refine.week()}.html") and calls == [["open", path]]
+    assert "Spec a" in page and "Spec b" in page and "Spec d" in page and "Spec c" not in page  # deferred: left out
+    assert "You said yes; it waits: it would rewrite the record" in page and "the week's pass didn't finish it" in page
+    a = page[page.index("Spec a"):page.index("Spec b")]
+    for label, text in (("What it changes for you", "fewer notes to read"), ("What it costs", "an hour"),
+                        ("Recommendation", "yes"), ("Evidence", "you asked twice")):
+        assert a.index(f"<h4>{label}</h4>") < a.index(text)
+    assert "one a day</li>" in a and "merge them" not in page and a.count("Yes · No · Defer · Tell me more") == 1
+    day = git(med, "log", "-1", "--format=%as").strip()
+    assert f"{day}: the advisor's rules are shorter" in page and "tidier" not in page and "an old change" not in page
+    assert refine.page({"med": med}, run) == "" and len(calls) == 1  # nothing new: it stays shut
+    git(med, "commit", "-q", "--allow-empty", "-m", "Trim\n\nRefinement: the log is shorter")  # a later pass that week
+    assert refine.page({"med": med}, run) == path and len(calls) == 2
+    assert "rules are shorter" in Path(path).read_text() and "the log is shorter" in Path(path).read_text()
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")  # the next week
+    page = Path(refine.page({"med": med}, run)).read_text()
+    assert "Spec a" in page and "rules are shorter" not in page and "an old change" not in page  # a change once, a spec until answered
+    for f in "abd":
+        (med / f".engram/specs/{f}.md").write_text("---\nstatus: built\n---\n")
+    assert refine.page({"med": med}, run) == "" and len(calls) == 3  # nothing waits: no page
+
+
+def test_the_portrait_of_proposed_jobs_is_on_every_page_until_the_owner_confirms_it(served, monkeypatch):
+    monkeypatch.setattr(refine.sys, "platform", "darwin")
+    med = served["med"]
+    portrait = 'You come here for two things: "keep what I tell you" and the plan. Is that it?'
+    (med / ".engram/README.md").write_text(f"---\njobs: proposed\nportrait: >-\n  {portrait}\n---\n# Notes\n\n## Jobs\n")
+    run, calls = opener()
+    assert "\"keep what I tell you\" and the plan. Is that it?" in Path(refine.page({"med": med}, run)).read_text()
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
+    assert "Is that it?" in Path(refine.page({"med": med}, run)).read_text() and len(calls) == 2
+    (med / ".engram/README.md").write_text("---\njobs: confirmed\n---\n# Notes\n\n## Jobs\n")
+    assert refine.page({"med": med}, run) == "" and len(calls) == 2
+
+
+def test_a_box_with_no_opener_counts_its_page_seen_and_health_never_says_it_couldnt_open(served, monkeypatch):
+    monkeypatch.setattr(refine.sys, "platform", "linux")
+    med = served["med"]
+    git(med, "commit", "-q", "--allow-empty", "-m", "Fold\n\nRefinement: two docs are one")
+    run, calls = opener()
+    path = refine.page({"med": med}, run)
+    assert "two docs are one" in Path(path).read_text() and calls == []
+    assert not any("page" in line for line in refine.status())
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
+    assert refine.page({"med": med}, run) == ""  # shown by its own rule: the next week doesn't repeat it
+
+
+def test_a_page_a_mac_couldnt_open_is_told_in_health_and_opened_on_the_next_run(served, monkeypatch):
+    monkeypatch.setattr(refine.sys, "platform", "darwin")
+    med = served["med"]
+    git(med, "commit", "-q", "--allow-empty", "-m", "Fold\n\nRefinement: two docs are one")
+    path = refine.page({"med": med}, opener(code=1)[0])
+    assert f"the weekly page couldn't be opened on this box; it's at {path}" in refine.status()
+    run, calls = opener()
+    assert refine.page({"med": med}, run) == path and calls == [["open", path]]
+    assert not any("page" in line for line in refine.status())
+    monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
+    assert refine.page({"med": med}, run) == ""
+
+
+def test_a_run_leaves_the_weeks_page_with_no_model_call_and_a_dry_run_none(served, monkeypatch):
+    monkeypatch.setattr(refine.sys, "platform", "linux")  # no opener: every call the runner sees is a pass
+    (served["med"] / ".engram/specs").mkdir()
+    (served["med"] / ".engram/specs/a.md").write_text(SPEC.format(status="open", name="a"))
+    calls = []
+
+    def runner(cmd, **kw):
+        calls.append(cmd)
+        return type("P", (), {"returncode": 0, "stdout": json.dumps({"total_cost_usd": 10.0, "result": "ok"}), "stderr": ""})()
+    assert refine.run("med", runner=runner, dry_run=served["tmp"] / "dry", attached=True) == ["med: ok, $10.00; week $10.00 of $50"]
+    lines = refine.run("med", runner=runner, attached=True)
+    assert lines == ["med: ok, $10.00; week $20.00 of $50", f"the week's page: {served['data']}/refine/pages/{refine.week()}.html"]
+    assert len(calls) == 2 and refine.spent(refine.week()) == 20.0  # the two passes, and nothing for the page
+
+
 def test_a_reverted_refinement_is_never_announced(served):
     med = served["med"]
     (med / "x.md").write_text("x\n")

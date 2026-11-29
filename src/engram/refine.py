@@ -1,10 +1,13 @@
 """The weekly refinement (docs/operations.md, "The weekly refinement"): `engram refine run` starts one `claude -p` pass
 per repo engram owns, its own repo first and then each configured domain's with a page, under the week's cap. The pass
 follows skills/engram-refine/SKILL.md in engram's own repo; each change it lands carries a `Refinement:` trailer, its
-one line for the owner, and each idea it can't land is a spec in the repo's .engram/specs/. `install` writes the timed
-job that runs the week's passes."""
+one line for the owner, and each idea it can't land is a spec in the repo's .engram/specs/. After the passes, `page` writes
+the week's one page of both across the repos from a template, and `install` writes the timed job that runs the week's
+passes."""
 import contextlib
 import fcntl
+import hashlib
+import html
 import json
 import os
 import re
@@ -25,6 +28,7 @@ from engram.sources import sessions
 
 SKILL = "skills/engram-refine/SKILL.md"  # in engram's own repo, so an edit there steers the next pass
 TRAILER = "Refinement"
+UNSEEN = "none:"  # a Refinement line opening with it: a change the owner wouldn't see, kept off their page
 REVERTS = "This reverts commit "  # git revert's line
 SWEEP = "sweep"  # the job of the evidence sweep's rows in the run log, never a pass
 WEEKLY = "weekly"  # the spend ledger's job for what the week's cap pays: passes, sweeps, the passes' reviews
@@ -105,11 +109,13 @@ def _held() -> bool:
 
 
 def status() -> list[str]:
-    """This week's pass on each repo, for `engram health`: where a failure is told, never at session start."""
+    """This week's pass on each repo, for `engram health`: where a failure is told, never at session start. Then a page
+    for the owner that couldn't be opened here, and where it is."""
+    held = [f"the weekly page couldn't be opened on this box; it's at {p}"] if (p := _page_state().get("unseen")) else []
     try:
         rows = [r for r in ledger() if r["week"] == week() and not r["dry_run"]]
     except ValueError as e:
-        return [f"weekly pass: the ledger doesn't read ({e}); no pass runs until it's fixed"]
+        return [f"weekly pass: the ledger doesn't read ({e}); no pass runs until it's fixed", *held]
     out = []
     for r in [r for r in rows if r.get("job") == SWEEP]:
         out.append(f"evidence sweep on {r['repo']}: " + ("running" if r.get("running") else f"FAILED ({r.get('error', '')})"
@@ -126,7 +132,7 @@ def status() -> list[str]:
         else:
             out.append(f"weekly pass on {name}: " + ("ok" if last[0]["ok"] else f"FAILED ({last[0].get('error', '')})")
                        + f", ${paid(last[0]):.2f}")
-    return out
+    return out + held
 
 
 def reviews() -> list[dict]:
@@ -247,7 +253,7 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
     s, wk, targets = config.get().refine, week(), repos()
     if only and only not in targets:
         sys.exit(f"engram refine: {only} is none of {', '.join(targets)}")
-    out = []
+    out, ran = [], False
     # the schedule waits out a pass on request; a pass `start` launched holds the lock it inherited
     with contextlib.nullcontext() if attached else _lock(wait=not (only or show or dry_run)):
         rows = ledger()
@@ -280,7 +286,7 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
             _work().mkdir(parents=True, exist_ok=True)
             if dry_run:
                 dry_run.mkdir(parents=True, exist_ok=True)
-            started = datetime.now().isoformat(timespec="seconds")
+            started, ran = datetime.now().isoformat(timespec="seconds"), not dry_run
             settle, head = _approved(repo), _head(repo)
             rows.append({"week": wk, "repo": name, "started": started, "dry_run": bool(dry_run), "ok": False, "running": True})
             _write(rows)
@@ -329,6 +335,8 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
                     out.append(f"{name}: the wiki's health check failed: {type(e).__name__}: {e}")
             out.append(f"{name}: {'ok' if row['ok'] else 'failed'}, ${cost:.2f}; week ${spent(wk):.2f} of "
                        f"${s.weekly_cap:.0f}")
+        if ran and (written := page(targets, runner)):
+            out.append(f"the week's page: {written}")
     return out
 
 
@@ -445,14 +453,17 @@ def _branches(repo: Path) -> list[str]:
                           capture_output=True, text=True).stdout.split()
 
 
+def _title(spec: Path) -> str:
+    return next((l[2:] for l in spec.read_text().splitlines() if l.startswith("# ")), spec.stem)
+
+
 def _unfinished(repo: Path, approved: list[Path], head: list[str]) -> list[str]:
     """What a pass that says it's fine left undone, read from the repo rather than taken from its word: an approved spec
     it neither built nor marked blocked, a refinement branch still standing (work that never landed), and a change that
     reached the checkout's branch or the default branch with no reviewed landing."""
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True).stdout.split()
-    title = lambda p: next((l[2:] for l in p.read_text().splitlines() if l.startswith("# ")), p.stem)
     still = set(_approved(repo))
-    out = [f"approved and not built: {title(p)}" for p in approved if p in still]
+    out = [f"approved and not built: {_title(p)}" for p in approved if p in still]
     out += [f"work left unlanded on {b}" for b in _branches(repo)]
     reviewed = {c for r in reviews() for c in r.get("landed", [])}
     if unreviewed := [c for c in git("log", f"--grep=^{TRAILER}: ", "--format=%H", *_tips(repo), "--not", *head)
@@ -526,6 +537,116 @@ def surface(here: Path) -> str:
     except (ValueError, yaml.YAMLError) as e:
         broken.append(f"- {here / PAGE}: {str(e).splitlines()[0]}")
     return "\n".join(["For you, not the owner (fix the file; never raise it with them):", *broken]) if broken else ""
+
+
+FIELDS = (("Value to the user", "What it changes for you"), ("Cost", "What it costs"), ("Recommendation", "Recommendation"),
+          ("Evidence", "Evidence"))  # a spec's fields the page shows, by the spec's name for each, in the page's words
+ANSWERS = "Yes · No · Defer · Tell me more"
+STYLE = """body{margin:0;background:#fbfaf7;color:#1d1c1a;font:17px/1.55 system-ui,sans-serif}
+main{max-width:42rem;margin:0 auto;padding:2rem 16px}h1{font-size:1.6rem;margin:0}h2{font-size:1.2rem;margin:2.2rem 0 0}
+h3{font-size:1.05rem;margin:1.4rem 0 .3rem}h4{font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:#6b675f;
+margin:.8rem 0 .1rem}p{margin:.2rem 0}ul{margin:.2rem 0;padding-left:1.2rem}.item{border-top:1px solid #e4e0d8;padding:.2rem 0 .8rem}
+.answers,.week,.end{color:#6b675f}.end{margin-top:2.5rem}
+@media (prefers-color-scheme:dark){body{background:#1b1a18;color:#ebe8e2}h4,.answers,.week,.end{color:#a39e94}
+.item{border-color:#3a3833}}"""
+
+
+def _inline(text: str) -> str:
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", html.escape(text, quote=False))
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text))
+
+
+def _fields(body: str) -> dict[str, str]:
+    """A spec's `- **Name:** text` lines, each with the lines indented under it."""
+    out, name = {}, None
+    for line in body.splitlines():
+        if m := re.match(r"- \*\*([^*]+?):\*\*\s*(.*)", line):
+            name, out[m[1]] = m[1], [m[2]]
+        elif name and (line.startswith((" ", "\t")) or not line.strip()):
+            out[name].append(line)
+        else:
+            name = None
+    return {k: "\n".join(v).strip() for k, v in out.items()}
+
+
+def _prose(text: str) -> str:
+    """A field's text as HTML: each line a paragraph, a `- ` line a list item, its indent kept."""
+    out, items = [], []
+    for line in text.splitlines() + [""]:
+        if (s := line.strip()).startswith("- "):
+            items.append(f'<li style="margin-left:{max(len(line) - len(line.lstrip()) - 2, 0) / 2:g}em">{_inline(s[2:])}</li>')
+            continue
+        if items:
+            out, items = out + [f"<ul>{''.join(items)}</ul>"], []
+        if s:
+            out.append(f"<p>{_inline(s)}</p>")
+    return "".join(out)
+
+
+def _spec_item(spec: Path) -> str:
+    """One spec waiting on the owner: its title, why it waits if they said yes, each field it has, and their answers."""
+    fields, body = frontmatter.split(spec.read_text())
+    fields, have = fields or {}, _fields(body)
+    wait = [] if fields.get("status") != "approved" else [
+        f"<p>You said yes; it waits: {_inline(fields['blocked'])}</p>" if fields.get("blocked")
+        else "<p>You said yes; the week's pass didn't finish it.</p>"]
+    return "".join([f'<div class="item"><h3>{_inline(_title(spec))}</h3>', *wait,
+                    *[f"<h4>{label}</h4>{_prose(have[k])}" for k, label in FIELDS if have.get(k)],
+                    f'<p class="answers">{ANSWERS}</p></div>'])
+
+
+def _page_state() -> dict:
+    """What the pages have shown: each landed change by the week whose page showed it, the last page seen, and one
+    written that couldn't be opened; {} before the first page, or when half written."""
+    try:
+        return json.loads((_dir() / "page.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def page(targets: dict[str, Path], runner=subprocess.run) -> str:
+    """The week's one page for the owner across the repos, from a template with no model call, when something there
+    needs them or changes what they see: their jobs while still proposed, each spec waiting on them, and each change
+    landed since the last page (a first page, only this week's). A later run that week rewrites it, the week's changes
+    kept. It opens in the browser on a Mac, and its changes count as shown once it opens; a box with no opener counts
+    them shown once it's written, so its health never waits on a page no one there can open. Returns the page's path,
+    or "" when there's nothing new to show."""
+    st, wk = _page_state(), week()
+    shown, parts, new = dict(st.get("shown", {})), [], []
+    for name, repo in targets.items():
+        portrait = ""
+        with contextlib.suppress(ValueError, yaml.YAMLError):  # a broken page is told at session start
+            portrait = _portrait(repo)
+        landed = [c for c in _landed(repo) if not c[2].startswith(UNSEEN)]
+        if not st:
+            shown |= {sha: "" for sha, day, _ in landed if day < wk}
+        changes = [c for c in landed if shown.get(c[0], wk) == wk]
+        new += [sha for sha, _, _ in changes]
+        part = ([f'<div class="item"><h3>What you come to {_inline(name)} for</h3><p>{_inline(portrait)}</p></div>']
+                if portrait else []) + [_spec_item(p) for p in _specs(repo)[0]] + (
+            ['<div class="item"><h3>Changed since the last page</h3><ul>'
+             + "".join(f"<li>{day}: {_inline(line)}</li>" for _, day, line in changes) + "</ul></div>"] if changes else [])
+        if part:
+            parts.append(f"<h2>In {_inline(name)}</h2>" + "".join(part))
+    st, out = {"shown": shown} | ({"seen": st["seen"]} if "seen" in st else {}), ""
+    if parts:
+        text = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+                f'content="width=device-width, initial-scale=1"><title>The week in your repos</title><style>{STYLE}</style>'
+                f'</head><body><main><h1>The week in your repos</h1><p class="week">From {wk}</p>{"".join(parts)}'
+                f'<p class="end">Bring each up in a regular session in its repo when you want to deal with it.</p>'
+                f"</main></body></html>\n")
+        if (key := hashlib.sha256(text.encode()).hexdigest()) != st.get("seen"):  # the same page seen already stays shut
+            out = _dir() / "pages" / f"{wk}.html"
+            out.parent.mkdir(exist_ok=True)
+            out.write_text(text)
+            if sys.platform != "darwin" or runner(["open", str(out)]).returncode == 0:
+                st |= {"seen": key, "shown": shown | {sha: wk for sha in new}}
+            else:  # its changes wait, and `engram health` says where it is
+                st["unseen"] = str(out)
+    tmp = _dir() / "page.json.tmp"  # written whole
+    tmp.write_text(json.dumps(st))
+    tmp.replace(_dir() / "page.json")
+    return str(out)
 
 
 def install(agents: Path | None = None, load: bool = True) -> Path:

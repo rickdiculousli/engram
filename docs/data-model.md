@@ -114,7 +114,7 @@ st.events(kind="observation", about="story/frost")
 4. Release the lock; the next search's refresh takes the entries into the index.
 5. Push, outside the lock.
 
-If the commit fails (a refusing pre-commit, say), the transaction takes back what it wrote and nothing else, before it raises: its new entry files are deleted, links.jsonl and docs.jsonl are cut back to their old lengths, each other file it wrote or deleted is put back as it found it, and the paths it marked are unmarked. The owner's own edits and staging, in those files too, stay as they were.
+If the commit fails (a refusing pre-commit, say), the transaction takes back what it wrote and nothing else, before it raises: its new entry files are deleted, links.jsonl and docs.jsonl are cut back to their old lengths, each other file it wrote or deleted is put back as it found it, and the paths it marked are unmarked. The owner's own edits and staging, in those files too, stay as they were. A stop (SIGTERM, Ctrl-C) that comes during the commit or a take-back is raised once it's done, so git is never cut off holding the index, and a commit that landed stands.
 
 ## Pushing
 

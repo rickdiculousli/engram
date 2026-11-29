@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from engram import commitmsg, config, frontmatter
+from engram import commitmsg, config, frontmatter, llm
 from engram.paths import data_path
 
 LINKS = "links.jsonl"  # every link, one per line (the owner: one file, not ~2,200 one-line files)
@@ -34,6 +34,18 @@ def lock_file(root: Path) -> Path:
     if g.is_file():
         g = (Path(root) / g.read_text().split("gitdir:", 1)[1].strip()).resolve()
     return g / "engram.lock"
+
+
+@contextlib.contextmanager
+def _whole():
+    """Inside, a stop (`llm.stopping`) waits and is raised as it ends: git cut off by Python's kill would leave
+    .git/index.lock, refusing every later git write in the repo until it's deleted by hand (git sent the stop too ends
+    as it does by itself, taking its lock back), and a take-back cut off half way would leave entries to be filed again."""
+    try:
+        with llm._held():
+            yield
+    finally:
+        llm._refuse()
 
 
 @contextlib.contextmanager
@@ -188,7 +200,7 @@ class Store:
             self._events = None  # another writer may have filed since this store last read
             before = {e.id for e in self.events()}
             sizes = {p: p.stat().st_size if p.exists() else None for p in grown}
-            self._kept = {}
+            self._kept, done = {}, False
             try:
                 yield self
                 added = [e for e in self.events() if e.id not in before]
@@ -197,10 +209,14 @@ class Store:
                 dom = self.config.domain
                 if paths and dom.commit != "none":
                     first = added[0] if added else None
-                    self._commit(paths, message or commitmsg.message(
-                        "write", dom.commit_message, kind=first.kind if first else "render", date=first.date if first else ""))
+                    with _whole():
+                        self._commit(paths, message or commitmsg.message(
+                            "write", dom.commit_message, kind=first.kind if first else "render", date=first.date if first else ""))
+                        done = True
             except BaseException:
-                self._take_back(before, sizes)
+                if not done:  # a stop raised once the commit landed leaves it standing
+                    with _whole():
+                        self._take_back(before, sizes)
                 raise
         if paths and self.config.domain.push and not os.environ.get("ENGRAM_SANDBOX"):
             self.push()

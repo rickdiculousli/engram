@@ -1209,6 +1209,23 @@ def test_a_filing_waits_for_another_gits_hold_on_the_index_and_one_held_on_past_
     assert git(repo, "status", "--porcelain") == "" and git(repo, "rev-list", "--count", "HEAD") == "2\n"
 
 
+def test_a_stop_while_git_commits_waits_for_git_so_no_index_lock_is_left(tmp_path):
+    """The stop lands while git holds the index, running the pre-commit. Sent to engram alone (launchd's, through
+    caffeinate), the commit lands and stands; sent to git too (Ctrl-C, systemd's), git ends as it does by itself, and
+    the transaction takes back what it wrote."""
+    from engram import llm
+    repo = make_repo(tmp_path / "r", {".engram/engram.toml": TOML})
+    for to in ("", "$PPID"):
+        hook(repo, f"kill -TERM {os.getpid()} {to}\nsleep 1")
+        with pytest.raises(llm.Stopped):
+            with llm.stopping():
+                with Store(repo).transaction() as tx:
+                    tx.add({**OBSERVED, "title": f"x{to}"}, "- x\n")
+        assert not (repo / ".git/index.lock").exists()
+        assert git(repo, "status", "--porcelain") == ""  # no entry left uncommitted, none marked to be added
+        assert git(repo, "rev-list", "--count", "HEAD") == "2\n"  # the first stop's filing, and only it
+
+
 @pytest.fixture
 def two_clones(tmp_path, env):
     """A record that pushes, cloned twice from one hub: `mine` files through engram, `theirs` is another box."""

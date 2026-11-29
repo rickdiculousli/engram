@@ -1443,29 +1443,37 @@ def test_an_unpushed_merge_of_the_owners_is_kept_through_the_rebase(two_clones):
     assert git(w["hub"], "log", "-1", "--format=%P", "main~1").count(" ") == 1  # the filing sits on the merge, kept
 
 
-@pytest.mark.parametrize("how", ["resolved", "ours"])
+@pytest.mark.parametrize("how", ["resolved", "ours", "edited"])
 def test_a_merge_made_by_hand_is_never_rebased_and_is_named(two_clones, monkeypatch, how):
+    """Resolved conflicts in the rebuilt merge; `ours` (a side thrown away) and `edited` (a clean merge, edited before
+    its commit) are rebuilt cleanly, so only the tree comparison keeps a rebase from losing what the owner made."""
     w, mine = two_clones, two_clones["mine"]
     git(mine, "checkout", "-qb", "side")
-    (mine / "notes.md").write_text("# Notes\nside\n")
-    git(mine, "commit", "-qam", "side")
+    side = "notes.md" if how == "resolved" else "side.md"  # side.md: a file main doesn't touch
+    (mine / side).write_text("# Notes\nside\n")
+    git(mine, "add", side)
+    git(mine, "commit", "-qm", "side")
     git(mine, "checkout", "-q", "main")
     (mine / "notes.md").write_text("# Notes\nmain\n")
     git(mine, "commit", "-qam", "main")
-    if how == "ours":  # the side's change thrown away: a rebase would make the merge again and bring it back
+    if how == "ours":
         git(mine, "merge", "-q", "-s", "ours", "-m", "merge side", "side")
     else:
-        subprocess.run(["git", "-C", str(mine), "merge", "-q", "side"], capture_output=True)
-        (mine / "notes.md").write_text("# Notes\nboth\n")  # the owner's resolution
+        subprocess.run(["git", "-C", str(mine), "merge", "-q", "--no-commit", "side"], capture_output=True)
+        (mine / "notes.md").write_text("# Notes\nboth\n")  # the owner's resolution, or an edit inside a clean merge
         git(mine, "commit", "-qam", "merge side")
-    merge, kept = git(mine, "rev-parse", "HEAD").strip(), (mine / "notes.md").read_text()
+    merge, tree = git(mine, "rev-parse", "HEAD").strip(), git(mine, "ls-tree", "-r", "HEAD").strip()
     (w["theirs"] / "other.md").write_text("theirs\n")  # the upstream moves elsewhere
     git(w["theirs"], "add", "other.md")
     git(w["theirs"], "commit", "-qm", "theirs")
     git(w["theirs"], "push", "-q")
+    upstream = git(w["hub"], "rev-parse", "main")
     calls = spy_git(monkeypatch)
     w["file"]()
-    why = w["failure"]()[1]
-    assert f"merge {merge[:10]}" in why and "push it by hand" in why and "conflict" not in why
+    assert git(w["hub"], "rev-parse", "main") == upstream  # the hub never gets a merge made again without the owner's tree
+    assert git(mine, "rev-parse", "HEAD~1").strip() == merge and git(mine, "ls-tree", "-r", "HEAD~1").strip() == tree
+    assert (mine / "notes.md").read_text() == ("# Notes\nmain\n" if how == "ours" else "# Notes\nboth\n")
+    assert (mine / "side.md").exists() == (how == "edited") and git(mine, "status", "--porcelain") == ""
+    why = (w["failure"]() or ("", ""))[1]
+    assert f"merge {merge[:10]}" in why and "pull and push it by hand" in why and "conflict" not in why
     assert not [a for a in calls if a[0] == "rebase"]
-    assert (mine / "notes.md").read_text() == kept and git(mine, "rev-parse", "HEAD~1").strip() == merge

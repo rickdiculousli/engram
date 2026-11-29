@@ -279,7 +279,7 @@ class Store:
                     and self._git("merge-base", "--is-ancestor", was[0], "HEAD").returncode == 0:
                 return last[1]  # the same commits onto the same upstream stop the same way
             if merge := self._by_hand():
-                return f"push rejected, the upstream moved on: merge {merge[:10]} was made by hand, which a rebase would undo; push it by hand"
+                return f"push rejected, the upstream moved on: merge {merge[:10]} is one a rebase can't make again as it stands; pull and push it by hand"
             started = True
             if (r := self._git("rebase", "-q", "--rebase-merges", "@{u}")).returncode == 0:
                 return None

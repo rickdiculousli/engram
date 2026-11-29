@@ -16,13 +16,21 @@ from test_pack import notes_repo
 spec = importlib.util.spec_from_file_location("gate_bench", Path(__file__).parent.parent / "bench/gate.py")
 bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
-TODAY = f"release-{date.today().isoformat()}"
+DAY = date(2026, 3, 14)  # the day the release reads, pinned: a run that crosses midnight tags the same day
+TODAY = f"release-{DAY.isoformat()}"
+
+
+class Day(date):
+    @classmethod
+    def today(cls):
+        return DAY
 
 
 @pytest.fixture
 def box(env, tmp_path, monkeypatch):
     """The gated box: engram pushed to its origin with a first release the clone runs, a baseline, and a gate whose
     run gives `measured` (the pack tree it ran with filled in, unless set)."""
+    monkeypatch.setattr(release, "date", Day)
     repo, sha = notes_repo(tmp_path / "notes")
     env["set_repo"]("notes", repo, pack=sha)
     origin = tmp_path / "origin.git"

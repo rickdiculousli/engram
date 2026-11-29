@@ -379,6 +379,23 @@ def test_the_diff_a_review_reads_and_passes_is_the_commits_own_whatever_the_boxs
     assert "\n 1\n \n-2\n+two\n 3\n" in said and "\n 19\n-20\n+twenty\n \n 21\n" in said
 
 
+@pytest.mark.parametrize("cr", ["\r ", "\r+", "\r-"])
+def test_a_change_holding_a_lone_carriage_return_is_reviewed_and_marked_as_its_own_bytes(repo, cr):
+    (repo / "a.txt").write_text(two_hunks())
+    git(repo, "commit", "-qam", "a longer file")
+    git(repo, "push", "-q", "origin", "main")
+    w = change(repo)
+    (w / "a.txt").write_bytes(two_hunks(f"two{cr}x", "twenty").encode())
+    git(w, "commit", "-qa", "--amend", "--no-edit")
+    run, calls = reviewer(PASS)
+    assert landing.review(w, runner=run)[0]
+    assert f"\n+two{cr}x\n" in calls[0]["prompt"]  # the reviewer reads the line as the commit holds it
+    (w / "a.txt").write_bytes(two_hunks(f"two{cr}x", "TWENTY").encode())
+    git(w, "commit", "-qa", "--amend", "--no-edit")  # past the first hunk: no review saw it
+    with pytest.raises(SystemExit, match="no review passed"):
+        landing.land(w)
+
+
 def test_a_binary_files_review_holds_as_the_repos_short_ids_grow(repo):
     w = repo.parent / "wt-bin"
     git(repo, "worktree", "add", "-q", "-b", "refinement/2026-01-01-bin", str(w), "main")

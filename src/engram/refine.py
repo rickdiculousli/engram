@@ -462,19 +462,22 @@ def default(repo: Path) -> tuple[str, str]:
 
 
 def change(at: Path, base: str, head: str) -> tuple[str, list[str], str]:
-    """The commits from base to head as a review reads them: their diff, git's plumbing one, which an external tool, a
-    text conversion, colour, `GIT_DIFF_OPTS` or a blank line printed empty doesn't shape (a file git treats as binary, by
-    an attribute, `diff.<driver>.binary` or `core.bigFileThreshold`, reads as "Binary files ... differ"); each
-    `Refinement:` line they tell the owner; and the mark of the two that a review passes and a landing is known by, ""
-    where `git patch-id` finds no patch in the diff. The mark counts the diff's lines, context and file names, and a
-    binary file's blob ids, but not its place in the file, so a rebase that leaves the change and its context alone
-    keeps it."""
+    """The commits from base to head as a review reads them: their diff, git's plumbing one, read as bytes, which an
+    external tool, a text conversion, colour, `GIT_DIFF_OPTS`, a blank line printed empty or a carriage return read as a
+    line's end doesn't shape; each `Refinement:` line they tell the owner; and the mark of the two that a review passes
+    and a landing is known by, "" where `git patch-id` finds no patch in the diff. The mark counts the diff's lines,
+    context and file names, and a binary file's blob ids, but not its place in the file, so a rebase that leaves the
+    change and its context alone keeps it. What still shapes the diff: what has git treat a file as binary (an attribute,
+    `diff.<driver>.binary`, `core.bigFileThreshold`), read as "Binary files ... differ" and marked by its blob ids;
+    `core.quotePath` and a diff driver's `algorithm`, which change the mark, so one changed between review and land is
+    refused; and a driver's `funcname` or `xfuncname`, which change only the hunk headers the mark skips."""
     env = {k: v for k, v in os.environ.items() if k != "GIT_DIFF_OPTS"}
-    git = lambda *a, stdin=None: subprocess.run(["git", "-C", str(at), *a], input=stdin, capture_output=True, text=True,
-                                                env=env, errors="surrogateescape").stdout  # a record's bytes needn't be UTF-8
-    diff = git("-c", "diff.suppressBlankEmpty=false", "diff-tree", "-p", "--full-index", base, head)
-    told = _told(git("log", "--format=%B", f"{base}..{head}"))
-    if not (patch := git("patch-id", "--verbatim", stdin=diff).split(" ")[0]):
+    git = lambda *a, stdin=None: subprocess.run(["git", "-C", str(at), *a], input=stdin, capture_output=True,
+                                                env=env).stdout  # bytes: text mode reads a lone CR as a line's end
+    raw = git("-c", "diff.suppressBlankEmpty=false", "diff-tree", "-p", "--full-index", base, head)
+    diff = raw.decode(errors="surrogateescape")  # a record's bytes needn't be UTF-8
+    told = _told(git("log", "--format=%B", f"{base}..{head}").decode(errors="surrogateescape"))
+    if not (patch := git("patch-id", "--verbatim", stdin=raw).decode().split(" ")[0]):
         return diff, told, ""
     return diff, told, hashlib.sha256("\n".join([patch, *told]).encode(errors="surrogateescape")).hexdigest()
 

@@ -494,14 +494,14 @@ def mark(repo: Path, commit: str) -> str:
 
 def _landings(repo: Path) -> tuple[dict[str, str], list[tuple[str, list[str]]]]:
     """Each commit on the repo's tips that is a reviewed landing, mapped to the commit `land` logged: itself, or, for a
-    landing the owner's rebase rewrote, a landing in this repo whose mark the commit carries, that isn't after it, and
-    that no tip holding it has unless its own history does (a rewrite replaces the landing on its line), so long as the
-    commit's own history holds no more commits with that mark than such landings, each counted once; a landing is held
-    where it is and where each commit counted as it is. Only ancestry orders the commits carrying one landing's mark:
-    two that could each be its rewrite, where neither holds the other, are a tie, since git can't tell a rewrite from a
-    copy once both are on the tips, and a tie vouches for neither. With the ties, as (landing, its tied commits). A
-    rebase that leaves the change and its context alone keeps a landing; the same change applied again after a revert,
-    or in another repo, is a new one."""
+    landing the owner's rebase rewrote, the one it would count as if it stood alone: a landing in this repo whose mark
+    the commit carries, that isn't after it, and that no tip holding it has unless its own history does (a rewrite
+    replaces the landing on its line), so long as the commit's own history holds no more commits with that mark than
+    such landings, each counted once. Only ancestry orders the commits carrying one landing's mark: two that would each
+    count so, where neither holds the other, are a tie, since git can't tell a rewrite from a copy once both are on the
+    tips, and a tie vouches for neither. With the ties, as (landing, its tied commits, the smallest id first). A rebase
+    that leaves the change and its context alone keeps a landing; the same change applied again after a revert, or in
+    another repo, is a new one."""
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, errors="surrogateescape")
     has = lambda tip, c: git("merge-base", "--is-ancestor", c, tip).returncode == 0
     rows = [r for r in reviews() if "landed" in r and Path(r["repo"]).resolve() == repo.resolve()]
@@ -510,29 +510,23 @@ def _landings(repo: Path) -> tuple[dict[str, str], list[tuple[str, list[str]]]]:
     for r in rows:
         if r.get("patch"):  # by mark, landings oldest first, a landing logged twice (`land` run again) once
             marked.setdefault(r["patch"], {}).update(dict.fromkeys(r["landed"]))
-    every = git("log", "--topo-order", "--reverse", f"--grep=^{TRAILER}: ", "--format=%H", *tips).stdout.split()
-    found = {c: ch for c in (every if marked else []) if c not in out and (ch := change(repo, f"{c}^", c))[2] in marked}
-    counted = {x: [x] for xs in marked.values() for x in xs}  # where each landing is held: itself and each rewrite
+    every = git("log", f"--grep=^{TRAILER}: ", "--format=%H", *tips).stdout.split() if marked else []
+    found = {c: ch for c in every if c not in out and (ch := change(repo, f"{c}^", c))[2] in marked}
 
-    def before(c: str) -> list[str]:
-        holding = [t for t in tips if has(t, c)]
-        return [x for x in marked[found[c][2]] if not has(x, c) and (any(has(c, h) for h in counted[x])
-                or not any(has(t, h) for t in holding for h in counted[x]))]
-    could = {c: b for c in found if (b := before(c))}  # each could be a rewrite of the last of these
-    ties = [tied for m in dict.fromkeys(ch[2] for ch in found.values())
+    def landing(c: str) -> str:  # the one c counts as if it stood alone, or ""
+        _, told, m = found[c]
+        before = [x for x in marked[m] if not has(x, c)
+                  and (has(c, x) or not any(has(t, c) and has(t, x) for t in tips))]  # a rewrite replaced it there
+        log = git("log", f"--grep=^{TRAILER}: ", "--format=%H%n%B%x00", c).stdout.split("\0") if before else []
+        applied = [h for h, _, body in (e.strip().partition("\n") for e in log)
+                   if h and _told(body) == told and (h == c or mark(repo, h) == m)]  # its own included
+        return before[len(applied) - 1] if 0 < len(applied) <= len(before) else ""
+    could = {c: x for c in found if (x := landing(c))}
+    ties = [sorted(tied) for m in dict.fromkeys(ch[2] for ch in found.values())
             if (tied := [c for c in could if found[c][2] == m and any(found[d][2] == m and not has(c, d)
                                                                      and not has(d, c) for d in could if d != c)])]
-    tied = {c for cs in ties for c in cs}
-    for c, ch in found.items():
-        if c in tied:  # neither vouches: both read as unreviewed, as a copy beside a landing that kept its id does
-            continue
-        log = git("log", f"--grep=^{TRAILER}: ", "--format=%H%n%B%x00", c).stdout.split("\0")
-        applied = [h for h, _, body in (e.strip().partition("\n") for e in log)
-                   if h and _told(body) == ch[1] and (h == c or mark(repo, h) == ch[2])]  # its own included
-        if len(applied) <= len(b := before(c)):
-            out[c] = b[len(applied) - 1]
-            counted[out[c]].append(c)
-    return out, [(could[cs[0]][-1], cs) for cs in ties]
+    tied = {c for cs in ties for c in cs}  # neither vouches: both unreviewed, as a copy beside a kept landing is
+    return out | {c: x for c, x in could.items() if c not in tied}, [(could[cs[0]], cs) for cs in ties]
 
 
 def _tips(repo: Path) -> list[str]:
@@ -610,7 +604,7 @@ def _landed(repo: Path) -> list[tuple[str, str, str]]:
         return standing[sha]
     out = [c for c in out if stands(c[0])]
     up = {c[0] for c in out}
-    known = known | {cs[0]: landed for landed, cs in ties if up >= set(cs)}  # one of a tie may be the rewrite: once
+    known = known | {cs[0]: landed for landed, cs in ties if up >= set(cs)}  # the smallest id may be the rewrite: once
     for sha, day, line in out:
         once.setdefault(known.get(sha, sha), (day, line))
     return [(sha, day, line) for sha, (day, line) in once.items()]

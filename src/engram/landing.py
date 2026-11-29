@@ -124,7 +124,8 @@ def _change(worktree: Path, landing: bool = False) -> dict:
                  f"`git rebase --onto {short} {fork}` and run this again" if (fork := _fork(repo, name, base, commit)) else
                  f"engram refine: {branch} has {len(commits)} commits; a change lands as one, so one revert undoes it: "
                  f"squash them")
-    changes = _git(worktree, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-status", base, "HEAD").splitlines()
+    changes = _git(worktree, "-c", "core.quotepath=off", "diff", "--no-renames", "--ignore-submodules=none", "--name-status",
+                   base, "HEAD").splitlines()
     names = [c.split("\t", 1)[1] for c in changes]
     if os.environ.get("ENGRAM_REFINE") and (off := [n for n in names if refine.off_limits(n)]):
         sys.exit(f"engram refine: the weekly pass may not change {', '.join(off)}; write it as a spec, or leave an "

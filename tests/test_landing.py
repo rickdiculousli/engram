@@ -396,6 +396,50 @@ def test_a_change_holding_a_lone_carriage_return_is_reviewed_and_marked_as_its_o
         landing.land(w)
 
 
+def gitlink(at, commit):
+    git(at, "update-index", "--add", "--cacheinfo", f"160000,{commit},sub")
+
+
+@pytest.mark.parametrize("way", ["the repo's config", "a .gitmodules the change writes"])
+def test_a_submodule_set_to_be_ignored_is_still_reviewed_and_marked(repo, way):
+    sub = make_repo(repo.parent / "sub", {"s.txt": "1\n"})
+    for n in "234":
+        git(sub, "commit", "-q", "--allow-empty", "-m", n)
+    one, two, three, _ = git(sub, "rev-list", "HEAD").split()[::-1]
+    modules = '[submodule "sub"]\n\tpath = sub\n\turl = ../sub\n'
+    (repo / ".gitmodules").write_text(modules)
+    git(repo, "add", ".gitmodules")
+    gitlink(repo, one)
+    git(repo, "commit", "-qm", "a submodule")
+    git(repo, "push", "-q", "origin", "main")
+    if way == "the repo's config":
+        git(repo, "config", "submodule.sub.ignore", "all")
+    w = change(repo, files={".gitmodules": modules + "\tignore = all\n"} if way != "the repo's config" else None)
+    gitlink(w, two)
+    git(w, "commit", "-q", "--amend", "--no-edit")
+    run, calls = reviewer(PASS)
+    assert landing.review(w, runner=run)[0]
+    assert f"+Subproject commit {two}" in calls[0]["prompt"]
+    gitlink(w, three)
+    git(w, "commit", "-q", "--amend", "--no-edit")  # another commit of the submodule: no review saw it
+    with pytest.raises(SystemExit, match="no review passed"):
+        landing.land(w)
+
+
+def test_a_submodule_set_to_be_ignored_beside_a_new_spec_is_still_reviewed(repo):
+    (repo / ".gitmodules").write_text('[submodule "sub"]\n\tpath = sub\n\turl = ../sub\n')
+    git(repo, "add", ".gitmodules")
+    gitlink(repo, "1" * 40)
+    git(repo, "commit", "-qm", "a submodule")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "config", "submodule.sub.ignore", "all")
+    w = change(repo, "spec", {".engram/specs/2026-01-01-idea.md": "---\nstatus: open\n---\n# Idea\n"})
+    gitlink(w, "2" * 40)
+    git(w, "commit", "-q", "--amend", "--no-edit")
+    with pytest.raises(SystemExit, match="no review passed"):
+        landing.land(w)
+
+
 def test_a_binary_files_review_holds_as_the_repos_short_ids_grow(repo):
     w = repo.parent / "wt-bin"
     git(repo, "worktree", "add", "-q", "-b", "refinement/2026-01-01-bin", str(w), "main")

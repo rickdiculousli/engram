@@ -233,6 +233,19 @@ def test_engram_summarize_stopped_by_an_outage_makes_what_it_summarized_before_i
     assert any(h["ref"] == "summary:m1" for h in search.search("knee", ["medical"], limit=5))
 
 
+def test_engram_summarize_stopped_by_an_outage_says_so_in_one_line_when_indexing_fails_too(world, monkeypatch):
+    from engram import cli
+    def raises(error):
+        def f(*a, **k):
+            raise error
+        return f
+    monkeypatch.setattr(summarize, "run", raises(llm.UsageLimit("You've hit your weekly limit")))
+    monkeypatch.setattr(summarize, "index_all", raises(OSError("the index is locked")))
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["summarize"])
+    assert str(stop.value) == "engram: stopped, UsageLimit: You've hit your weekly limit. Run it again later to pick up the rest."
+
+
 @pytest.mark.fast
 def test_a_failed_call_stops_the_run(world, monkeypatch):
     root = world["root"]

@@ -322,7 +322,9 @@ class Store:
             if merge := self._by_hand():
                 return f"push rejected, the upstream moved on: merge {merge[:10]} is one a rebase can't make again as it stands; merge the upstream in (git pull --no-rebase) and push"
             started = True
-            if (r := self._git("rebase", "-q", "--rebase-merges", "@{u}")).returncode == 0:
+            with _whole():  # cut off by a stop, git can leave the index locked, and the abort refused
+                r = self._git("rebase", "-q", "--rebase-merges", "@{u}")
+            if r.returncode == 0:
                 return None
             why, conflict = self._failed(f"{r.stdout}\n{r.stderr}")
             if not self._abort():
@@ -335,6 +337,10 @@ class Store:
             if started and not self._abort():
                 return f"push rejected, then rebasing timed out after {PUSH_TIMEOUT}s and couldn't be aborted: the repo is mid-rebase"
             return f"push rejected, then a git call timed out after {PUSH_TIMEOUT}s; the repo left as it was"
+        except BaseException:  # a stop: the rebase this push started is undone before the run ends
+            if started:
+                self._abort()
+            raise
 
     def _by_hand(self) -> str | None:
         """The first unpushed merge its two sides don't make again as it stands (a resolution or an edit made by hand, a
@@ -349,7 +355,8 @@ class Store:
         """The rebase this push started undone, waiting for another git's hold on the index (`_waiting`, its likely
         cause); False when git leaves it under way."""
         try:
-            return not _waiting(lambda: self._git("rebase", "--abort")).returncode or self._underway() != "rebase"
+            with _whole():
+                return not _waiting(lambda: self._git("rebase", "--abort")).returncode or self._underway() != "rebase"
         except subprocess.TimeoutExpired:
             return False
 

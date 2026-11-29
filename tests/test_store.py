@@ -1515,6 +1515,27 @@ def test_a_filing_while_head_is_on_no_branch_stops_before_its_commit(two_clones,
     assert not Store(mine).events()
 
 
+@pytest.mark.parametrize("to", ["engram", "engram and git"])
+def test_a_stop_during_the_pushs_rebase_leaves_no_rebase_under_way(two_clones, to):
+    """The stop lands as the rebase picks the filing's commit: sent to engram alone, git finishes the rebase first; sent
+    to git too, git stops part way, and engram aborts the rebase it started. Either way the branch is back, and the
+    hourly retry pushes it."""
+    from engram import llm
+    w, mine = two_clones, two_clones["mine"]
+    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")  # the filing's push is rejected, and rebased
+    once = mine.parent / "stopped"
+    hooks = hook(mine, "exit 0").parent
+    (hooks / "post-commit").write_text(f'#!/bin/sh\n[ -d "$(git rev-parse --git-path rebase-merge)" ] && [ ! -e {once} ] || exit 0\n'
+                                       f"touch {once}\nkill -TERM {os.getpid()} {'$PPID' if to != 'engram' else ''}\nsleep 1\n")
+    (hooks / "post-commit").chmod(0o755)
+    with pytest.raises(llm.Stopped):
+        with llm.stopping():
+            w["file"]()
+    assert once.exists() and not (mine / ".git/rebase-merge").exists() and not (mine / ".git/index.lock").exists()
+    assert git(mine, "symbolic-ref", "HEAD") == "refs/heads/main\n" and git(mine, "status", "--porcelain") == ""
+    assert Store(mine).push() and git(w["hub"], "log", "--format=%s", "main").split("\n")[1] == "theirs"
+
+
 def test_a_repo_git_cant_read_keeps_gits_own_line_and_its_advice(two_clones, monkeypatch):
     w, mine = two_clones, two_clones["mine"]
     git(mine, "commit", "-q", "--allow-empty", "-m", "mine")

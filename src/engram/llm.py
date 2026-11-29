@@ -35,7 +35,8 @@ class Failure(RuntimeError):
 
 
 class Outage(Failure):
-    """No call can answer until the owner signs in again or the limit resets: a run stops for every area."""
+    """No call can answer until the owner signs in again, the limit resets or the CLI can start: a run stops for every
+    area."""
 
 
 class LoggedOut(Outage):
@@ -44,6 +45,10 @@ class LoggedOut(Outage):
 
 class UsageLimit(Outage):
     """The plan's usage limit, or a rate limit, refused the call."""
+
+
+class NotStarted(Outage):
+    """The CLI didn't start (not on the job's PATH, not runnable): no call was made, nor will one be on this box."""
 
 
 class TimedOut(Failure):
@@ -328,7 +333,7 @@ def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd:
             r = spawn(cmd, stdin, cwd=cwd or tmp, env=claude_env.clean() if env is None else env, timeout=timeout)
     except OSError as e:  # it never started: nothing spent
         record(None, model=model, ok=False, began=began)
-        raise Failed(f"didn't start: {e}") from None
+        raise NotStarted(f"didn't start: {e}") from None
     except BaseException:  # timed out or stopped, its cost unknown: counted at its cap
         record(None, model=model, ok=False, began=began, unknown=CAP)
         raise

@@ -69,6 +69,18 @@ def test_a_failed_call_fails_as_its_kind_with_what_it_said_and_its_row(fake, mod
     assert issubclass(kind, llm.Outage) == (mode in ("limit", "status", "login"))  # these stop a run for every area
 
 
+def test_a_call_whose_cli_doesnt_start_is_an_outage_that_spent_nothing(fake, monkeypatch):
+    fake("ok")
+
+    def missing(cmd, *a, **k):  # no `claude` on the job's PATH
+        raise FileNotFoundError(2, "No such file or directory", cmd[0])
+    monkeypatch.setattr(llm, "spawn", missing)
+    with pytest.raises(llm.NotStarted, match="didn't start"):
+        llm.ask("p", model="m", effort="low")
+    assert issubclass(llm.NotStarted, llm.Outage)  # no call on this box answers: the run stops for every area
+    assert [(r["ok"], r["usd"]) for r in llm.calls()] == [(0, 0)]
+
+
 def test_a_call_past_its_timeout_times_out_and_writes_its_row(fake, monkeypatch):
     fake("hang")
     monkeypatch.setattr(llm, "TIMEOUT", 2)

@@ -41,7 +41,8 @@ FAILS, STALE = 3, timedelta(hours=3)
 HUNG = timedelta(days=1)
 # How one of the run's jobs fails: an error, or an exit, as a job written for the command line refuses (a pack with no
 # words for it). Either is that job's, recorded; the run goes on, and logs itself. An outage (`llm.Outage`: signed out,
-# or a usage limit) is the whole run's instead: no job after it calls a model, in any area, so no later mark moves.
+# a usage limit, or `claude` not starting) is the whole run's instead: no job after it calls a model, in any area, so no
+# later mark moves.
 FAILED = (Exception, SystemExit)
 FILING = "filing"  # the filer's job in `parking`: a session, by its id, on its size
 
@@ -158,7 +159,7 @@ def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
     summed = set()  # the domains whose summaries went through this run
     try:
         _calls(out, repos, summed, ask, dry_run, summaries, now)
-    except llm.Outage as e:  # no call answers until the owner signs in again or the limit resets: each area waits
+    except llm.Outage as e:  # no call answers until the owner acts or the limit resets: each area waits
         _error(out, f"stopped for every area: {type(e).__name__}: {e}")  # for the next run, from the same marks
         with contextlib.suppress(*FAILED): summarize.index_all()  # what was summarized before it, searchable
     if dry_run:

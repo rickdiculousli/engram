@@ -591,7 +591,10 @@ def cmd_source(a):
     print(f"engram: kept {e.id} ({e.fm.get('form') or e.kind}: {e.fm['title']})")
     from engram import compile as compile_mod, pack
     if (domain := compile_mod.domain_of(st.root)) and pack.load(domain).prompts.get("compile"):
-        r = compile_mod.run(domain, only=[e.id])  # on the wiki in the same session
+        try:
+            r = compile_mod.run(domain, only=[e.id])  # on the wiki in the same session
+        except llm.Outage as err:  # no call answers until the owner signs in, the limit resets or the CLI can start
+            r = {"compiled": [], "failed": [{"ok": False, "error": str(err)}]}
         for x in r["compiled"] + r["failed"]:
             print("engram: on the wiki" if x["ok"] else
                   f"engram: not on the wiki yet ({x.get('error', 'failed')}); the hourly job tries again")

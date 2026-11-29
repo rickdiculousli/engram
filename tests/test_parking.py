@@ -82,6 +82,28 @@ def test_a_failure_before_any_paid_call_never_sets_a_session_aside(world, model,
     assert not llm.calls(stage="file") and "set aside" not in status()
 
 
+def test_a_box_whose_job_cant_start_claude_fails_each_run_and_sets_nothing_aside(world, monkeypatch):
+    st = store.Store(world["repo"])
+    with st.transaction() as tx:
+        tx.add({"title": "Knee, the long story", "date": "2026-10-01", "kind": "observation", "about": ["story/ankle"]},
+               "- " + "The knee ached on the stairs and eased after icing. " * 20 + "\n")
+    hourly.ingest.record("medical")
+    os.utime(world["path"], (world["path"].stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
+
+    def spawn(cmd, *a, **k):
+        raise FileNotFoundError(2, "No such file or directory", "claude")
+    monkeypatch.setattr(llm, "spawn", spawn)
+    monkeypatch.setattr(recsum, "_ask", RECSUM_ASK)
+    out = runs()
+    assert all("stopped for every area: NotStarted: didn't start" in o["error"] for o in out)
+    for job in (lambda: summarize.run("medical"), lambda: recsum.run("medical")):  # each path that sets work aside
+        with pytest.raises(llm.NotStarted):
+            job()
+    assert not parking.parked() and "set aside" not in status()
+    with capture.db() as c:
+        assert c.execute("SELECT session FROM filed").fetchall() == []  # no mark moved
+
+
 def test_a_first_read_whose_reply_and_retry_hold_no_json_is_paid_for_once_then_set_aside(world, model):
     os.utime(world["path"], (world["path"].stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
     model(lambda prompt, system: PROSE if system == summarize.SYSTEM else json.dumps({"facts": []}))

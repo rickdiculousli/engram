@@ -96,14 +96,23 @@ def test_reading_a_repos_files_from_elsewhere_stays_general(world):
     assert filed("general") == {"c1"} and filed("medical") == set()
 
 
-@pytest.mark.fast
-def test_a_worktree_or_subfolder_of_the_repo_counts(world):
-    root = world["root"]
-    write_session(root, "-Users-x--t3-worktrees-health-notes-t3code-1a2b", "wt", [turn("user", "how is the ankle?")])
-    write_session(root, "-Users-x-elsewhere", "sub", [turn("user", "how is the knee?", cwd=str(world["doms"]["medical"].repo / "logs"))])
-    write_session(root, "-Users-x-repos-health-notes-logs", "logs", [turn("user", "hm")])
+def test_a_worktree_or_subfolder_of_the_repo_counts_and_a_sibling_named_like_it_doesnt(world):
+    root, med = world["root"], world["doms"]["medical"].repo
+    from conftest import git
+    git(med, "worktree", "add", "-q", str(med.parent.parent / "elsewhere/wt-live"))
+    dashed = lambda p: "".join(c if c.isalnum() else "-" for c in str(p))  # Claude Code's name for the folder it started in
+    started = lambda stem, cwd: write_session(root, dashed(cwd), stem, [turn("user", "how is the ankle?", cwd=str(cwd))])
+    started("live", med.parent.parent / "elsewhere/wt-live/logs")
+    started("gone", Path("/Users/x/.t3/worktrees/health_notes/t3code-1a2b"))  # a worktree since removed
+    started("sub", med / "logs")
+    write_session(root, "-Users-x-repos-health-notes", "named", [turn("user", "hm")])  # a folder gone, by its name
+    (sibling := med.parent / "health_notes-tools").mkdir()
+    started("sibling", sibling)
+    started("cousin", Path("/Users/x/.t3/worktrees/health_notes-tools/t3code-9z9z"))
+    write_session(root, "-Users-x-repos-health-notes-logs", "prefix", [turn("user", "hm")])
     sessions.ingest(world["doms"], root)
-    assert filed("medical") == {"wt", "sub", "logs"}
+    assert filed("medical") == {"live", "gone", "sub", "named"}
+    assert {"sibling", "cousin", "prefix"} <= filed("general")
 
 
 @pytest.mark.fast

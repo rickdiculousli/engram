@@ -32,7 +32,7 @@ SKIP_PROJECTS = ("-T-t3code-claude-title-",)
 # Sessions that build or review engram's question sets hold the answer keys; indexed, a test run could read them back.
 EVAL_WORK = "/.local/share/engram/eval"
 # Bump when classification changes, so every known file is filed again on the next ingest.
-CLASSIFY_VERSION = "5"
+CLASSIFY_VERSION = "6"
 HEAD = 65536
 # How a session an agent started opens. T3 puts "Act as the <role> sub-agent for this task." before every brief it
 # delegates, and that line alone tells such a session from the owner's own: both are `sdk-ts`, in a worktree, in auto mode.
@@ -246,14 +246,35 @@ def _dashed(name: str) -> str:
 
 
 def started_in(s: Session, repo: Path | None) -> bool:
-    """Whether the session was started in the repo or below it, or in a worktree of it. Claude Code names a session's
-    project folder after the folder it started in (every character but letters and digits a dash), so the folder name
-    is the test; a session's first working folder is the fallback for one filed elsewhere."""
+    """Whether the session was started in the repo, a folder under it, or a worktree of it, by the exact path of its
+    first working folder, resolved; a live worktree by its `.git` naming the repo. A folder that's gone can't be told
+    by git, so it counts by its name: Claude Code's project folder (every character but letters and digits a dash)
+    ending in the repo's name, or a folder kept as `worktrees/<the repo's name>/<one>`, where worktree tools keep them.
+    A name never counts by a prefix: `<repo>-tools` is a sibling."""
     if not repo:
         return False
-    if re.search(rf"-{re.escape(_dashed(repo.name))}(-|$)", s.project):
+    root = Path(os.path.realpath(repo))
+    if s.project in {_dashed(str(repo)), _dashed(str(root))}:
         return True
-    return bool(s.cwd) and (s.cwd == str(repo) or s.cwd.startswith(str(repo) + "/"))
+    cwd = Path(os.path.realpath(s.cwd)) if s.cwd else None
+    if cwd and (cwd == root or root in cwd.parents):
+        return True
+    if cwd and cwd.exists():
+        return _worktree_of(cwd, root)
+    parts = cwd.parts if cwd else ()
+    return s.project.endswith("-" + _dashed(root.name)) or \
+        any(parts[i:i + 2] == ("worktrees", root.name) for i in range(len(parts) - 2))
+
+
+def _worktree_of(cwd: Path, root: Path) -> bool:
+    """Whether `cwd` is in a git worktree of the repo at `root`: its `.git` file names a folder of root's `.git/worktrees/`."""
+    for d in (cwd, *cwd.parents):
+        if (d / ".git").is_file():
+            gitdir = (d / (d / ".git").read_text().split("gitdir:", 1)[-1].strip()).resolve()
+            return gitdir.parent.parent == (root / ".git").resolve()
+        if (d / ".git").exists():
+            return False
+    return False
 
 
 def classify(s: Session, doms: dict[str, Domain]) -> str:

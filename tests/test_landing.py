@@ -398,6 +398,22 @@ def test_a_change_holding_a_lone_carriage_return_is_reviewed_and_marked_as_its_o
         landing.land(w)
 
 
+def test_a_line_whose_crlf_ending_becomes_lf_is_reviewed_and_marked_as_its_own_bytes(repo):
+    (repo / "a.txt").write_bytes(two_hunks("2\r").encode())  # its line ends in CRLF
+    git(repo, "commit", "-qam", "a longer file")
+    git(repo, "push", "-q", "origin", "main")
+    w = change(repo)
+    (w / "a.txt").write_bytes(two_hunks("two\r").encode())
+    git(w, "commit", "-qa", "--amend", "--no-edit")
+    run, calls = reviewer(PASS, PASS)
+    assert landing.review(w, runner=run)[0] and "\n-2\r\n+two\r\n" in calls[0]["prompt"]
+    (w / "a.txt").write_bytes(two_hunks("two").encode())
+    git(w, "commit", "-qa", "--amend", "--no-edit")  # its CR dropped: no review saw that
+    with pytest.raises(SystemExit, match="no review passed"):
+        landing.land(w)
+    assert landing.review(w, runner=run)[0] and "\n-2\r\n+two\n" in calls[1]["prompt"]
+
+
 def gitlink(at, commit):
     git(at, "update-index", "--add", "--cacheinfo", f"160000,{commit},sub")
 
@@ -1001,14 +1017,15 @@ def test_the_same_change_in_two_repos_is_on_the_page_for_each_and_unreviewed_in_
 
 
 @pytest.mark.parametrize("then", ["the owner amends theirs", "someone else pushes", "the owner resets to the remote's",
-                                  "someone else rewrites the remote's", "someone else drops what the owner pushed"])
+                                  "someone else rewrites the remote's", "someone else drops what the owner pushed",
+                                  "someone else drops what they and the owner pushed"])
 def test_a_pass_whose_default_branch_moved_under_it_is_told_to_replay_only_its_own_commit(repo, then):
     remote = repo.parent / "origin.git"
-    if then == "someone else drops what the owner pushed":  # so both reflogs give a fork: the newer is the pass's own
+    if "drops" in then:  # so both reflogs give a fork: the newer is the pass's own, the checkout's or the remote's
         git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's, pushed")
         git(repo, "push", "-q", "origin", "main")
-    if then == "someone else rewrites the remote's":  # the checkout behind: the pass branches from the remote's main
-        push_theirs(remote)
+    if then in ("someone else rewrites the remote's", "someone else drops what they and the owner pushed"):
+        push_theirs(remote)  # the checkout behind: the pass branches from the remote's main
         landing.target(repo)
         gone = git(remote, "rev-parse", "main").strip()
     else:  # the owner's commit, unpushed: the pass branches from the checkout's main
@@ -1031,10 +1048,11 @@ def test_a_pass_whose_default_branch_moved_under_it_is_told_to_replay_only_its_o
         other = repo.parent / "other"
         git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--amend", "-m", "theirs, reworded")
         git(other, "push", "-q", "--force", "origin", "main")
-    else:  # diverged now, the owner's pushed commit gone from the remote: the change lands there
+    else:  # diverged now, what was pushed gone from the remote: the change lands there
         other = repo.parent / "other"
-        subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
-        git(other, "reset", "-q", "--hard", "HEAD~")
+        if not other.exists():
+            subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
+        git(other, "reset", "-q", "--hard", git(other, "rev-list", "--max-parents=0", "HEAD").strip())
         git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--allow-empty", "-m", "theirs")
         git(other, "push", "-q", "--force", "origin", "main")
     with pytest.raises(SystemExit, match=f"{HEAD} holds commits .* doesn't have") as told:

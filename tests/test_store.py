@@ -1426,7 +1426,8 @@ def test_an_unpushed_merge_of_the_owners_is_kept_through_the_rebase(two_clones):
     assert git(w["hub"], "log", "-1", "--format=%P", "main~1").count(" ") == 1  # the filing sits on the merge, kept
 
 
-def test_a_merge_resolved_by_hand_is_made_again_without_it_so_it_conflicts_and_is_named(two_clones):
+@pytest.mark.parametrize("how", ["resolved", "ours"])
+def test_a_merge_made_by_hand_is_never_rebased_and_is_named(two_clones, monkeypatch, how):
     w, mine = two_clones, two_clones["mine"]
     git(mine, "checkout", "-qb", "side")
     (mine / "notes.md").write_text("# Notes\nside\n")
@@ -1434,13 +1435,20 @@ def test_a_merge_resolved_by_hand_is_made_again_without_it_so_it_conflicts_and_i
     git(mine, "checkout", "-q", "main")
     (mine / "notes.md").write_text("# Notes\nmain\n")
     git(mine, "commit", "-qam", "main")
-    subprocess.run(["git", "-C", str(mine), "merge", "-q", "side"], capture_output=True)
-    (mine / "notes.md").write_text("# Notes\nboth\n")  # the owner's resolution
-    git(mine, "commit", "-qam", "merge side")
+    if how == "ours":  # the side's change thrown away: a rebase would make the merge again and bring it back
+        git(mine, "merge", "-q", "-s", "ours", "-m", "merge side", "side")
+    else:
+        subprocess.run(["git", "-C", str(mine), "merge", "-q", "side"], capture_output=True)
+        (mine / "notes.md").write_text("# Notes\nboth\n")  # the owner's resolution
+        git(mine, "commit", "-qam", "merge side")
+    merge, kept = git(mine, "rev-parse", "HEAD").strip(), (mine / "notes.md").read_text()
     (w["theirs"] / "other.md").write_text("theirs\n")  # the upstream moves elsewhere
     git(w["theirs"], "add", "other.md")
     git(w["theirs"], "commit", "-qm", "theirs")
     git(w["theirs"], "push", "-q")
+    calls = spy_git(monkeypatch)
     w["file"]()
-    assert "notes.md conflicts with the upstream's" in w["failure"]()[1]
-    assert (mine / "notes.md").read_text() == "# Notes\nboth\n" and not (mine / ".git/rebase-merge").exists()
+    why = w["failure"]()[1]
+    assert f"merge {merge[:10]}" in why and "push it by hand" in why and "conflict" not in why
+    assert not [a for a in calls if a[0] == "rebase"]
+    assert (mine / "notes.md").read_text() == kept and git(mine, "rev-parse", "HEAD~1").strip() == merge

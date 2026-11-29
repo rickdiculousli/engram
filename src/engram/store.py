@@ -263,8 +263,9 @@ class Store:
 
     def _rebase(self) -> str | None:
         """After a rejected push, this repo's commits, merges kept, rebased onto the upstream's: None once done, else why
-        not. A rebase that conflicted is tried again only once the upstream moves or the HEAD it stopped on leaves the
-        branch, so a conflict left for the owner doesn't reset their working tree every hour or at every filing."""
+        not; never over a merge made by hand. A rebase that conflicted is tried again only once the upstream moves or
+        the HEAD it stopped on leaves the branch, so a conflict left for the owner doesn't reset their working tree
+        every hour or at every filing."""
         started = False
         try:
             if busy := self._underway():
@@ -277,6 +278,8 @@ class Store:
             if (last := rebase_tried(self.root)) and (was := last[0].split())[1:] == sides[1:] \
                     and self._git("merge-base", "--is-ancestor", was[0], "HEAD").returncode == 0:
                 return last[1]  # the same commits onto the same upstream stop the same way
+            if merge := self._by_hand():
+                return f"push rejected, the upstream moved on: merge {merge[:10]} was made by hand, which a rebase would undo; push it by hand"
             started = True
             if (r := self._git("rebase", "-q", "--rebase-merges", "@{u}")).returncode == 0:
                 return None
@@ -291,6 +294,15 @@ class Store:
             if started and not self._abort():
                 return f"push rejected, then rebasing timed out after {PUSH_TIMEOUT}s and couldn't be aborted: the repo is mid-rebase"
             return f"push rejected, then a git call timed out after {PUSH_TIMEOUT}s; the repo left as it was"
+
+    def _by_hand(self) -> str | None:
+        """The first unpushed merge its two sides don't make again as it stands (a resolution or an edit made by hand, a
+        side thrown away, or more than two sides), which `--rebase-merges` would make again without; None if none."""
+        for line in self._git("log", "--merges", "--format=%H %T %P", "@{u}..HEAD").stdout.splitlines():
+            merge, tree, *sides = line.split()
+            if len(sides) != 2 or self._git("merge-tree", "--write-tree", *sides).stdout.split("\n", 1)[0] != tree:
+                return merge
+        return None
 
     def _abort(self) -> bool:
         """The rebase this push started undone; False when git leaves it under way. While another git holds the index

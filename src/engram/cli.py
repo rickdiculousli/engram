@@ -1186,11 +1186,13 @@ def main(argv=None):
             if not (a.fn is cmd_capture and a.action in ("run", "check")):
                 raise
         domain = getattr(a, "domain", None)  # one area named, for the spend ledger; a job sets its own where it knows more
-        with llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),
-                    area=domain if isinstance(domain, str) and "," not in domain else ""):
+        with llm.stopping(), llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),
+                                    area=domain if isinstance(domain, str) and "," not in domain else ""):
             a.fn(a)
     except config.ConfigError as e:  # one line naming the file and the key, never a traceback
         sys.exit(f"engram: {e}")
+    except llm.Stopped as e:  # its manager, Ctrl-C or a closed terminal stopped it, and every call it had going ended
+        sys.exit(128 + e.signum)
 
 
 if __name__ == "__main__":

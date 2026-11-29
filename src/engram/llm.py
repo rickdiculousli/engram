@@ -1,7 +1,7 @@
 """Every model call engram makes goes through here: `ask` (no tools, a fresh empty folder) and `agent` (a question set's
 run with tools), and the weekly pass and its reviewer start `claude` through `spawn`. Each call has a timeout, ends
-everything it started when it's ended, fails as a kind its caller can act on, and writes its row in the spend ledger as
-it ends, whatever happened (docs/technical.md, "Model calls")."""
+everything it started when it's ended or the process is stopped, fails as a kind its caller can act on, and writes its
+row in the spend ledger as it ends, whatever happened (docs/technical.md, "Model calls")."""
 import contextlib
 import contextvars
 import hashlib
@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -25,7 +26,8 @@ SYSTEM = "You turn records into strict JSON. Reply with JSON only."
 TIMEOUT = 600  # seconds: the longest call measured, a session's read, took under 6 (docs/technical.md, "Model calls")
 GRACE = 2  # seconds what an ended call started has to end on SIGTERM (git taking back its lock) before SIGKILL
 PROC = Path("/proc")  # the process table, where it's a folder (Linux)
-CAP = 5.0  # dollars one call may spend (`--max-budget-usd`), and what one that ends with no cost reported is counted at
+CAP = 5.0  # dollars one call may spend (`--max-budget-usd`), and what one ended, or with no cost reported, counts at
+STOPS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)  # a manager's stop, Ctrl-C, a closed terminal
 
 
 class Failure(RuntimeError):
@@ -54,6 +56,15 @@ class Unreadable(Failure):
 
 class Failed(Failure):
     """Any other failure: an error the CLI or the API reported, or output that isn't the CLI's."""
+
+
+class Stopped(BaseException):
+    """The process was told to stop (`stopping`): every call in flight was ended and none starts after. Not an
+    Exception, so no job takes it for its own failure and goes on: it ends the run."""
+
+    def __init__(self, signum: int):
+        super().__init__(signal.Signals(signum).name)
+        self.signum = signum
 
 
 LOGGED_OUT = re.compile(r"/login|not logged in|invalid api key|authenticat|oauth token|\b40[13]\b", re.I)
@@ -156,23 +167,81 @@ def _stamp(t: float) -> str:
 
 # --- one call --------------------------------------------------------------------------------------------------------
 
+_LIVE: set[subprocess.Popen] = set()  # every `claude` running now, in any thread
+_STOP: list[int] = []  # the signal that stopped the process, while `stopping` is in effect
+_HELD = [0]  # how deep the main thread is in starting or ending a call, where a stop waits to be raised
+
+
+@contextlib.contextmanager
+def stopping():
+    """While inside (in the main thread: `cli.main`), SIGTERM, SIGINT and SIGHUP stop the process: every call in
+    flight, in any thread, is ended (`_end`), none starts after, and the main thread raises `Stopped`. A signal the
+    process was started ignoring stays ignored."""
+    _STOP.clear()
+    old = {s: signal.signal(s, _stop) for s in STOPS if signal.getsignal(s) != signal.SIG_IGN}
+    try:
+        yield
+        _refuse()  # one held while a call started or ended, with no call after it
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+        _STOP.clear()
+
+
+def _stop(signum, frame):
+    if not _STOP:  # a second signal finds the calls ended or ending
+        _STOP.append(signum)
+        _end(*list(_LIVE))
+        if not _HELD[0]:
+            raise Stopped(signum)
+
+
+def _refuse():
+    if _STOP:
+        raise Stopped(_STOP[0])
+
+
+@contextlib.contextmanager
+def _held():
+    """In the main thread, a stop while inside ends the calls in flight and refuses new ones, but is raised only by the
+    caller's `_refuse` after: so a call that's starting is registered first, and one being ended gets its SIGKILL."""
+    if threading.current_thread() is not threading.main_thread():  # only the main thread runs the handler
+        yield
+        return
+    _HELD[0] += 1
+    try:
+        yield
+    finally:
+        _HELD[0] -= 1
+
+
 def spawn(cmd: list[str], input: str | None = None, *, cwd, env: dict, timeout: float) -> subprocess.CompletedProcess:
     """Run one `claude` in the caller's process group, so whatever stops the job reaches it too. Past `timeout` it and
     everything it started are ended (`_end`) and it's TimedOut; whatever else ends the wait ends them too, and goes on
-    up."""
-    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, cwd=cwd, env=env, text=True, errors="replace") as p:
+    up. None starts once the process is stopping, and any that ends while it is, answered or not, is Stopped."""
+    _refuse()
+    with _held():
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, text=True, errors="replace")
+        _LIVE.add(p)
+    with p:
         try:
+            _refuse()  # the stop came while it started
             out, err = p.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired:
             _end(p)
+            _refuse()  # the stop came while it was ended
             raise TimedOut(f"timed out after {timeout:g} seconds") from None
         except BaseException:
             _end(p)
             raise
+        finally:
+            _LIVE.discard(p)
+    _refuse()
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
+@_held()
 def _end(*calls: subprocess.Popen):
     """End each `claude` still running and everything below it, in whatever process group (the CLI runs each Bash
     command in a session of its own): each is frozen, so it starts nothing more, while the process table is read for
@@ -218,8 +287,8 @@ def _below(roots: set[int]) -> list[tuple[int, int]]:
 
 
 def _table() -> list[tuple[int, int, int]]:
-    """Every process's pid, parent and process group: from /proc where there is one (Linux), starting no process; else
-    ps."""
+    """Every process's pid, parent and process group: from /proc where there is one (Linux), starting no process,
+    since systemd signals every process its unit starts while stopping it and a `ps` it ended reads as none; else ps."""
     if PROC.is_dir():
         rows = []
         for d in (d for d in PROC.iterdir() if d.name.isdigit()):
@@ -252,6 +321,7 @@ def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd:
           env: dict | None = None, stream: bool = False) -> tuple[str, float, list[dict]]:
     """Run one `claude -p` and write its ledger row: its reply, its dollars and, for a stream, every event; a typed
     Failure when it didn't answer."""
+    _refuse()  # nothing started, so no row
     began, events, result = time.time(), [], None
     try:
         with tempfile.TemporaryDirectory(prefix="engram-llm-") as tmp:
@@ -259,7 +329,7 @@ def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd:
     except OSError as e:  # it never started: nothing spent
         record(None, model=model, ok=False, began=began)
         raise Failed(f"didn't start: {e}") from None
-    except BaseException:  # timed out or interrupted, its cost unknown: counted at its cap
+    except BaseException:  # timed out or stopped, its cost unknown: counted at its cap
         record(None, model=model, ok=False, began=began, unknown=CAP)
         raise
     code, out, err = r.returncode, r.stdout, r.stderr

@@ -193,7 +193,7 @@ def review(worktree: Path, spec: Path | None = None, runner=None) -> tuple[bool,
                 verdict = reply["verdict"]
         except (OSError, ValueError, TypeError, AttributeError, llm.TimedOut, llm.Unreadable):
             pass  # no verdict
-    finally:  # one that reported no cost (it failed, timed out or was interrupted) is counted at its whole cap
+    finally:  # one that reported no cost (it failed, timed out or was stopped) is counted at its whole cap
         res = res if isinstance(res, dict) else None
         area = next((n for n, r in refine.repos().items() if r.resolve() == ch["repo"].resolve()), ch["repo"].name)
         llm.record(res, model=s.model, ok=bool(res) and not res.get("is_error"), began=began, unknown=CAP, area=area,

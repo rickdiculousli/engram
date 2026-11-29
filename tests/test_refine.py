@@ -3,6 +3,7 @@ import json
 import os
 import plistlib
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -390,8 +391,8 @@ def test_a_failed_pass_is_told_in_health_and_only_a_free_failure_is_retried(serv
 
 def test_a_pass_stopped_mid_run_keeps_its_cap_spent_and_is_never_rerun_for_free(served):
     def runner(cmd, **kw):
-        raise KeyboardInterrupt  # the process is stopped before the pass ends
-    with pytest.raises(KeyboardInterrupt):
+        raise llm.Stopped(signal.SIGTERM)  # the process is stopped before the pass ends
+    with pytest.raises(llm.Stopped):
         refine.run(only="med", runner=runner)
     row = refine.ledger()[-1]
     assert (row["repo"], row["running"], refine.paid(row)) == ("med", True, 30.0)

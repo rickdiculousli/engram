@@ -306,7 +306,7 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
                 unknown, error, said = cap, f"timed out after {s.hours:g} hours", ""
             except (OSError, sqlite3.Error) as e:  # never started (its data copy failed, say): nothing spent
                 unknown, error, said = 0.0, f"didn't start: {type(e).__name__}: {e}", ""
-            except BaseException:  # interrupted: counted failed at its cap
+            except BaseException:  # stopped: counted failed at its cap
                 llm.record(None, model=s.model, ok=False, began=began, unknown=cap, row=held)
                 raise
             else:

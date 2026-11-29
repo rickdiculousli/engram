@@ -306,12 +306,12 @@ def failing() -> list[str]:
         domains = [d for (d,) in c.execute("SELECT domain FROM repo")]
         runs = c.execute("SELECT at, ok, error FROM run ORDER BY rowid DESC LIMIT ?", (FAILS,)).fetchall()
     out = []
-    for d in domains:  # one repo's repair that raises is its own line, never the other areas' session start
+    for d in domains:  # one repo's repair that raises is its own part of the line, and the rest are still repaired
         try:
             out += [f"{d}'s {r['what']}, and repairing it failed: {r['error']}" for r in setup.repair(d) if not r["ok"]]
         except Exception as e:
             out.append(f"{d}: its repair stopped at {type(e).__name__}: {e}"[:300])
-    try:
+    try:  # a job file it can't read, or a jobs folder it can't lock, raises out of it
         out += [f"{r['what']}, and repairing it failed: {r['error']}" for r in setup.repair_jobs() if r["ok"] is False]
     except Exception as e:
         out.append(f"the jobs' repair stopped at {type(e).__name__}: {e}"[:300])

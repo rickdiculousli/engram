@@ -422,19 +422,33 @@ def test_a_set_up_repo_whose_folder_is_gone_is_left_gone_and_said_at_a_session_s
     assert not other.exists()
 
 
+def test_a_job_file_the_repair_cant_read_is_its_part_of_the_line_and_the_repos_are_still_repaired(world, monkeypatch):
+    plist, hook = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist", world["repo"] / ".engram/hooks/pre-commit"
+    hook.unlink()
+    plist.chmod(0)
+    try:
+        line = hourly.session_start(world["payload"]).split("\n\n")[0]
+    finally:
+        plist.chmod(0o644)
+    assert line.startswith("engram's background jobs need fixing: the jobs' repair stopped at PermissionError") and hook.exists()
+
+
 @pytest.mark.fast
 def test_the_line_stays_one_line_whatever_a_git_error_holds():
     line = hourly.needs_fixing(["the last push failed: ERROR: denied\n\nPlease make sure you have\n  the rights."])
     assert "\n" not in line and "ERROR: denied Please make sure you have the rights." in line
 
 
-def test_one_repos_repair_that_raises_is_its_line_and_the_hourly_jobs_failure_is_said_once(world, env, monkeypatch):
-    other = another_area(world, env)
+def test_one_repos_repair_that_raises_is_its_part_and_the_rest_are_still_repaired(world, env, monkeypatch):
+    other = another_area(world, env)  # inner, repaired before medical
     missing = setup.missing
     monkeypatch.setattr(setup, "missing", lambda root, man: (_ for _ in ()).throw(UnicodeDecodeError("utf-8", b"", 0, 1, "bad"))
                         if root == other else missing(root, man))
+    hook = world["repo"] / ".engram/hooks/pre-commit"
+    hook.unlink()  # medical's hook gone, which its repair puts back
     (world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist").unlink()
     monkeypatch.setattr(setup.jobs, "install", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
     line = hourly.session_start(world["payload"]).split("\n\n")[0]
     assert line.startswith("engram's background jobs need fixing: inner: its repair stopped at UnicodeDecodeError")
     assert line.count("the hourly job is missing, and repairing it failed: OSError: read-only") == 1  # shared by both
+    assert hook.exists() and "medical" not in line

@@ -793,6 +793,25 @@ def test_a_record_summary_reply_that_doesnt_read_caches_nothing_and_a_record_it_
 
 
 @pytest.mark.fast
+def test_a_record_summary_write_cut_off_halfway_leaves_the_summary_it_had(env, monkeypatch):
+    from pathlib import Path
+    from engram import recsum
+    body = "2026-04-27 evening: dose reduced 20mg to 10mg after the dizzy spell, and the spell did not come back. " * 8
+    monkeypatch.setattr(recsum, "wanted", lambda domain: [("log.md#Dose", "Dose", body)])
+    recsum.keep("notes", "log.md#Dose", body, "The dose went from 20mg to 10mg.")
+    whole = Path.write_text
+
+    def cut_off(self, text, *a, **k):  # the box goes down halfway through the write
+        whole(self, text[:len(text) // 2], *a, **k)
+        raise OSError("No space left on device")
+    monkeypatch.setattr(Path, "write_text", cut_off)
+    with pytest.raises(OSError):
+        recsum.keep("notes", "log.md#Dose", body, "The dose was cut to 10mg after a dizzy spell.")
+    monkeypatch.setattr(Path, "write_text", whole)
+    assert recsum.summaries("notes") == {"log.md#Dose": "The dose went from 20mg to 10mg."}  # every later read still reads
+
+
+@pytest.mark.fast
 def test_a_consult_is_one_row_opened_whole(repo, env, capsys):
     import json as _json
     from engram import timeline

@@ -7,6 +7,7 @@ and a sentence fails if it's over 40 words. A failing sentence is dropped, never
 record's text, so an unchanged record isn't summarized twice; the cache lives in the data folder, never in a repo."""
 import hashlib
 import json
+import os
 
 from engram import config, dates, llm, pack, verbatim
 from engram.index import open_index
@@ -98,7 +99,7 @@ def run(domain: str, limit: int | None = None) -> dict:
         for n, (ref, _, body) in enumerate(batch):
             if str(n) not in got:
                 continue
-            keep = []
+            kept = []
             for s in got[str(n)]:
                 why = check(s, body) if isinstance(s, dict) else "not a sentence"
                 stats["sentences"] += 1
@@ -106,15 +107,19 @@ def run(domain: str, limit: int | None = None) -> dict:
                     why = "number not in the record" if why.startswith("number") else why
                     stats["dropped"][why] = stats["dropped"].get(why, 0) + 1
                 else:
-                    keep.append(s["text"].strip())
-            (cache / f"{_key(body)}.json").write_text(json.dumps({"ref": ref, "summary": " ".join(keep)}))
-            stats["kept"] += bool(keep)
+                    kept.append(s["text"].strip())
+            keep(domain, ref, body, " ".join(kept))
+            stats["kept"] += bool(kept)
     return stats
 
 
 def keep(domain: str, ref: str, body: str, summary: str):
-    """A summary written elsewhere (a source's, by the compiler), cached by its record's text as this module's are."""
-    (_cache(domain) / f"{_key(body)}.json").write_text(json.dumps({"ref": ref, "summary": summary}))
+    """A record's summary, cached by its text (the compiler's for a source too), written whole or not at all: a file
+    cut off halfway would fail every later read of the area's summaries."""
+    p = _cache(domain) / f"{_key(body)}.json"
+    tmp = p.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"ref": ref, "summary": summary}))
+    tmp.replace(p)
 
 
 def cached(domain: str, body: str) -> str:

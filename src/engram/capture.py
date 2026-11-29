@@ -1818,8 +1818,9 @@ def _naming(names: list[set[str]], name: str) -> re.Pattern | None:
     return re.compile(r"\b(" + "|".join(sorted(map(re.escape, words), key=len, reverse=True)) + r")\b", re.I) if words else None
 
 
-def renew(domain: str, root: Path, path: Path, upto: int, ask=None, dry_run: bool = False) -> dict:
-    """The renewal step, after the filer and apart from it: when the owner, or Claude's message he's answering, names a
+def renew(domain: str, root: Path, path: Path, upto: int, ask=None, dry_run: bool = False, until: int | None = None) -> dict:
+    """The renewal step, after the filer and apart from it, over his lines past `upto` up to `until` (what the filer
+    took: a session it holds is renewed with its filing): when the owner, or Claude's message he's answering, names a
     thing marked "last mentioned" (engram.now) as of that day, one call asks whether he said he's still on it. Code files
     a renewal only for a thing marked that day, on an exchange that names it, with his quote word for word; one a thing,
     and none for a thing this session already renewed (a refile rereads it). The question he answered is kept only when
@@ -1829,7 +1830,7 @@ def renew(domain: str, root: Path, path: Path, upto: int, ask=None, dry_run: boo
     if not p.prompts.get("renew"):
         return res
     s = sessions.from_start(_parse(path), root)
-    later = owners(s, upto)
+    later = {l: w for l, w in owners(s, upto).items() if until is None or l <= until}
     if not later:
         return res
     when = {x.line: sessions._local_date(x.ts) or _now().date().isoformat() for x in s.exchanges}

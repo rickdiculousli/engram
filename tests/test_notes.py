@@ -257,6 +257,26 @@ def test_a_file_with_no_front_matter_in_the_notes_folder_is_read_whole(inner):
     assert read["notes/how-these-are-kept.md"] == "" and read["notes/scratch.txt"] == ""
 
 
+def test_a_return_to_a_chat_whose_note_doesnt_read_makes_no_call_of_any_kind_and_is_renewed_once_mended(inner):
+    from inner_work import add
+    w = inner(record=False, pack_tail='pack.prompts["renew"] = "Did {owner} say he\'s still on these?\\n{things}\\n{exchanges}"')
+    add(w, {"title": "Started saying the sentence", "date": "2026-07-01", "kind": "practice", "entity": "the sentence",
+            "status": "started", "about": ["practice/the-sentence"], "by": "sam"}, "- Sam: “I'll say the sentence”\n")
+    w.chat(1, upto=40)
+    w.run(Model(chat1_note()))
+    path = one_note(w)["path"]
+    good = path.read_bytes()
+    path.write_text(path.read_text().replace("---\n", "---\nstories: [x\n", 1))
+    w.chat(1)  # its second session names the practice, marked "last mentioned"
+    filer = Model(chat1_second_note())
+    for hour in (0, 1):
+        w.run(filer, now=LATER + timedelta(days=1, hours=hour))
+        assert filer.calls == []  # no call of any kind: neither the filer's nor the renewal's
+    path.write_bytes(good)
+    w.run(filer, now=LATER + timedelta(days=1, hours=2))
+    assert len(filer.of("file")) == 1 and len(filer.of("renew")) == 1  # with the filing, its linking after it
+
+
 def test_25_a_check_in_gets_no_note_and_its_one_fact_is_an_entry(inner):
     """True today in full: notes aren't written yet, and the fact is filed as it always was."""
     w = inner(3)

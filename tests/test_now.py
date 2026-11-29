@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from conftest import NOTES_PACK, make_repo
+from conftest import NOTES_PACK, PAGE_MD, REWIRE, git, make_repo
 from engram import capture, now
 from engram.cli import main
 from engram.store import Store
@@ -74,9 +74,9 @@ def test_search_rows_and_the_filers_input_leave_the_mark_out(quiet, tmp_path):
     assert "Zinc picolinate: taking since 2026-03-01; 30mg\n" in prompts[0] and "last mentioned" not in prompts[0]
 
 
-def _session(tmp_path, name, turns, ts="2026-10-18T20:00:00Z"):
+def _session(tmp_path, name, turns, ts="2026-10-18T20:00:00Z", cwd="/x"):
     path = tmp_path / f"{name}.jsonl"
-    path.write_text("\n".join(json.dumps({"type": k, "timestamp": ts, "cwd": "/x", "message": {"role": k, "content": t if k == "user" else [
+    path.write_text("\n".join(json.dumps({"type": k, "timestamp": ts, "cwd": cwd, "message": {"role": k, "content": t if k == "user" else [
         {"type": "text", "text": t}]}}) for k, t in turns) + "\n")
     return path
 
@@ -176,3 +176,40 @@ def test_what_stopped_over_a_month_ago_comes_last_with_its_date_and_reason(quiet
     assert lines[-2] == "stopped:" and lines[-1].startswith("- Pill Y: stopped; 2026-04-12; 10mg; why: made me dizzy [")
     assert lines.index("medications:") < lines.index("supplements:") < lines.index("stopped:")
     assert [l for l in lines if l.startswith("- Spray W:")][0].startswith("- Spray W: stopped; 2026-10-10 [")
+
+
+
+def test_a_session_the_filer_holds_makes_no_call_of_any_kind_and_is_renewed_with_its_filing_once_mended(quiet, monkeypatch):
+    """No notes here: a theory page that doesn't read holds the session, so neither the renewal nor the value review
+    reads it, every hour, until the page is mended."""
+    from datetime import datetime, timedelta, timezone
+    from engram import hourly, review, setup
+    repo, calls = quiet["repo"], []
+    page, good = repo / "theory/node-x.md", "---\nid: node/X\nstories: [knee]\n---\n# Hip\n"
+    page.parent.mkdir()
+    page.write_text(good.replace("[knee]", "[knee"))  # a hand edit gone wrong
+    (repo / ".engram/engram.toml").write_text(TOML + REWIRE)
+    (repo / ".engram/README.md").write_text(PAGE_MD)
+    (repo / ".claude").mkdir()
+    (repo / ".claude/settings.json").write_text('{\n    "hooks": {}\n}\n')
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "set up")
+    setup.setup(repo, repo.parent / "LaunchAgents", load=False)
+    root = repo.parent / "projects"
+    monkeypatch.setattr("engram.sources.sessions.ROOT", root)
+    (root / "-x-notes").mkdir(parents=True)
+    _session(root / "-x-notes", "s1", [("user", "quick check in"), ("assistant", "Are you still taking the zinc picolinate?"),
+                                       ("user", "yes")], cwd=str(repo))
+    monkeypatch.setattr(review, "on", lambda root: True)
+    monkeypatch.setattr(review, "review", lambda *a, **k: calls.append("review") or {"skipped": "faked"})
+
+    def ask(prompt):  # every call the run makes, by kind
+        calls.append("renew" if prompt.startswith("Did ") else "file")
+        return json.dumps({"facts": [], "theory": [], "renewals": []}), 0.0
+    later = datetime(2026, 10, 18, 22, 0, tzinfo=timezone.utc)
+    for hour in (0, 1):
+        out = hourly.run(ask=ask, summaries=False, now=later + timedelta(hours=hour))
+        assert calls == [] and [d for d in out["dropped"] if "theory/node-x.md" in d["why"]]
+    page.write_text(good)
+    hourly.run(ask=ask, summaries=False, now=later + timedelta(hours=2))
+    assert sorted(calls) == ["file", "renew", "review"]

@@ -203,7 +203,7 @@ def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, s
 
 def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | None):
     """One repo's part of the run: its due sessions filed and renewed, then its own jobs after filing."""
-    idle = due(d, now, root)
+    idle, held = due(d, now, root), set()
     for p in idle:
         with contextlib.closing(capture.db()) as c:
             upto = (c.execute("SELECT upto FROM filed WHERE session = ?", (p.stem,)).fetchone() or (0,))[0]
@@ -215,9 +215,11 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         except FAILED as e:  # recorded; the session's mark stays, so the next run tries again
             _error(out, f"{p.stem[:8]}: {type(e).__name__}: {e}")
             continue
-        try:  # after the filer and apart from it
+        if not r["mark"][3]:  # the filer holds it, to read it again next run: nothing after it reads it this one
+            held.add(p)
+        try:  # after the filer and apart from it, over only what the filer took
             with llm.on(stage="renew"):
-                out["renewed"] += capture.renew(d, root, p, upto, ask, dry_run)["renewed"]
+                out["renewed"] += capture.renew(d, root, p, upto, ask, dry_run, until=r["mark"][2])["renewed"]
         except llm.Outage:
             raise
         except FAILED as e:  # recorded; the mark stays, so the next run reads the session again
@@ -247,7 +249,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
     if pack.load(d).prompts.get("file"):  # an area engram files for: its long records summarized; a failed call stops
         _step(out, f"record summaries {d}", "record summaries", lambda: recsum.run(d))  # it, what's done before it kept
     if review.on(root):  # the value review, behind its switch; off leaves the job as it was
-        _step(out, f"review {d}", "review", lambda: review.hourly(d, root, idle, now))
+        _step(out, f"review {d}", "review", lambda: review.hourly(d, root, [p for p in idle if p not in held], now))
 
 
 def _error(out: dict, msg: str):

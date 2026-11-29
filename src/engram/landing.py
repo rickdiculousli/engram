@@ -127,21 +127,23 @@ def review(worktree: Path, spec: Path | None = None, runner=subprocess.run) -> t
            "--add-dir", str(worktree), "--add-dir", str((ch["repo"] / PAGE).parent)]
     refine._work().mkdir(parents=True, exist_ok=True)
     verdict, findings, res, began = "none", [], None, time.time()
-    try:  # from outside every repo, as the pass runs, so no repo's hooks see it
-        res = json.loads(runner(cmd, input=prompt, cwd=refine._work(), env=claude_env.clean(), capture_output=True, text=True,
-                                errors="replace", timeout=refine.REVIEW_TIMEOUT).stdout)
-        reply = llm.parse(res.get("result") or "")
-        found = reply.get("findings")
-        findings = [{"where": str(f.get("where", "")), "what": str(f.get("what", ""))} for f in found if isinstance(f, dict)] \
-            if isinstance(found, list) else []
-        if not res.get("is_error") and reply.get("verdict") in ("pass", "object"):
-            verdict = reply["verdict"]
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError, llm.Unreadable):
-        pass  # no verdict
-    res = res if isinstance(res, dict) else None  # with no cost reported, it's counted at its whole cap
-    area = next((n for n, r in refine.repos().items() if r.resolve() == ch["repo"].resolve()), ch["repo"].name)
-    llm.record(res, model=s["model"], ok=bool(res) and not res.get("is_error"), began=began, unknown=CAP, area=area,
-               stage="review", **({"job": refine.WEEKLY} if weekly else {}))
+    try:
+        try:  # from outside every repo, as the pass runs, so no repo's hooks see it
+            res = json.loads(runner(cmd, input=prompt, cwd=refine._work(), env=claude_env.clean(), capture_output=True,
+                                    text=True, errors="replace", timeout=refine.REVIEW_TIMEOUT).stdout)
+            reply = llm.parse(res.get("result") or "")
+            found = reply.get("findings")
+            findings = [{"where": str(f.get("where", "")), "what": str(f.get("what", ""))} for f in found
+                        if isinstance(f, dict)] if isinstance(found, list) else []
+            if not res.get("is_error") and reply.get("verdict") in ("pass", "object"):
+                verdict = reply["verdict"]
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError, llm.Unreadable):
+            pass  # no verdict
+    finally:  # one that reported no cost (it failed, timed out or was interrupted) is counted at its whole cap
+        res = res if isinstance(res, dict) else None
+        area = next((n for n, r in refine.repos().items() if r.resolve() == ch["repo"].resolve()), ch["repo"].name)
+        llm.record(res, model=s["model"], ok=bool(res) and not res.get("is_error"), began=began, unknown=CAP, area=area,
+                   stage="review", **({"job": refine.WEEKLY} if weekly else {}))
     _record({"repo": str(ch["repo"]), "branch": ch["branch"], "patch": ch["patch"], "verdict": verdict, "findings": findings})
     left = ROUNDS - len(past) - 1
     if verdict == "pass":

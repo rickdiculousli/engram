@@ -273,6 +273,32 @@ def test_a_session_is_read_once_and_checked_once_and_an_old_summary_gets_its_day
     assert data["stitch"]["summary"]["updates"][0]["speaker"] == data["segments"][0]["summary"]["updates"][0]["speaker"] == "sam"
 
 
+@pytest.mark.fast
+def test_a_second_pass_that_doesnt_read_leaves_the_first_reading_kept_and_asked_no_more(world, monkeypatch):
+    root = world["root"]
+    monkeypatch.setattr(sessions, "ROOT", root)
+    p = write_session(root, "-Users-x-repos-health-notes", "cut", [turn("user", "a question about the same topic"), reply("ok")])
+    os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
+    sessions.ingest(world["doms"], root)
+    prompts = []
+
+    def fake(prompt, model):
+        prompts.append(prompt)
+        if "this segment, first reading: " in prompt:  # the second pass, cut off before its JSON both times
+            return "Here is the revised reading, part one of", 0.01
+        line = int(prompt.split("<<<\n[L")[1].split(" ")[0])
+        claim = {"line": line, "text": "x", "relayed_from": "own", "act": "report", "confidence": "unstated", "basis": "y",
+                 "evidence": "a question about the", "quote": False}
+        return json.dumps({"topics": [], "claims": [claim], "reported": [], "complaints": [], "decisions": [], "updates": [],
+                           "contradictions": [], "filed": [], "open": [], "tenor": {"sam": "calm", "quotes": []}}), 0.01
+
+    monkeypatch.setattr(summarize, "_claude", fake)
+    assert summarize.run()["summarized"] == 1 and len(prompts) == 3  # the read, the second pass and its retry
+    [g] = json.loads((summarize.store_dir("medical") / "cut.json").read_text())["segments"]
+    assert g["pass"] == "first" and g["summary"]["claims"] and g["second"]["flagged"]
+    assert summarize.run()["current"] == 1 and len(prompts) == 3  # kept: the next run pays nothing again
+
+
 def test_a_long_one_segment_session_keeps_its_segments_cap(world, monkeypatch):
     root = world["root"]
     monkeypatch.setattr(sessions, "ROOT", root)

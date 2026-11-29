@@ -60,7 +60,7 @@ FILED = re.compile(r"\bengram (add|status|link)\b")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS filed (session TEXT PRIMARY KEY, domain TEXT, path TEXT, upto INTEGER NOT NULL DEFAULT 0,
   bytes INTEGER NOT NULL DEFAULT 0, entries TEXT NOT NULL DEFAULT '[]', at TEXT);
-CREATE TABLE IF NOT EXISTS run (at TEXT, ok INTEGER, sessions INTEGER, filed INTEGER, dropped INTEGER, error TEXT);
+CREATE TABLE IF NOT EXISTS run (at TEXT, ok INTEGER, sessions INTEGER, filed INTEGER, dropped INTEGER, error TEXT, run TEXT);
 CREATE TABLE IF NOT EXISTS repo (domain TEXT PRIMARY KEY, root TEXT NOT NULL, setup TEXT NOT NULL, at TEXT);
 CREATE TABLE IF NOT EXISTS narrow (domain TEXT PRIMARY KEY, mark TEXT NOT NULL, counts TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS note (session TEXT, start TEXT, refused INTEGER NOT NULL DEFAULT 0, at TEXT,
@@ -71,6 +71,14 @@ CREATE TABLE IF NOT EXISTS note (session TEXT, start TEXT, refused INTEGER NOT N
 def db() -> sqlite3.Connection:
     c = sqlite3.connect(data_path("capture.sqlite"), timeout=30)
     c.executescript(SCHEMA)
+    shape = lambda: {r[1] for r in c.execute("PRAGMA table_info(run)")}
+    if "run" not in shape() or "usd" in shape():  # a run's cost moved to the spend ledger; its row names its run there
+        c.execute("BEGIN IMMEDIATE")  # the first opens after the change may race: one changes it, the rest see it done
+        if "run" not in shape():
+            c.execute("ALTER TABLE run ADD COLUMN run TEXT")
+        if "usd" in shape():
+            c.execute("ALTER TABLE run DROP COLUMN usd")
+        c.commit()
     return c
 
 

@@ -470,7 +470,7 @@ def status(root: Path | None = None) -> list[str]:
     c.execute(REPAIR)
     rows = c.execute("SELECT domain, root, setup FROM repo" + (" WHERE root = ?" if root else ""),
                      (str(root.resolve()),) if root else ()).fetchall()
-    last = c.execute("SELECT at, ok, sessions, filed, dropped, error FROM run ORDER BY rowid DESC LIMIT 1").fetchone()
+    last = c.execute("SELECT at, ok, sessions, filed, dropped, error, run FROM run ORDER BY rowid DESC LIMIT 1").fetchone()
     out = []
     if not rows:
         out.append("no repo is set up for capture" + (f" at {root}" if root else "") + " (engram setup <repo>)")
@@ -500,9 +500,9 @@ def status(root: Path | None = None) -> list[str]:
         hooked = any(_ours(e) for e in (_read(Path(man["settings"])).get("hooks") or {}).get("SessionStart", []))
         out.append(f"capture install: hourly job {job_problem(Path(man['launch_agents_dir']), bool(man['load'])) or 'in place'}; "
                    f"session-start check {'in place' if hooked else 'missing'} in {man['settings']}")
-    if last:  # what it spent is the spend ledger's for its run, which its start names
+    if last:  # what it spent is the spend ledger's for its run
         out.append(f"last hourly run: {last[0]} {'ok' if last[1] else 'failed'}; {last[2]} sessions read, {last[3]} filed, "
-                   f"{last[4]} dropped, ${llm.spent(job='hourly', run=last[0]):.2f}" + (f"; error: {last[5]}" if last[5] else ""))
+                   f"{last[4]} dropped, ${llm.spent(job='hourly', run=last[6] or ''):.2f}" + (f"; error: {last[5]}" if last[5] else ""))
     else:
         out.append("last hourly run: never")
     err = c.execute("SELECT at, error FROM run WHERE ok = 0 ORDER BY rowid DESC LIMIT 1").fetchone()

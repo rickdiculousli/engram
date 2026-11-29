@@ -89,14 +89,14 @@ def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime |
                     c.execute("INSERT INTO run (at, ok, sessions, filed, dropped, error) VALUES (?, ?, ?, ?, ?, ?)",
                               (capture._now().isoformat(timespec="seconds"), 1, 0, 0, 0, None))
             return out
-        started = capture._now().isoformat(timespec="seconds")  # the run's id in the spend ledger, and its row's time
-        with llm.on(job="hourly", run=started):
+        with llm.on(job="hourly") as at:  # its run id in the spend ledger, kept in its row
             _run(out, ask, dry_run, summaries, now)
-        out["usd"] = llm.spent(job="hourly", run=started)
-        if not dry_run:
+        out["usd"] = llm.spent(job="hourly", run=at["run"])
+        if not dry_run:  # its row's time is when it ended, which the stalled-job check reads
             with contextlib.closing(capture.db()) as c, c:
-                c.execute("INSERT INTO run (at, ok, sessions, filed, dropped, error) VALUES (?, ?, ?, ?, ?, ?)",
-                          (started, int(out["error"] is None), out["sessions"], out["filed"], len(out["dropped"]), out["error"]))
+                c.execute("INSERT INTO run (at, ok, sessions, filed, dropped, error, run) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                          (capture._now().isoformat(timespec="seconds"), int(out["error"] is None), out["sessions"],
+                           out["filed"], len(out["dropped"]), out["error"], at["run"]))
     return out
 
 
@@ -121,6 +121,7 @@ def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
         _calls(out, repos, summed, ask, dry_run, summaries, now)
     except llm.Outage as e:  # no call answers until the owner signs in again or the limit resets: each area waits
         _error(out, f"stopped for every area: {type(e).__name__}: {e}")  # for the next run, from the same marks
+        with contextlib.suppress(*FAILED): summarize.index_all()  # what was summarized before it, searchable
     if dry_run:
         return
     from engram import docreg  # what calls no model goes on, so the index stays current

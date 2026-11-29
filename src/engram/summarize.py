@@ -823,9 +823,12 @@ def summarize_session(pl: dict, vocab: set[str]) -> dict:
     if g.get("context") != ctx or "summary" not in g:
         second, pick = None, g["first"]
         if SECOND_PASS and g["first"]["summary"] is not None:
-            second = _ask(_refine_prompt(domain, text, vocab, place, near), SEGMENT_MODEL, lines, text, vocab, False,
-                          claims_cap(text), reach=all_lines)
-            if not second["flagged"] or g["first"]["flagged"]:
+            try:
+                second = _ask(_refine_prompt(domain, text, vocab, place, near), SEGMENT_MODEL, lines, text, vocab, False,
+                              claims_cap(text), reach=all_lines)
+            except llm.Unreadable:  # the first reading stands, as when the second fails its checks
+                second = {"summary": None, "lint": ["the reply is not JSON"], "flagged": True, "tries": 2}
+            if second["summary"] is not None and (not second["flagged"] or g["first"]["flagged"]):
                 pick = second
         g.update({"summary": pick["summary"], "lint": pick["lint"], "flagged": pick["flagged"], "context": ctx,
                   "pass": "second" if pick is second else "first",

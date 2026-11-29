@@ -22,11 +22,11 @@ if mode == "ok":
 elif mode == "is_error":
     print(json.dumps({{"is_error": True, "result": "something went wrong", "total_cost_usd": 0.01}}))
 elif mode == "limit":
-    print(json.dumps({{"is_error": True, "result": "You've hit your usage limit"}})); sys.exit(1)
+    print(json.dumps({{"is_error": True, "result": "You've hit your usage limit", "total_cost_usd": 0}})); sys.exit(1)
 elif mode == "status":
-    print(json.dumps({{"is_error": True, "result": "API Error", "api_error_status": 429}})); sys.exit(1)
+    print(json.dumps({{"is_error": True, "result": "API Error", "api_error_status": 429, "total_cost_usd": 0}})); sys.exit(1)
 elif mode == "login":
-    print(json.dumps({{"is_error": True, "result": "Not logged in · Please run /login"}})); sys.exit(1)
+    print(json.dumps({{"is_error": True, "result": "Not logged in · Please run /login", "total_cost_usd": 0}})); sys.exit(1)
 elif mode == "empty":
     sys.stderr.write("boom\\n"); sys.exit(2)
 elif mode == "nonjson":
@@ -65,7 +65,7 @@ def test_a_failed_call_fails_as_its_kind_with_what_it_said_and_its_row(fake, mod
         llm.ask("p", "s", model="m", effort="low")
     [row] = llm.calls()
     assert (row["job"], row["area"], row["stage"], row["ok"]) == ("hourly", "notes", "file", 0)
-    assert row["usd"] == (0.01 if mode == "is_error" else 0.0)  # what it reported, even failing
+    assert row["usd"] == {"is_error": 0.01, "empty": llm.CAP, "nonjson": llm.CAP}.get(mode, 0)  # as reported, else its cap
     assert issubclass(kind, llm.Outage) == (mode in ("limit", "status", "login"))  # these stop a run for every area
 
 
@@ -75,7 +75,7 @@ def test_a_call_past_its_timeout_times_out_and_writes_its_row(fake):
     with pytest.raises(llm.TimedOut):
         llm.ask("p", model="m", effort="low", timeout=2)
     assert time.time() - began < 20
-    assert [r["ok"] for r in llm.calls()] == [0]
+    assert [(r["ok"], r["usd"]) for r in llm.calls()] == [(0, llm.CAP)]  # its cost unknown: counted at its cap
 
 
 def test_every_answered_call_writes_its_row_with_what_the_cli_reported(fake):
@@ -92,6 +92,7 @@ def test_every_answered_call_writes_its_row_with_what_the_cli_reported(fake):
     assert run["run"] != other["run"] and llm.spent(job="hourly") == 1.0
 
 
+@pytest.mark.fast
 def test_a_reply_is_its_first_json_object_and_one_with_none_is_unreadable():
     assert llm.parse('Here: {"a": {"b": 1}} and later {"c": 2}') == {"a": {"b": 1}}
     for reply in ("nothing to file", '{"a": ', "{not json} then {}"):
@@ -101,7 +102,7 @@ def test_a_reply_is_its_first_json_object_and_one_with_none_is_unreadable():
 
 RECSUM_ASK = recsum._ask  # the real one: conftest swaps it out so no other test calls a model
 BASE = ["-p", "--model", "claude-opus-5-5", "--effort", "{effort}", "--output-format", "json", "--setting-sources", "project",
-        "--strict-mcp-config", "--no-session-persistence", "--tools", ""]
+        "--strict-mcp-config", "--no-session-persistence", "--max-budget-usd", "5.00", "--tools", ""]
 SITES = [  # each call site, the system prompt and effort it sends, and what it returns for the fake's reply
     (lambda: capture._ask("P"), "You file what a person said into their record, carefully and literally.", "low",
      (' Filed: {"facts": []}\n', 0.5)),

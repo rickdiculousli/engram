@@ -20,6 +20,7 @@ from engram.paths import data_path
 
 SYSTEM = "You turn records into strict JSON. Reply with JSON only."
 TIMEOUT = 600  # seconds: the longest call measured, a session's read, took under 6 (docs/technical.md, "Model calls")
+CAP = 5.0  # dollars one call may spend (`--max-budget-usd`), and what one that ends with no cost reported is counted at
 
 
 class Failure(RuntimeError):
@@ -176,11 +177,12 @@ def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd:
     try:
         with tempfile.TemporaryDirectory(prefix="engram-llm-") as tmp:
             code, out, err = _spawn(cmd, stdin, cwd or tmp, claude_env.clean() if env is None else env, timeout)
-    except (TimedOut, OSError) as e:
+    except OSError as e:  # it never started: nothing spent
         record(None, model=model, ok=False, began=began)
-        if isinstance(e, TimedOut):
-            raise
         raise Failed(f"didn't start: {e}") from None
+    except BaseException:  # timed out or interrupted, its cost unknown: counted at its cap
+        record(None, model=model, ok=False, began=began, unknown=CAP)
+        raise
     if stream:
         for line in out.splitlines():
             with contextlib.suppress(json.JSONDecodeError):
@@ -199,7 +201,7 @@ def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd:
         said = str(result.get("result") or result.get("subtype") or f"exit {code}")[:300]
         failure = _kind(said, result.get("api_error_status"))(said)
     usd = record(result, model=model or next(iter((result or {}).get("modelUsage") or {}), ""), ok=failure is None,
-                 began=began)
+                 began=began, unknown=CAP)
     if failure:
         raise failure
     return result.get("result") or "", usd, events
@@ -209,7 +211,7 @@ def ask(prompt: str, system: str | None = None, *, model: str, effort: str, time
     """One call from a fresh empty folder, with no tools and the caller's environment less a session's own: the reply's
     text and its dollars. A system prompt that is given is passed, even an empty one."""
     cmd = ["claude", "-p", "--model", model, "--effort", effort, "--output-format", "json", "--setting-sources", "project",
-           "--strict-mcp-config", "--no-session-persistence", "--tools", ""]
+           "--strict-mcp-config", "--no-session-persistence", "--max-budget-usd", f"{CAP:.2f}", "--tools", ""]
     if system is not None:
         cmd += ["--system-prompt", system]
     text, usd, _ = _call(cmd, prompt, model=model, timeout=timeout)
@@ -221,7 +223,8 @@ def agent(prompt: str, *, tools: list[str], model: str | None, effort: str, env:
     """A question set's run: Claude with these tools, in `cwd` (a fresh empty folder by default); its reply, and every
     event of its stream (the tools it used, the context each turn read)."""
     cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--setting-sources", "project",
-           "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk", "--effort", effort]
+           "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk", "--effort", effort,
+           "--max-budget-usd", f"{CAP:.2f}"]
     cmd += ["--allowedTools", *tools] if tools else []
     cmd += ["--model", model] if model else []
     text, _, events = _call(cmd, None, model=model or "", timeout=timeout, cwd=str(cwd) if cwd else None, env=env,

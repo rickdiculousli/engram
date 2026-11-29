@@ -1272,6 +1272,45 @@ def test_a_usage_limit_stops_the_run_for_every_area_and_the_next_starts_from_the
     assert out["error"] is None and len(calls) == (2 if at == "filing" else 1)  # the next run picks up where it stopped
 
 
+@pytest.mark.fast
+def test_a_data_folder_from_before_the_spend_ledger_opens_with_its_runs_and_no_cost_column(env):
+    import sqlite3
+    from engram.paths import data_path
+    with contextlib.closing(sqlite3.connect(data_path("capture.sqlite"))) as c, c:
+        c.execute("CREATE TABLE run (at TEXT, ok INTEGER, sessions INTEGER, filed INTEGER, dropped INTEGER, usd REAL, error TEXT)")
+        c.execute("INSERT INTO run VALUES ('2026-11-01T10:00:00-07:00', 1, 2, 1, 0, 0.5, NULL)")
+    with contextlib.closing(capture.db()) as c:
+        assert [r[1] for r in c.execute("PRAGMA table_info(run)")] == ["at", "ok", "sessions", "filed", "dropped", "error", "run"]
+        assert c.execute("SELECT at, sessions, run FROM run").fetchall() == [("2026-11-01T10:00:00-07:00", 2, None)]
+
+
+def test_a_data_folder_from_before_the_spend_ledger_opens_at_once_from_many_processes(tmp_path):
+    import sqlite3
+    import sys
+    import time
+    opens = "import sys, time\nfrom engram import capture\ntime.sleep(float(sys.argv[1]) - time.time())\ncapture.db().close()\n"
+    for n in range(2):
+        data = tmp_path / f"d{n}"
+        data.mkdir()
+        with contextlib.closing(sqlite3.connect(data / "capture.sqlite")) as c, c:
+            c.execute("CREATE TABLE run (at TEXT, ok INTEGER, sessions INTEGER, filed INTEGER, dropped INTEGER, usd REAL, error TEXT)")
+        env = {**os.environ, "ENGRAM_DATA": str(data)}
+        at = str(time.time() + 3)  # all five open it in the same instant
+        ps = [subprocess.Popen([sys.executable, "-c", opens, at], env=env, stderr=subprocess.PIPE, text=True) for _ in range(5)]
+        assert [(p.wait(), p.stderr.read()[-200:]) for p in ps] == [(0, "")] * 5  # one changes it, the rest see it done
+
+
+def test_a_run_longer_than_three_hours_isnt_read_as_a_stalled_job(world, monkeypatch):
+    clock = [LATER]
+    monkeypatch.setattr(capture, "_now", lambda: clock[0])
+
+    def slow(prompt):  # the session's filing takes four hours
+        clock[0] = LATER + timedelta(hours=4)
+        return json.dumps({"facts": []}), 0.01
+    assert hourly.run(ask=slow, summaries=False, now=LATER)["sessions"] == 1
+    assert not any("hasn't run since" in line for line in hourly.problems("medical"))
+
+
 def test_a_summaries_run_that_stops_is_the_runs_error(world, monkeypatch):
     monkeypatch.setattr(hourly.summarize, "run", lambda d: {"summarized": 0, "stopped": "out of quota"})
     out = hourly.run(ask=fake([], []), now=LATER)

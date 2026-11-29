@@ -14,7 +14,7 @@ DAILY_PROBLEM = "FAILED"
 
 
 def report() -> list[Line]:
-    from engram import daily, refine, vaultpages
+    from engram import daily, refine
     out: list[Line] = []
     say = lambda text, problem=False: out.append((text, bool(problem)))
     domains, broken = config.load(), set()
@@ -80,17 +80,11 @@ def report() -> list[Line]:
             why = vault.load_map(d)[1]
             say(f"{d}: a vault, read by " + (f"the default rule; its reading map isn't used: {' '.join(why.split())}" if why
                                              else "its reading map" if vault_map(d).exists() else "the default rule"), why)
-            if dom.summaries:  # its sessions remembered, and shown where it says
-                r = vaultpages.last_runs().get(d)
-                say(f"{d}: its sessions are summarized; last hourly run " + (
-                    "never" if not r else f"{r['at']} " + ("ok" if r["ok"] else f"failed: {r['error']}")
-                    + (f"; its pages aren't written: {r['refused']}" if r["refused"] else
-                       f"; {r['pages']} pages in {dom.show_in}" if dom.show_in else "")
-                    + (f"; left alone, not at their own name: {', '.join(r['others'][:5])}" if r["others"] else "")),
-                    r and (not r["ok"] or r["refused"]))
         elif dom.repo and d not in broken:  # the general pile has no record repo, so no rewiring
             drift = rewire.drift(dom.repo)
             say(f"{d}: rewiring " + ("; ".join(drift) or "current, no drift"), drift)
+        for lines in plugin.each("area_health") if d not in broken else []:
+            out.extend(lines(d, dom))
     say("capture:")
     out += [("  " + text, problem) for text, problem in setup.checked()]
     for s in strays(list(domains)):

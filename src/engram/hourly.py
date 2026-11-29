@@ -10,7 +10,7 @@ true`, which files nothing; raw transcripts are never indexed), each area's apar
 changes whose re-check never ran, syncs each repo's document ids, repairs each repo's settings and hook and the check
 in the owner's own settings (never a job's file, which a Mac's reload would stop mid-run: the session start and the release do that), retries a failed push, and
 re-reads every domain's record into its index, what's built by searching it included (`ingest.record`), so no question
-waits for that; then writes the session pages of each vault that asks for them (`vaultpages`).
+waits for that, each read followed by the plugins' steps for it (`read`, engram.plugin).
 
 The install's health: the SessionStart hook (a set-up repo's own, and in every other folder the one in the owner's
 settings, `anywhere_start`) checks the install and repairs it, the box's jobs included (it's the only thing that
@@ -29,10 +29,10 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import capture, config, daily, ingest, jobs, llm, narrow, notes, pack, parking, plugin, recsum, refine, relink, review, setup, store, summarize, vaultpages
+from engram import capture, config, daily, ingest, jobs, llm, narrow, notes, pack, parking, plugin, recsum, refine, relink, review, setup, store, summarize
 from engram import now as now_mod
 from engram.paths import data_path
-from engram.sources import sessions, vault
+from engram.sources import sessions
 
 IDLE = timedelta(hours=1)  # a session is filed once its last message is this old
 # The job runs hourly: three runs in a row that failed is a failing job, and three hours up with none a dead one. Why
@@ -191,8 +191,8 @@ def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
         if dom.repo and dom.repo.exists():  # (`engram health`, every search header), never this run's
             with contextlib.suppress(*FAILED):
                 read = ingest.record(d)
-        if dom.summaries and vault.is_vault(dom.repo):  # a vault's pages, from what was just read
-            vaultpages.run(d, ok=d in summed and bool(read) and " failed" not in read)
+        for step in plugin.each("read"):
+            step(d, dom, d in summed and bool(read) and " failed" not in read)
 
 
 def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, summaries: bool, now: datetime | None):

@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from conftest import git, make_repo, health
-from engram import cli, config, hourly, ingest, search, setup, summarize, timeline, vaultpages
+from engram import cli, config, hourly, ingest, search, setup, summarize, timeline
+from engram.plugins.vault_pages import vaultpages
 from engram.index import open_index
 from engram.paths import index_path
 from engram.sources import sessions, vault

@@ -50,7 +50,7 @@ def unasked(d) -> bool:
 
 
 def is_page(text: str) -> bool:
-    """One of engram's session pages (engram.vaultpages), or a copy of one: never read as a note, wherever it sits. Only
+    """One of engram's session pages (the vault pages plugin), or a copy of one: never read as a note, wherever it sits. Only
     frontmatter naming `engram` is parsed."""
     head = text[:text.find("\n---", 3)] if text.startswith("---") else ""
     return "engram" in head.lower() and str(_note(text)[0].get("engram", "")).strip().lower() == "session"

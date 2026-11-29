@@ -182,6 +182,8 @@ An area's words and a few small functions live in its own record repo, under `.e
 What only some areas use is a plugin, for the owner's call that core holds only what every area uses (`plugin.py`). A plugin is a package under `src/engram/plugins/`, found there, whose `PLUGIN` names the calls a pack may word for it, beside core's (`pack.PROMPTS`), and a function for each hook it serves (`plugin.HOOKS`): its commands and `engram theory` actions, its steps of the hourly run, its timed jobs, its parts of health and of the session-start line, and the few points where core asks what one adds (a gone session's copy, after a release, after a weekly pass, a staged commit). Core names no plugin's module; it asks `plugin.each(<hook>)` for the loaded ones'. A plugin turns nothing on: each does its work only where engram's config or a record's `engram.toml` asks for it, as before it was one, so no box needs a line for one. Why one table of hooks: a plugin is code moved out of core, and each hook is the call core made to it before, so nothing new runs.
 - **One that doesn't load** is left out and said in one line, in `engram health` and at every session start, in any folder (`plugin.problems`, part of `hourly.failing`). Why: what it does stops, and a plugin's absence would otherwise show only as work missing.
 - **Tests:** core's run with no plugin loaded (`tests/conftest.py`'s `plugins`); a plugin's are under `tests/plugins/<name>/` and run with every one loaded.
+- **The plugins**, each in `src/engram/plugins/<name>/`:
+  - `vault_pages`: a vault's session pages ([summaries](summaries.md#a-vaults-sessions)), the hourly run's step after it reads a vault whose summaries are on, and their line in health.
 
 ## Notes
 

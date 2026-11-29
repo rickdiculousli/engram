@@ -15,8 +15,8 @@ Setup installs three pieces, each idempotent and each repairable on its own:
 session-start check run in every folder (`install_user`), so what still fails reaches whichever session opens next.
 
 What setup found before it changed anything is kept in the data folder, so teardown restores it exactly. Every session
-start checks the pieces and the box's jobs and re-installs a missing or stale one, and every hourly run the repos'
-pieces alone; each repair is recorded."""
+start, in any folder, checks the pieces, the box's jobs and the owner's check and re-installs a missing or stale one,
+and every hourly run all but the jobs; each repair of a repo's piece or a job is recorded."""
 import contextlib
 import errno
 import fcntl

@@ -359,7 +359,8 @@ def record_state(root: Path) -> list[str]:
 
 def failing() -> list[str]:
     """What still fails in this box's background jobs once self-repair has had its go, for every area: a piece of any
-    set-up repo, or one of the box's timed jobs, that a repair (made here first) couldn't put back; a set-up repo's
+    set-up repo, one of the box's timed jobs, or the check in the owner's own settings, that a repair (made here first)
+    couldn't put back; a set-up repo's
     engram.toml, in a folder still there, that can't be used, or its pack that doesn't load, either of which leaves its area's hourly work undone
     (with no run error, for a pack); the hourly job's last FAILS runs since its file was last written all failed, with
     what of the last one's error no part before says (a push that keeps failing is one), and unsaid when they say all

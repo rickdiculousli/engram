@@ -116,6 +116,20 @@ def test_a_session_set_aside_on_its_first_read_is_read_again_after_engram_captur
     assert len(llm.calls(stage="file")) == 3  # the owner asked for it: read again at the same size
 
 
+def test_a_hold_between_two_failed_reads_keeps_the_count_so_the_second_sets_the_session_aside(graph, model, monkeypatch):
+    model(lambda prompt, system: json.dumps({"facts": [], "theory": []}))
+    page = graph["repo"] / "theory/node-A.md"
+    good = page.read_text()
+    monkeypatch.setattr(capture, "turn_before", lambda *a, **k: 1 / 0)  # the filer breaks after its call
+    runs(1, summaries=False)
+    page.write_text(good.replace("short: stiffness", "short: [stiffness"))  # the filer holds it: no try made
+    held = runs(1, summaries=False)[0]
+    assert "doesn't read" in held["dropped"][0]["why"] and len(llm.calls(stage="file")) == 1
+    page.write_text(good)
+    out = runs(2, summaries=False)
+    assert len(llm.calls(stage="file")) == 2 and "set aside" in out[0]["error"] and out[1]["error"] is None
+
+
 def test_a_failure_before_any_paid_call_never_sets_a_session_aside(world, model, monkeypatch):
     model(lambda prompt, system: json.dumps({"facts": []}))
     monkeypatch.setattr(capture, "record_context", lambda *a, **k: 1 / 0)  # before the filer's call

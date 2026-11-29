@@ -269,7 +269,8 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
             if not dry_run:  # one gone from this box can't grow: marked at the size this box last saw, as `due` read it
                 *at, n = r["mark"]  # (a refused note's 0 kept)
                 capture.mark(*at, n if p.exists() else n and size)
-                parking.clear(capture.FILING, [p.stem])
+                if r["mark"][3] or sum(spent) > 0:  # a try that went through; a hold made none, so its count stands
+                    parking.clear(capture.FILING, [p.stem])
         out["sessions"] += 1
         out["filed"] += r["filed"]
         out["dropped"] += r["dropped"]

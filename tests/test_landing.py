@@ -360,9 +360,10 @@ def test_apply_has_one_route_the_reviewed_build_and_the_weeks_pass_still_builds_
 
 FAKE_GH = r'''#!{python}
 """A stand-in `gh` for one GitHub repo, kept in the bare repo FAKE_GH_REMOTE, as GitHub behaves: a pull request opens on a
-pushed branch and follows its head; one whose head commit reaches the base, by a push or a merge, reads merged, and one
-whose branch is deleted unmerged reads closed; a rebase merge replays the head's change onto the base as it is then, under
-a new id. FAKE_GH_CUT=create stops whoever called it once the pull request is open."""
+pushed branch and follows its head; one whose head commit reaches the base, by a push or a merge, reads merged (with
+FAKE_GH_LAG=<n>, only n calls after the first that sees it there, as GitHub marks it a while after), and one whose branch
+is deleted unmerged reads closed; a rebase merge replays the head's change onto the base as it is then, under a new id.
+FAKE_GH_CUT=create stops whoever called it once the pull request is open."""
 import json, os, signal, subprocess, sys, tempfile
 remote, log = os.environ["FAKE_GH_REMOTE"], os.environ["FAKE_GH_LOG"]
 state = os.path.join(remote, "prs.json")
@@ -378,7 +379,9 @@ for p in prs:
     if p["state"] == "OPEN":
         p["headRefOid"] = tip(p["head"]) or p["headRefOid"]
         if run("merge-base", "--is-ancestor", p["headRefOid"], tip(p["base"])).returncode == 0:
-            p.update(state="MERGED", mergeCommit={{"oid": p["headRefOid"]}})
+            p["lag"] = p.get("lag", int(os.environ.get("FAKE_GH_LAG", "0"))) - 1
+            if p["lag"] < 0:
+                p.update(state="MERGED", mergeCommit={{"oid": p["headRefOid"]}})
         elif not tip(p["head"]):
             p["state"] = "CLOSED"
 pr = lambda: next(p for p in prs if p["url"] == a[2])
@@ -508,6 +511,17 @@ def test_a_pass_lands_beside_unpushed_commits_only_on_a_checkout_ahead_and_the_o
     git(repo, "push", "-q", "origin", "main")
     assert reviewed in git(remote, "rev-list", "main").split()  # the very commit reviewed, under its id
     assert refine._unfinished(repo, [], head) == [] and len(refine._landed(repo)) == 1
+
+
+def test_a_branch_left_on_github_while_its_pull_request_read_open_goes_with_a_later_landing(hosted, monkeypatch):
+    repo, remote = hosted["repo"], hosted["remote"]
+    monkeypatch.setenv("FAKE_GH_LAG", "1")  # GitHub marks a pull request merged a while after the push that merges it
+    assert landing.review(w := change(repo), runner=reviewer(PASS)[0])[0] and "pull/1" in landing.land(w)
+    assert git(remote, "branch", "--list", "refinement/*").split() == [HEAD]  # still open: deleting it would close it
+    assert landing.review(w := change(repo, "more", {"c.txt": "c\n"}), runner=reviewer(PASS)[0])[0]
+    assert "pull/2" in landing.land(w)
+    assert HEAD not in git(remote, "branch", "--list", "refinement/*")
+    assert [p["url"] for p in hosted["prs"]("merged")] == ["https://github.com/someone/notes/pull/1"]
 
 
 def a_tested_change(repo, monkeypatch, then="exit 0"):

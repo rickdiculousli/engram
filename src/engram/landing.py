@@ -288,6 +288,17 @@ def _merged(ch: dict, slug: str) -> tuple[str, str] | None:
                  if p.get("headRefOid") == ch["commit"] and (p.get("mergeCommit") or {}).get("oid")), None)
 
 
+def _tidy(repo: Path, slug: str) -> None:
+    """Each `refinement/` branch a landing here left on GitHub, deleted once a pull request with the very commit it holds
+    reads merged: GitHub marks one merged a while after the push that lands it, and deleting it while it still reads open
+    would close it unmerged."""
+    landed = {r["branch"] for r in refine.reviews() if r["repo"] == str(repo) and "landed" in r}
+    for sha, ref in (l.split("\t") for l in _git(repo, "ls-remote", "--heads", "origin", "refinement/*").splitlines()):
+        if (b := ref.removeprefix("refs/heads/")) in landed and sha in {p.get("headRefOid") for p in json.loads(_gh(
+                "pr", "list", "-R", slug, "--head", b, "--state", "merged", "--json", "headRefOid") or "[]")}:
+            subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "--delete", b], capture_output=True)
+
+
 def _catch_up(repo: Path, target: str) -> str:
     """The checkout brought to what landed, only when it has the default branch open, and never over the owner's edits
     or commits: a merge that can't fast-forward is refused whole."""
@@ -339,17 +350,16 @@ def land(worktree: Path) -> str:
 
 
 def _finish(ch: dict, landed: str, url: str, slug: str | None) -> str:
-    """A landing the default branch has, logged as reviewed, then cleared: the worktree and branch, and on GitHub the
-    branch there once its pull request reads merged (deleting it while still open would close it unmerged; one left
-    there is clutter, never work), or, for a landing in the checkout, at once, with any pull request it has open there
-    closed. The checkout then catches up where it can."""
+    """A landing the default branch has, logged as reviewed, then cleared: the worktree and branch, and on GitHub each
+    branch a landing left there whose pull request reads merged, and, for a landing in the checkout, its own at once,
+    with any pull request it has open there closed. The checkout then catches up where it can."""
     repo, branch, target = ch["repo"], ch["branch"], ch["target"]
     _record({"repo": str(repo), "branch": branch, "landed": [landed]})
     with contextlib.suppress(SystemExit):
         if slug and not ch["push"]:  # landed in the checkout: merging one on GitHub would land it again
             _withdraw(repo, slug, branch)
-        elif slug and not _open(slug, branch):
-            subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "--delete", branch], capture_output=True)
+        if slug:
+            _tidy(repo, slug)
     _git(repo, "worktree", "remove", "--force", str(ch["worktree"]))
     _git(repo, "branch", "-D", branch)
     if not ch["remote"]:

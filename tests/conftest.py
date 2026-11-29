@@ -73,6 +73,13 @@ def box_config(tmp_path, tmp_path_factory, monkeypatch):
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: tmp_path / "box-data")  # never this box's real install
 
 
+@pytest.fixture(autouse=True)
+def plugins(request, monkeypatch):
+    """Core's tests run with no plugin found, so none is imported; a plugin's own, under tests/plugins/, with every one."""
+    if not request.path.is_relative_to(Path(__file__).parent / "plugins"):
+        monkeypatch.setattr("engram.plugin._found", lambda: ((), ()))
+
+
 def health(main) -> int:
     """`engram health` run through `main`, and its exit code: 1 while any of its lines is a problem."""
     try:

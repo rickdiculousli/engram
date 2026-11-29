@@ -29,7 +29,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import capture, config, daily, ingest, jobs, llm, narrow, notes, pack, parking, recsum, refine, relink, review, setup, store, summarize, vaultpages
+from engram import capture, config, daily, ingest, jobs, llm, narrow, notes, pack, parking, plugin, recsum, refine, relink, review, setup, store, summarize, vaultpages
 from engram import now as now_mod
 from engram.paths import data_path
 from engram.sources import sessions, vault
@@ -369,7 +369,7 @@ def failing() -> list[str]:
     (with no run error, for a pack); the hourly job's last FAILS runs since its file was last written all failed, with
     what of the last one's error no part before says (a push that keeps failing is one), and unsaid when they say all
     of it; the hourly job with no run at all for STALE since its file was written or the box last came up, and none
-    going; and the daily copy's own (`daily.stalled`). Empty when all is well."""
+    going; the daily copy's own (`daily.stalled`); and a plugin that didn't load. Empty when all is well."""
     with contextlib.closing(capture.db()) as c:
         repos = [(d, Path(r)) for d, r in c.execute("SELECT domain, root FROM repo ORDER BY domain")]
         runs = c.execute("SELECT at, ok, error FROM run ORDER BY rowid DESC LIMIT ?", (FAILS,)).fetchall()
@@ -401,7 +401,7 @@ def failing() -> list[str]:
             out.append(f"the hourly job hasn't run since {max([written, *(r[0] for r in ended[:1])]):%Y-%m-%d %H:%M}")
     if copy := daily.stalled():
         out.append(f"the daily copy {copy}")
-    return out
+    return out + plugin.problems()
 
 
 def needs_fixing(bad: list[str]) -> str:

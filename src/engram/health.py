@@ -3,7 +3,7 @@ only, each line marked when it's a problem. `--problems` shows those alone, each
 problem makes the command exit 1."""
 import contextlib
 
-from engram import config, notes, pack, rewire, setup, summarize
+from engram import config, notes, pack, plugin, rewire, setup, summarize
 from engram.index import open_index
 from engram.paths import index_path, strays, vault_map
 from engram.sources import sessions, vault
@@ -26,6 +26,8 @@ def report() -> list[Line]:
             broken.add(d)
     if why := config.get().jobs.paused:
         say(f"The hourly job and the weekly pass are paused: {why}. The daily copy and search keep running.")
+    for line in plugin.problems():
+        say(line, True)
     if line := daily.status():
         say(line, DAILY_PROBLEM in line)
     if line := daily.heard_status():  # the other box's word: a problem while it names a failure

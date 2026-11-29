@@ -30,12 +30,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from engram import config, store
+from engram import config, plugin, store
 from engram.index import Doc  # a pack's reader gives the index's own records
 from engram.paths import DIR, HOOKS, PAGE, RECORD_TOML, SPECS, data_path, record_toml
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
-# every model call a pack may word, by the name core reads it under: a pack naming any other is refused at load
+# every model call a pack may word, by the name core reads it under, beside the loaded plugins' (`plugin.prompts`):
+# a pack naming any other is refused at load
 PROMPTS = frozenset({"compile", "compile_post", "compile_spark", "correct_confirm", "file", "health", "narrow",
                      "narrow_confirm", "note", "record", "recsum_system", "regroup", "relink", "relink_system", "renew",
                      "stated", "structure", "suggest", "sweep", "sweep_confirm", "theory", "verify"})
@@ -189,7 +190,7 @@ def load_dir(name: str, path: Path) -> Pack:
     s = config.parse(Settings, path / SETTINGS)
     prompts = {f.stem: f.read_bytes().decode() for f in sorted((path / WORDS).glob("*.txt"))}
     rules = (s.summary_rules, *(prompts.pop(k) for k in SUMMARY)) if s.summary_rules else None
-    if unread := sorted(set(prompts) - PROMPTS):
+    if unread := sorted(set(prompts) - PROMPTS - plugin.prompts()):
         raise ImportError(f"the pack has words for calls engram never makes: {', '.join(unread)}")
     fns = {}
     if s.read or s.health:

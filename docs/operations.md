@@ -79,7 +79,7 @@ How the pass behaves is each repo's rules section of `.engram/README.md` and `sk
 
 `engram health` reports, from local state only:
 - each source's last success, row count and last error
-- a pack that didn't load, and why (the session-start hook shows it too)
+- a plugin that didn't load, and why, and a pack that didn't load, and why (the session-start hook shows both too)
 - a note whose front matter reads but that no session takes as its own (no id, or its chat or start edited), whose chat waits for it
 - each domain's rewiring drift, or that it's current; for a vault whose summaries are on, its last hourly run, its pages and any page left alone
 - re-ingests caused by changed file prefixes

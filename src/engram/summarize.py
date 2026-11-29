@@ -720,12 +720,14 @@ class Unreachable(OSError):
     """The second box didn't answer, so its copy of a session can't be read until it does."""
 
 
-_FETCHED = contextvars.ContextVar("engram_fetched", default=None)  # inside `once`: what the mirror gave, by path
+_FETCHED = contextvars.ContextVar("engram_fetched", default=None)  # inside `once`: what the mirror gave, by path, and
+# under "down" why the second box didn't answer
 
 
 @contextlib.contextmanager
 def once():
-    """Inside, a session is fetched from the mirror at most once: a run reads it to file, renew and summarize it."""
+    """Inside, a session is fetched from the mirror at most once, and held only until its summary's plan, the run's last
+    read of it: a run reads a due one to file, renew and summarize it. A second box that didn't answer isn't asked again."""
     token = _FETCHED.set({})
     try:
         yield
@@ -733,28 +735,41 @@ def once():
         _FETCHED.reset(token)
 
 
-def load_session(path: Path) -> sessions.Session | None:
+def _fetch(host: str, rel: Path) -> bytes | None:
+    """The second box's mirror copy of a session; None when it answered that it has none."""
+    try:
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"cat '{daily.SESSIONS}{rel}'"], capture_output=True,
+                           timeout=300)
+    except subprocess.TimeoutExpired:
+        raise Unreachable(f"the second box ({host}) didn't answer in 300 seconds") from None
+    if r.returncode == 255:  # ssh's own failure; any other is the remote `cat`'s
+        raise Unreachable(f"the second box ({host}) didn't answer: {r.stderr.decode(errors='replace').strip()[:200]}")
+    return None if r.returncode else r.stdout
+
+
+def load_session(path: Path, last: bool = False) -> sessions.Session | None:
     """The session file, or the daily copy's mirror of one Claude Code has since cleaned up from this box, fetched from
-    the second box; None when there's no second box. NoCopy when the box has none, Unreachable when it didn't answer."""
+    the second box; None when there's no second box. NoCopy when the box has none, Unreachable when it didn't answer.
+    `last`: the run's last read of it (`once`)."""
     root = sessions.ROOT if sessions.ROOT in path.parents else path.parent.parent
     if path.exists():
         return sessions.parse(path, root)
     if not (host := daily.box()):
         return None
-    rel, fetched = path.relative_to(root), _FETCHED.get()
-    if fetched is None or path not in fetched:
-        try:
-            r = subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"cat '{daily.SESSIONS}{rel}'"], capture_output=True,
-                               timeout=300)
-        except subprocess.TimeoutExpired:
-            raise Unreachable(f"the second box ({host}) didn't answer in 300 seconds") from None
-        if r.returncode == 255:  # ssh's own failure; any other is the remote `cat`'s
-            raise Unreachable(f"the second box ({host}) didn't answer: {r.stderr.decode(errors='replace').strip()[:200]}")
-        got = None if r.returncode else r.stdout
-        if fetched is not None:
-            fetched[path] = got
+    rel, run = path.relative_to(root), _FETCHED.get()
+    if run is not None and "down" in run:
+        raise Unreachable(run["down"])
+    if run is not None and path in run:
+        got = run.pop(path) if last else run[path]
     else:
-        got = fetched[path]
+        try:
+            got = _fetch(host, rel)
+        except Unreachable as e:
+            if run is not None:
+                run["down"] = str(e)
+            raise
+        if run is not None and not last:
+            run[path] = got
     if got is None:
         raise NoCopy(f"{path.name} is gone from this box, and the second box has no copy of it")
     with tempfile.TemporaryDirectory() as tmp:
@@ -804,7 +819,7 @@ def plan(path: Path, domain: str) -> dict | None:
     """What summarizing a session would take, and whether its stored summary is current. None when the session can't
     be read, NoCopy when the second box has no copy of it; `empty` when it has no turn of the owner's."""
     try:
-        if (s := load_session(path)) is None:
+        if (s := load_session(path, last=True)) is None:
             return None
     except Unreachable:  # read the next run
         return None

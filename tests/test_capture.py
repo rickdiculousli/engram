@@ -233,6 +233,30 @@ def test_old_sessions_the_second_box_lacks_are_fetched_once_and_never_shown_as_s
     assert "set aside after failing twice: 1 (filing s1: ValueError: a check that breaks)" in "\n".join(setup.status())
 
 
+def test_a_run_holds_a_fetched_session_only_while_a_later_step_reads_it(world, second_box, monkeypatch):
+    run([], dry_run=True)
+    gone_before_setup(world, ["old0", "old1"])
+    for stem in ("s1", "old0", "old1"):  # the daily copy has them all
+        copy = second_box / world["path"].with_name(f"{stem}.jsonl").relative_to(world["path"].parents[1])
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(world["path"].read_bytes())
+    world["path"].unlink()
+    held = []
+    monkeypatch.setattr(summarize, "summarize_session", lambda pl, vocab: held.append(len(summarize._FETCHED.get())) or
+                        {"flagged": []})
+    assert hourly.run(ask=fake([], []), now=LATER)["sessions"] == 1
+    assert held == [0, 0, 0] and fetched(world) == 3  # s1 filed and summarized from one fetch; none kept past its summary
+
+
+def test_a_second_box_that_doesnt_answer_is_tried_once_a_run(world, second_box, monkeypatch):
+    run([], dry_run=True)
+    gone_before_setup(world, ["old0"])
+    world["path"].unlink()
+    monkeypatch.setenv("SSH_DOWN", "1")
+    out = hourly.run(ask=fake([], []), now=LATER)
+    assert "s1: Unreachable: the second box (spare) didn't answer" in out["error"] and fetched(world) == 1
+
+
 def test_a_session_cleaned_up_while_the_second_box_doesnt_answer_fails_each_run_until_it_does(world, second_box, monkeypatch):
     run([], dry_run=True)
     copy = second_box / world["path"].relative_to(world["path"].parents[1])

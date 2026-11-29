@@ -50,10 +50,13 @@ def dated(domain: str, files: list[str]) -> dict[str, str | None]:
 def run(domain: str, root: Path, ask=None, dry_run: bool = False) -> dict:
     """Narrow what the documents under `[timeline] whole` the record gained since its mark (git) date, and return the
     counts (`COUNTS`), the cost, for a dry run each document's candidates, and an `error`: anything raised, a model's
-    error among them, stops the run with nothing written and the mark where it was, so the next run tries again."""
+    error among them, stops the run with nothing written and the mark where it was, so the next run tries again; an
+    outage is raised, as it stops the hourly run."""
     out = dict.fromkeys(COUNTS, 0) | {"usd": 0.0, "would_ask": [], "error": None}
     try:
         _pass(domain, root, ask or capture._ask, dry_run, out)
+    except llm.Outage:  # the whole run's to stop on
+        raise
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"
     return out

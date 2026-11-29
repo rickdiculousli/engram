@@ -218,12 +218,21 @@ def test_a_failed_call_stops_the_run(world, monkeypatch):
         os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
     sessions.ingest(world["doms"], root)
 
-    def limit(prompt, model):
-        raise llm.UsageLimit("You've hit your weekly limit")
+    calls = []
 
-    monkeypatch.setattr(summarize, "_claude", limit)
+    def failing(error):
+        def call(prompt, model):
+            calls.append(prompt)
+            raise error
+        return call
+
+    monkeypatch.setattr(summarize, "_claude", failing(llm.TimedOut("timed out after 600 seconds")))
     out = summarize.run(workers=1)
-    assert out["stopped"] == "UsageLimit: You've hit your weekly limit" and out["summarized"] == 0
+    assert out["stopped"] == "TimedOut: timed out after 600 seconds" and out["summarized"] == 0 and len(calls) == 1
+    monkeypatch.setattr(summarize, "_claude", failing(llm.UsageLimit("You've hit your weekly limit")))
+    with pytest.raises(llm.UsageLimit):  # an outage stops its caller too: the hourly run, for every area
+        summarize.run(workers=1)
+    assert len(calls) == 2
 
 
 def test_a_session_is_read_once_and_checked_once_and_an_old_summary_gets_its_days_with_no_call(world, monkeypatch):

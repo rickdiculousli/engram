@@ -794,7 +794,10 @@ def cmd_summarize(a):
     if a.estimate:
         print(json.dumps(summarize.estimate(a.domain), indent=1))
         return
-    out = summarize.run(a.domain, stems, a.limit, a.workers, a.sample, a.seed)
+    try:
+        out = summarize.run(a.domain, stems, a.limit, a.workers, a.sample, a.seed)
+    except llm.Outage as e:
+        sys.exit(f"engram: stopped, {type(e).__name__}: {e}. Run it again later to pick up the rest.")
     out["usd"] = llm.spent(run=llm.where()["run"])
     out["indexed"] = summarize.index_all()
     print(json.dumps(out))

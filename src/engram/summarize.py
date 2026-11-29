@@ -850,7 +850,8 @@ def summarize_session(pl: dict, vocab: set[str]) -> dict:
 def run(domain: str | None = None, stems: list[str] | None = None, limit: int | None = None, workers: int = 4,
         sample: int | None = None, seed: str = "") -> dict:
     """Summarize every session whose stored summary is missing or out of date. A failed call stops the run;
-    the sessions finished before it are kept, and the next run picks up the rest."""
+    the sessions finished before it are kept, and the next run picks up the rest. An outage, once the run has
+    stopped, is raised, for its caller to stop too."""
     vocab = vocabulary()
     doms = config.load()
     broken = {d for d in doms if pack.problem(d)}  # without its pack a domain's rules are missing: its sessions wait
@@ -859,6 +860,7 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
     if sample:
         todo = sorted(todo, key=lambda x: _sha(seed + x[0].stem))
     counts = {"summarized": 0, "current": 0, "flagged": 0, "stopped": None}
+    outage = []
     stop = threading.Event()
     lock = threading.Lock()
     picked = 0
@@ -889,6 +891,7 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
         except llm.Failure as e:
             stop.set()
             counts["stopped"] = f"{type(e).__name__}: {e}"
+            outage.extend([e] if isinstance(e, llm.Outage) else [])
             return
         with lock:
             counts["summarized"] += 1
@@ -896,6 +899,8 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
 
     with ThreadPoolExecutor(workers) as pool:
         list(pool.map(llm.carried(one), todo))
+    if outage:
+        raise outage[0]
     return counts
 
 

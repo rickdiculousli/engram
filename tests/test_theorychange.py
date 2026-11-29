@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from conftest import git, make_repo
-from engram import capture, relink, setup, store, theory, theorychange as tc
+from engram import capture, llm, relink, setup, store, theory, theorychange as tc
 from engram.paths import data_path
 
 TOML = """[domain]
@@ -122,6 +122,16 @@ def test_the_recheck_reads_every_record_files_checked_links_and_runs_once(rec):
 
 def said(text, ts="2026-10-18T20:00:00Z"):
     return json.dumps({"type": "user", "timestamp": ts, "cwd": "/x", "message": {"role": "user", "content": text}})
+
+
+def test_an_outage_in_the_recheck_queues_it_again_for_the_hourly_run_and_shows_no_failure(rec):
+    r = tc.apply(rec, INSERT, why="w")
+
+    def limit(prompt):
+        raise llm.UsageLimit("You've hit your usage limit")
+    with pytest.raises(llm.UsageLimit):
+        relink.run(r.change, ask=limit)
+    assert tc.notices(rec) == [] and r.change in relink.pending(older_than_minutes=0)
 
 
 @pytest.mark.fast

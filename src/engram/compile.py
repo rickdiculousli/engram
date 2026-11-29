@@ -409,6 +409,8 @@ def compile_item(domain: str, ref: str, ask=None) -> dict:
     def call(text):
         try:
             reply, usd = ask(text)
+        except llm.Outage:  # no item's fault: the run stops on it, and the item isn't counted failed
+            raise
         except llm.Failure as err:
             reply, usd, res["error"] = None, 0.0, str(err)
         res["usd"] += usd

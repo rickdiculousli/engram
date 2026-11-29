@@ -190,6 +190,11 @@ def run(change: str, ask=None, dry_run: bool = False, limit: int | None = None, 
     try:
         with llm.on(area=row[3] or ""):
             return _run(change, repo, s, ask, dry_run, limit, confirm)
+    except llm.Outage:  # no fault of the change's: queued again, the next hourly run reruns it
+        if not dry_run:
+            with theorychange.db() as c:
+                c.execute("UPDATE change SET state = 'queued' WHERE id = ?", (change,))
+        raise
     except Exception as e:
         if not dry_run:
             with theorychange.db() as c:

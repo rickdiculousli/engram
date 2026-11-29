@@ -32,7 +32,8 @@ from engram.sources import sessions, vault
 IDLE = timedelta(hours=1)  # a session is filed once its last message is this old
 STALE = timedelta(hours=3)  # the job runs hourly; three missed runs is a dead job
 # How one of the run's jobs fails: an error, or an exit, as a job written for the command line refuses (a pack with no
-# words for it). Either is that job's, recorded; the run goes on, and logs itself.
+# words for it). Either is that job's, recorded; the run goes on, and logs itself. An outage (`llm.Outage`: signed out,
+# or a usage limit) is the whole run's instead: no job after it calls a model, in any area, so no later mark moves.
 FAILED = (Exception, SystemExit)
 
 
@@ -101,10 +102,12 @@ def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime |
 
 def _step(out: dict, what: str, stage: str, call):
     """One of the run's jobs, its calls that stage's in the ledger: what it returns, or None when it raised or exited,
-    which is recorded as `what`'s error, and the run goes on."""
+    which is recorded as `what`'s error, and the run goes on; an outage goes up, to stop the run."""
     try:
         with llm.on(stage=stage):
             return call()
+    except llm.Outage:
+        raise
     except FAILED as e:
         _error(out, f"{what}: {type(e).__name__}: {e}")
         return None
@@ -115,26 +118,12 @@ def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
         repos = {d: Path(r) for d, r in c.execute("SELECT domain, root FROM repo")}
     summed = set()  # the domains whose summaries went through this run
     try:
-        sessions.ingest(config.load())
-        if summaries and not dry_run:
-            # without raw transcripts in the index, a session is searchable through its summary
-            for d in [*repos, *(n for n, v in config.load().items() if v.summaries and n not in repos)]:
-                if stopped := summarize.run(d)["stopped"]:
-                    _error(out, f"summaries {d} stopped: {stopped}")
-                else:
-                    summed.add(d)
-        summarize.index_all()
-    except FAILED as e:
-        summed.clear()
-        _error(out, f"indexing: {type(e).__name__}: {e}")
-    for d, root in repos.items():
-        with llm.on(area=d):
-            _area(out, d, root, ask, dry_run, now)
+        _calls(out, repos, summed, ask, dry_run, summaries, now)
+    except llm.Outage as e:  # no call answers until the owner signs in again or the limit resets: each area waits
+        _error(out, f"stopped for every area: {type(e).__name__}: {e}")  # for the next run, from the same marks
     if dry_run:
         return
-    for cid in relink.pending():  # a theory change whose background re-check never ran
-        _step(out, f"relink {cid}", "relink", lambda: relink.run(cid, force=True))
-    from engram import docreg
+    from engram import docreg  # what calls no model goes on, so the index stays current
     for d, root in repos.items():
         try:  # a document gets its stable id when first indexed; a new link's heading its anchor
             if docreg.load(root):
@@ -152,6 +141,31 @@ def _run(out: dict, ask, dry_run: bool, summaries: bool, now: datetime | None):
             vaultpages.run(d, ok=d in summed and bool(read) and " failed" not in read)
 
 
+def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, summaries: bool, now: datetime | None):
+    """The run's jobs that call a model, in order; an outage in any goes up, and none after it runs."""
+    try:
+        sessions.ingest(config.load())
+        if summaries and not dry_run:
+            # without raw transcripts in the index, a session is searchable through its summary
+            for d in [*repos, *(n for n, v in config.load().items() if v.summaries and n not in repos)]:
+                if stopped := summarize.run(d)["stopped"]:
+                    _error(out, f"summaries {d} stopped: {stopped}")
+                else:
+                    summed.add(d)
+        summarize.index_all()
+    except llm.Outage:
+        raise
+    except FAILED as e:
+        summed.clear()
+        _error(out, f"indexing: {type(e).__name__}: {e}")
+    for d, root in repos.items():
+        with llm.on(area=d):
+            _area(out, d, root, ask, dry_run, now)
+    if not dry_run:
+        for cid in relink.pending():  # a theory change whose background re-check never ran
+            _step(out, f"relink {cid}", "relink", lambda: relink.run(cid, force=True))
+
+
 def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | None):
     """One repo's part of the run: its due sessions filed and renewed, then its own jobs after filing."""
     idle = due(d, now, root)
@@ -161,12 +175,16 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         try:
             with llm.on(stage="file"):
                 r = capture.file_session(d, root, p, ask, dry_run)
+        except llm.Outage:
+            raise
         except FAILED as e:  # recorded; the session's mark stays, so the next run tries again
             _error(out, f"{p.stem[:8]}: {type(e).__name__}: {e}")
             continue
         try:  # after the filer and apart from it
             with llm.on(stage="renew"):
                 out["renewed"] += capture.renew(d, root, p, upto, ask, dry_run)["renewed"]
+        except llm.Outage:
+            raise
         except FAILED as e:  # recorded; the mark stays, so the next run reads the session again
             _error(out, f"renew {p.stem[:8]}: {type(e).__name__}: {e}")
         else:

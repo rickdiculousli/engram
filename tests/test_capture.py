@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import PAGE_MD, REWIRE, git, make_repo
-from engram import capture, config, hourly, pack, rewire, setup, store, units
+from engram import capture, config, hourly, llm, pack, rewire, setup, store, units
 
 TOML = """[domain]
 name = "medical"
@@ -1240,6 +1240,36 @@ def test_a_push_that_hangs_is_a_failed_push_and_retried(world, monkeypatch):
     out = {"error": None}
     hourly.retry_push(repo, out)  # the hourly retry
     assert store.push_failure(repo) is None and out["error"] is None
+
+
+@pytest.mark.parametrize("at", ["filing", "record summaries"])
+def test_a_usage_limit_stops_the_run_for_every_area_and_the_next_starts_from_the_same_marks(world, env, monkeypatch, at):
+    tmp = world["tmp"]
+    garden = make_repo(tmp / "repos/garden_notes", {".engram/engram.toml": TOML.replace('"medical"', '"garden"'),
+                                                    ".engram/README.md": PAGE_MD, ".claude/settings.json": '{\n    "hooks": {}\n}\n'})
+    env["set_repo"]("garden", garden)
+    chat = tmp / "projects/-Users-x-repos-garden-notes/g1.jsonl"
+    chat.parent.mkdir(parents=True)
+    chat.write_text("\n".join([said("the tomatoes went in today"), reply("Good.")]) + "\n")
+    setup.setup(garden, tmp / "LaunchAgents", load=False)
+    asked = []
+
+    def limit(*a):
+        raise llm.UsageLimit("You've hit your usage limit")
+
+    def ask(prompt):
+        asked.append(prompt)
+        return limit() if at == "filing" else (json.dumps({"facts": []}), 0.01)
+    if at == "record summaries":  # a job after the first area's filing, before the next area's
+        monkeypatch.setattr(hourly.recsum, "run", limit)
+    out = hourly.run(ask=ask, summaries=False, now=LATER)
+    assert "stopped for every area: UsageLimit" in out["error"] and len(asked) == 1  # nothing asked after it, anywhere
+    with capture.db() as c:  # only a session filed whole before it keeps its mark
+        assert c.execute("SELECT session FROM filed").fetchall() == ([] if at == "filing" else [("s1",)])
+    monkeypatch.setattr(hourly.recsum, "run", lambda d: {})
+    calls = []
+    out = run(calls)
+    assert out["error"] is None and len(calls) == (2 if at == "filing" else 1)  # the next run picks up where it stopped
 
 
 def test_a_summaries_run_that_stops_is_the_runs_error(world, monkeypatch):

@@ -14,6 +14,9 @@ TRIES = 2  # failed tries on one input before an item is set aside
 RETRY = "engram capture retry"
 MIRROR = "mirror"  # not a failure: a session gone from this box whose copy the second box doesn't have, by its id,
 # kept so it isn't fetched again; never shown as set aside nor brought back by `retry`, the box's answer being the same
+EMPTY = "empty"  # nor this: a session gone from this box whose summary plan was empty, by its id, read by the summaries
+# alone so it isn't fetched for its summary again; the filer may still owe it a read
+KEPT = (MIRROR, EMPTY)
 
 
 def _db() -> sqlite3.Connection:
@@ -76,8 +79,8 @@ def parked() -> list[dict]:
         return []
     with contextlib.closing(_db()) as c:
         return [{"job": j, "item": i, "error": e} for j, i, e in
-                c.execute("SELECT job, item, error FROM item WHERE tries >= ? AND job != ? ORDER BY at, job, item",
-                          (TRIES, MIRROR))]
+                c.execute("SELECT job, item, error FROM item WHERE tries >= ? AND job NOT IN (?, ?) ORDER BY at, job, item",
+                          (TRIES, *KEPT))]
 
 
 def line() -> str:
@@ -92,5 +95,5 @@ def retry() -> int:
     """Every item comes back for the next run to try, its count started over; how many were set aside."""
     n = len(parked())
     with contextlib.closing(_db()) as c, c:
-        c.execute("DELETE FROM item WHERE job != ?", (MIRROR,))
+        c.execute("DELETE FROM item WHERE job NOT IN (?, ?)", KEPT)
     return n

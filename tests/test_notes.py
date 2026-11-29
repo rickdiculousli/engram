@@ -541,3 +541,42 @@ def test_a_session_cleaned_up_from_this_box_whose_note_is_refused_is_asked_for_i
     assert not w.notes()
     hourly.run(ask=Model(chat1_note()), summaries=False, now=LATER)
     assert one_note(w)  # its mark stayed before it, so it was asked again
+
+
+def noted_whole_then_cleaned_up(inner, request, monkeypatch):
+    """Chat 1 noted whole while on this box, its summaries' calls kept in `read`, then cleaned up with the second box
+    holding its copy."""
+    w = inner()
+    second_box = request.getfixturevalue("second_box")  # once the record's config is written
+    path = w.chat(1, upto=40)
+    os.utime(path, (path.stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
+    read, model = [], Model(chat1_note())
+    monkeypatch.setattr(summarize, "_claude", lambda prompt, m: read.append(prompt) or ("{}", 0.0))
+    hourly.run(ask=model, now=LATER)
+    assert one_note(w) and not read  # its note stands for the whole chat
+    copy = second_box / path.relative_to(path.parents[1])
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(path.read_bytes())
+    path.unlink()  # cleaned up: only the summaries would read it again
+    return path, model, read
+
+
+def test_a_chat_its_notes_cover_whole_cleaned_up_from_this_box_is_fetched_from_the_second_box_once(inner, env, request,
+                                                                                                  monkeypatch):
+    path, model, read = noted_whole_then_cleaned_up(inner, request, monkeypatch)
+    for _ in range(3):
+        assert hourly.run(ask=model, now=LATER)["error"] is None
+    assert len((env["tmp"] / "ssh.log").read_text().splitlines()) == 1 and not read
+
+
+def test_a_refiled_chat_its_notes_cover_whole_cleaned_up_from_this_box_is_read_again_after_engram_summarize(
+        inner, request, monkeypatch):
+    from engram import capture, cli
+    path, model, read = noted_whole_then_cleaned_up(inner, request, monkeypatch)
+    hourly.run(ask=model, now=LATER)  # its summary finds none of the owner's turns left to read
+    capture.refile([path.stem])
+    cli.main(["summarize"])  # before the next run: the same
+    hourly.run(ask=model, now=LATER)
+    assert len(model.of("file")) == 2 and not read  # the filer read it again, as the owner asked
+    with contextlib.closing(capture.db()) as c:
+        assert c.execute("SELECT bytes FROM filed WHERE session = ?", (path.stem,)).fetchone()[0] > 0

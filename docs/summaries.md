@@ -22,7 +22,7 @@ These apply to session summaries, record summaries, and the advisor's answers.
 
 ## Session summaries
 
-A session cleaned up from this box can't grow, so it's fetched from its mirror again only if a prompt's version moved or its summary was lost, or when named; a program's own runs never are, having no turn of the owner's.
+A session cleaned up from this box can't grow, so it's fetched from its mirror again only if a prompt's version moved or its summary was lost, or when named; a program's own runs never are, nor, after one read, any whose plan is empty (its notes cover it whole, it was typed before its repo's `[sessions] start`, or it has no turn of the owner's).
 
 They make what was said findable even when the owner's wording, the advisor's and the record's differ, and they carry recurring things across sessions.
 

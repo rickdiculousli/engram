@@ -812,7 +812,7 @@ def known_sessions(domain: str | None = None, stems: list[str] | None = None, sk
                       "AND path NOT LIKE '%/subagents/%' ORDER BY path", list(doms)).fetchall()
     st.close()
     out, wait = [], {}
-    aside = parking.aside(parking.MIRROR, SUMMARY)  # a gone one set aside isn't fetched again: it can't change
+    aside = parking.aside(*parking.KEPT, SUMMARY)  # a gone one set aside isn't fetched again: it can't change
     for path, dom, gone in rows:
         p = Path(path)
         if dom in skip or domain and dom != domain or stems and p.stem not in stems or not stems and gone and p.stem in aside:
@@ -965,6 +965,8 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
             return
         if pl.get("empty"):  # a summary made before its session was known to be a program's run
             (store_dir(pl["domain"]) / f"{pl['path'].stem}.json").unlink(missing_ok=True)
+            if not pl["path"].exists():  # it can't grow: kept for its summary alone, as the filer may still owe it a read
+                parking.failed(parking.EMPTY, {pl["path"].stem: "gone"}, "nothing of the owner's", tries=parking.TRIES)
             return
         mine = {pl["path"].stem: pl["sha"]}
         if not stems and not pl["current"] and parking.held(SUMMARY, mine):  # one named is read whatever its state

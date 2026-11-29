@@ -49,6 +49,12 @@ def _gate(code: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["uv", "run", "--quiet", "python", "bench/gate.py", *args], cwd=code, capture_output=True, text=True)
 
 
+def _tests(code: Path) -> subprocess.CompletedProcess:
+    """Every test of the code under release, in its own checkout: the pre-commit runs only the fast ones."""
+    return subprocess.run(["uv", "run", "--quiet", "pytest", "-q", "-p", "no:cacheprovider"], cwd=code, capture_output=True,
+                          text=True)
+
+
 def _log(tag: str) -> None:
     """The tag and its pins, once: a rerun of the same release adds no second line."""
     log, line = data_path("releases.jsonl"), {"tag": tag, "pins": pins()}
@@ -93,9 +99,9 @@ def _tag_for(source: Path, sha: str) -> tuple[str, bool]:
 
 
 def release(source: Path) -> str:
-    """The gated release of `main`'s head in `source`, once it's pushed: the frozen gate run on it with the box's pinned pack
-    must say "same" against the baseline, or nothing moves; then the tag, pushed, the clone moved and logged, and the
-    run made the baseline."""
+    """The gated release of `main`'s head in `source`, once it's pushed: every test must pass on it and the frozen gate run
+    on it with the box's pinned pack must say "same" against the baseline, or nothing moves; then the tag, pushed, the
+    clone moved and logged, and the run made the baseline."""
     dom, base = gate()
     if not dom:
         raise SystemExit("engram release: this box has no frozen gate ([review] gate); name the tag the gated box released")
@@ -112,6 +118,11 @@ def release(source: Path) -> str:
         code, out = Path(work) / "code", Path(work) / "run.json"
         _git(source, "worktree", "add", "-q", "--detach", str(code), sha)
         try:
+            print(f"engram release: every test on {sha[:12]}", flush=True)
+            r = _tests(code)
+            if r.returncode:
+                said = "\n".join((r.stdout + r.stderr).strip().splitlines()[-20:])
+                raise SystemExit(f"engram release: the tests fail on {sha[:12]}; nothing moved\n{said}".rstrip())
             print(f"engram release: the frozen gate on {sha[:12]} with {dom}'s pack {pins()[dom][:12]}", flush=True)
             r = _gate(code, "run", str(out), "--pack", f"{d.repo}@{pins()[dom]}")
             if r.returncode or not out.exists():

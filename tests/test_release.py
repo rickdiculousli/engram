@@ -50,8 +50,15 @@ def box(env, tmp_path, monkeypatch):
         return subprocess.CompletedProcess(args, 1 if diff else 0, "same\n" if not diff else "\n".join(diff) + "\n", "")
 
     monkeypatch.setattr(release, "_gate", fake_gate)
+    tested = []  # the commit each test run was on
+
+    def fake_tests(where):
+        tested.append(git(where, "rev-parse", "HEAD").strip())
+        return subprocess.CompletedProcess([], 0, "1 passed\n", "")
+
+    monkeypatch.setattr(release, "_tests", fake_tests)
     return {"code": code, "origin": origin, "rel": rel, "base": base, "cfg": cfg, "measured": measured, "ran": ran,
-            "repo": repo, "pin": sha}
+            "tested": tested, "repo": repo, "pin": sha}
 
 
 def land(code: Path, text: str) -> str:
@@ -90,10 +97,21 @@ def test_a_gate_that_isnt_same_stops_before_the_tag_with_nothing_moved(env, box,
     assert "release-" not in git(box["code"], "worktree", "list")  # the gate's checkout is gone
 
 
+def test_a_failing_test_stops_the_release_before_the_gate_and_the_tag_with_nothing_moved(env, box, monkeypatch):
+    land(box["code"], "two\n")
+    monkeypatch.setattr(release, "_tests", lambda where: subprocess.CompletedProcess([], 1, "FAILED tests/test_x.py::test_y\n", ""))
+    before = (at(box["rel"]), box["base"].read_text(), box["cfg"].read_text())
+    with pytest.raises(SystemExit, match="the tests fail(.|\n)*FAILED tests/test_x.py::test_y"):
+        release.release(box["code"])
+    assert box["ran"] == [] and tags(box["code"]) == ["release-old"] and set(remote_tags(box)) == {"release-old"}
+    assert (at(box["rel"]), box["base"].read_text(), box["cfg"].read_text()) == before and log(env) == []
+    assert "release-" not in git(box["code"], "worktree", "list")  # the tests' checkout is gone
+
+
 def test_a_passing_release_leaves_what_the_manual_steps_did(env, box):
     sha = land(box["code"], "two\n")
     assert release.release(box["code"]) == TODAY
-    assert box["ran"] == ["run", "compare"]
+    assert box["ran"] == ["run", "compare"] and box["tested"] == [sha]  # every test ran, on the commit released
     assert remote_tags(box)[TODAY] == sha and at(box["rel"]) == sha  # the tag on origin, the clone on it
     [line] = log(env)
     assert line["tag"] == TODAY and line["pins"] == {"notes": box["pin"]}

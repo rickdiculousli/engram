@@ -6,12 +6,14 @@ image the advisor passes the text it got, marked `transcribed_by`); the owner's 
 import hashlib
 import html.parser
 import re
+import urllib.parse
 import urllib.request
 from datetime import date
 from pathlib import Path
 
 from engram import config, store
 
+MAX_PAGE, TIMEOUT = 5_000_000, 30  # bytes and seconds: a web page's text is a small part of either
 FORMS = ("page", "video", "image", "note", "quote")  # a source's form; `spark` is the owner's own
 FILES = "files"
 SKIP = {"script", "style", "noscript", "template", "svg", "head", "nav", "footer", "form"}
@@ -58,10 +60,16 @@ def page_text(markup: str) -> tuple[str, str]:
 
 
 def fetch(url: str) -> tuple[str, str]:
-    """A page's title and text, fetched with the standard library."""
+    """A page's title and text, fetched with the standard library: over http(s) only, so a `file://` link never copies a
+    local file into the record, and refused past MAX_PAGE bytes or TIMEOUT seconds without an answer."""
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError(f"a page is fetched over http or https only: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (engram)"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        markup = r.read().decode(r.headers.get_content_charset() or "utf-8", errors="replace")
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        data = r.read(MAX_PAGE + 1)
+        if len(data) > MAX_PAGE:
+            raise ValueError(f"the page is over {MAX_PAGE:,} bytes: {url}")
+        markup = data.decode(r.headers.get_content_charset() or "utf-8", errors="replace")
     return page_text(markup)
 
 

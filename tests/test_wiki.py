@@ -75,12 +75,41 @@ def ingest():
     ingest.record("essays")
 
 
+@pytest.fixture
+def served(tmp_path):
+    """A web server on this machine serving the test's folder: its address."""
+    import functools
+    import http.server
+    import threading
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(tmp_path)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+    srv.server_close()
+
+
 @pytest.mark.fast
-def test_a_page_an_image_and_a_spark_are_kept_and_found_with_who_and_when(area, tmp_path):
+def test_a_page_is_fetched_only_over_http_and_only_up_to_its_size_cap(tmp_path, served, monkeypatch):
+    (tmp_path / "page.html").write_text(PAGE)
+    for url in ((tmp_path / "page.html").as_uri(), "ftp://127.0.0.1/page.html"):  # a local file is never copied into the record
+        with pytest.raises(ValueError, match="http"):
+            intake.fetch(url)
+    assert intake.fetch(f"{served}/page.html")[0] == "Habits stick by cue"
+    monkeypatch.setattr(intake, "MAX_PAGE", 100)
+    with pytest.raises(ValueError, match="over"):
+        intake.fetch(f"{served}/page.html")
+
+
+@pytest.mark.fast
+def test_a_page_an_image_and_a_spark_are_kept_and_found_with_who_and_when(area, tmp_path, served):
     (tmp_path / "page.html").write_text(PAGE)
     (tmp_path / "shot.png").write_bytes(b"\x89PNG made-up pixels")
     st = store.Store(area)
-    page = intake.add(st, "page", "", url=(tmp_path / "page.html").as_uri(), by="Ada Lane")
+    page = intake.add(st, "page", "", url=f"{served}/page.html", by="Ada Lane")
     shot = intake.add(st, "image", "Willpower is a muscle that tires by evening.", by="Ben Ode", file=tmp_path / "shot.png",
                       transcribed_by="claude-opus-5-5", title="A quote on willpower")
     spark = intake.add(st, "spark", "Maybe the reward matters less than the cue.", sparked_by=page.id)

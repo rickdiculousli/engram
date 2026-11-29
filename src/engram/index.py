@@ -161,7 +161,7 @@ class Index:
     def whole(self, file: str) -> dict | None:
         """A whole file: its sections joined in order, each with its ref to cite it."""
         parts = [self.section(r) or self.get(r) for (r,) in self.db.execute(
-            "SELECT DISTINCT coalesce(parent, ref) FROM doc WHERE ref LIKE ? ORDER BY rowid", (file.replace("%", r"\%") + "#%",))]
+            "SELECT DISTINCT coalesce(parent, ref) FROM doc WHERE ref GLOB ? ORDER BY rowid", (glob(file + "#") + "*",))]
         parts = [p for p in parts if p]
         body = "\n\n".join(f"[ref: {p['ref']}]\n{p['body']}" for p in parts)
         return {**parts[0], "ref": file, "title": file, "body": body} if parts else None
@@ -183,8 +183,8 @@ class Index:
         if row := self.get(ref) or self.section(ref):
             return row, []
         file, _, anchor = ref.partition("#")
-        rows = [dict(r) for r in self.db.execute(f"SELECT {self.cols} FROM doc WHERE ref LIKE ? ORDER BY rowid",
-                                                 (file.replace("%", r"\%") + "#%",))]
+        rows = [dict(r) for r in self.db.execute(f"SELECT {self.cols} FROM doc WHERE ref GLOB ? ORDER BY rowid",
+                                                 (glob(file + "#") + "*",))]
         if anchor:
             want = slug(anchor)
             hit = [r for r in rows if slug(r["ref"].partition("#")[2]) == want]
@@ -196,6 +196,13 @@ class Index:
                 hit = hit if len({r.get("parent") or r["ref"] for r in hit}) == 1 else []
             return (hit[0], []) if hit else (None, rows)
         return None, rows
+
+
+def glob(text: str) -> str:
+    """`text` as a GLOB pattern matching only itself, its `*`, `?` and `[` bracketed; add `*` for every string it begins.
+    GLOB rather than LIKE, which ignores case and has no escape unless told, so a `_` or `%` in a file name matched any
+    character, or none."""
+    return re.sub(r"[*?\[]", r"[\g<0>]", text)
 
 
 def slug(heading: str) -> str:

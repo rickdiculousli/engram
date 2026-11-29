@@ -7,7 +7,7 @@ from datetime import date
 from fnmatch import fnmatchcase
 
 from engram import config, dates, labels
-from engram.index import open_index
+from engram.index import glob, open_index
 from engram.paths import index_path, record_toml
 from engram.sources import vault
 from engram.sources.events import ID
@@ -87,9 +87,9 @@ def search_domain(domain: str, q: str, limit: int, after: str | None = None,
         where.append("d.class = ?"); args.append(cls)
     # Set by the eval runner: a question taken from a session must not find that session, which holds the question itself.
     for src in filter(None, os.environ.get("ENGRAM_EXCLUDE_SOURCES", "").split(",")):
-        where.append("d.source NOT LIKE ?"); args.append(src + "%")
+        where.append("d.source NOT GLOB ?"); args.append(glob(src) + "*")
         if src.startswith("sessions:"):  # what he said there, as rows on his stories, is that session too
-            where.append("d.ref NOT LIKE ?"); args.append("session:" + src.split(":")[1] + ":%")
+            where.append("d.ref NOT GLOB ?"); args.append(glob("session:" + src.split(":")[1] + ":") + "*")
     conf = repo_conf(domain)
     # every search weighs records by kind ([weights], beside its `about` line); a lens weighs again on top
     base = conf.weights.by

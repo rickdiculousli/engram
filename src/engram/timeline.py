@@ -11,7 +11,7 @@ from pathlib import Path
 import yaml
 
 from engram import config, dates, frontmatter, labels, periods
-from engram.index import open_index
+from engram.index import glob, open_index
 from engram.paths import index_path, record_toml
 from engram.sources.events import is_event_ref
 from engram.sources.storygraph import WITH_NOTE
@@ -31,7 +31,7 @@ def names(domain: str) -> dict[str, list[str]]:
     stories = [s for (s,) in idx.db.execute("SELECT DISTINCT story FROM on_story ORDER BY story")]
     folder = (waysin.recurring(repo_conf(domain)) or ("",))[0]
     symptoms = sorted({r[0].split("/", 1)[1].split(".md")[0] for r in idx.db.execute(
-        "SELECT ref FROM doc WHERE ref LIKE ?", (f"{folder}/%",))}) if folder else []
+        "SELECT ref FROM doc WHERE ref GLOB ?", (glob(f"{folder}/") + "*",))}) if folder else []
     ways: dict[str, list[str]] = {}
     if idx.db.execute("SELECT 1 FROM sqlite_master WHERE name = 'way'").fetchone():
         for kind, key in idx.db.execute("SELECT DISTINCT kind, key FROM way WHERE kind NOT IN ('symptom') ORDER BY kind, key"):
@@ -339,11 +339,11 @@ def _whole(db, rows: list[dict], patterns: list[str], known: dict | None = None)
         else:
             out.append(r)
     for file, parts in groups.items():
-        first = db.execute("SELECT title, date, date_key, author FROM doc WHERE ref LIKE ? ORDER BY rowid LIMIT 1",
-                           (file.replace("%", r"\%") + "#%",)).fetchone()
+        first = db.execute("SELECT title, date, date_key, author FROM doc WHERE ref GLOB ? ORDER BY rowid LIMIT 1",
+                           (glob(file + "#") + "*",)).fetchone()
         dated = sorted((p for p in parts if p["key"]), key=lambda p: p["key"])
         lead = dated[0] if dated else parts[0]
-        file_rows = db.execute("SELECT node, author, milestone FROM doc WHERE ref LIKE ? ORDER BY rowid", (file.replace("%", r"\%") + "#%",)).fetchall()
+        file_rows = db.execute("SELECT node, author, milestone FROM doc WHERE ref GLOB ? ORDER BY rowid", (glob(file + "#") + "*",)).fetchall()
         visit = next(({"who": labels.who(a, known or {}), "kind": n} for n, a, _ in file_rows if n == "visit"), None)  # the whole file's, not just the parts here
         when = re.search(r"20\d\d-\d\d(-\d\d)?", first[0]) if first else None  # the visit's own date, from its heading
         date = when.group(0) if when else lead["date"]
@@ -362,7 +362,7 @@ def _symptom_words(domain: str, name: str) -> str | None:
     from engram.sources import waysin
     folder = (waysin.recurring(repo_conf(domain)) or ("",))[0]
     idx = open_index(index_path(domain), readonly=True) if folder else None
-    row = idx.db.execute("SELECT body FROM doc WHERE ref LIKE ? ORDER BY rowid LIMIT 1", (f"{folder}/{name}.md#%",)).fetchone() if idx else None
+    row = idx.db.execute("SELECT body FROM doc WHERE ref GLOB ? ORDER BY rowid LIMIT 1", (glob(f"{folder}/{name}.md#") + "*",)).fetchone() if idx else None
     if idx:
         idx.close()
     if not row:
@@ -460,8 +460,8 @@ def _theory(db, num: dict[str, int], domain: str | None = None, then: str | None
         thing = key if kind == "theory" else f"treatment/{key.replace(' ', '-')}" if kind == "treatment" else ""
         if thing in g.things or (kind == "theory" and f"discovery/{key}" in g.things):
             named.add(thing if thing in g.things else f"discovery/{key}")
-    refs_of = lambda t: [r for (r,) in db.execute("SELECT DISTINCT coalesce(parent, ref) FROM doc WHERE ref LIKE ?",
-                                                  ((g.things[t].file if t in g.things else "-") + "#%",))]
+    refs_of = lambda t: [r for (r,) in db.execute("SELECT DISTINCT coalesce(parent, ref) FROM doc WHERE ref GLOB ?",
+                                                  (glob((g.things[t].file if t in g.things else "-") + "#") + "*",))]
     loops = g.touched(weight, named)
     for l in loops:
         doc = th.node_doc(g, l, refs_of(l))
@@ -506,7 +506,7 @@ def _moments(db, g, thing: str, kinds) -> dict:
     file = g.things[thing].file if thing in g.things else ""
     got: dict[str, list] = {}
     for frm, rel in db.execute("SELECT DISTINCT from_ref, rel FROM link WHERE family = ? AND (to_ref = ? OR to_ref = ? OR "
-                               "to_ref LIKE ?)", (kinds.family, thing, file, f"{file}#%" if file else thing)):
+                               "to_ref GLOB ?)", (kinds.family, thing, file, glob(f"{file}#") + "*" if file else glob(thing))):
         d = db.execute("SELECT title, date FROM doc WHERE ref = ? OR parent = ? ORDER BY rowid LIMIT 1", (frm, frm)).fetchone()
         words = _what(d[0], frm, d[1]).split() if d else [frm]
         got.setdefault(rel, []).append((d[1] if d and d[1] else "", " ".join(words[:HEADLINE]) + ("…" if len(words) > HEADLINE else ""), frm))

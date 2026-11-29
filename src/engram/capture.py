@@ -51,6 +51,7 @@ from pathlib import Path
 from engram import beliefs, commitmsg, config, dates, fix, frontmatter, llm, notes, pack, periods, recsum, store, summarize, threads, units, verbatim
 from engram import now as now_mod
 from engram import theory as theory_mod
+from engram.index import glob
 from engram.paths import data_path, record_toml
 from engram.sources import sessions, waysin
 
@@ -1905,8 +1906,7 @@ def refile(prefixes: list[str]) -> dict[str, list[str]]:
     out = {}
     with contextlib.closing(db()) as c, c:
         for pre in prefixes:
-            hits = [r for (r,) in c.execute("SELECT session FROM filed WHERE session LIKE ? ESCAPE '\\' ORDER BY session",
-                                            (pre.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",))]
+            hits = [r for (r,) in c.execute("SELECT session FROM filed WHERE session GLOB ? ORDER BY session", (glob(pre) + "*",))]
             c.executemany("UPDATE filed SET upto = 0, bytes = 0 WHERE session = ?", [(h,) for h in hits])
             out[pre] = hits
     return out

@@ -4,7 +4,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from engram.index import now
+from engram.index import glob, now
 from engram.paths import usage_path
 
 SCHEMA = """
@@ -65,7 +65,7 @@ def searches(domain: str, tag_prefix: str) -> list[dict]:
     db = _db(domain)
     db.row_factory = sqlite3.Row
     out = []
-    for s in db.execute("SELECT * FROM search WHERE tag LIKE ? ORDER BY id", (tag_prefix + "%",)):
+    for s in db.execute("SELECT * FROM search WHERE tag GLOB ? ORDER BY id", (glob(tag_prefix) + "*",)):
         res = [dict(r) for r in db.execute("SELECT rank, ref, score FROM result WHERE search_id = ? ORDER BY rank", (s["id"],))]
         out.append({**dict(s), "results": res})
     db.close()
@@ -77,6 +77,6 @@ def opens(domain: str, tag_prefix: str) -> list[str]:
     if not p.exists():
         return []
     db = _db(domain)
-    out = [r[0] for r in db.execute("SELECT ref FROM open WHERE tag LIKE ? ORDER BY rowid", (tag_prefix + "%",))]
+    out = [r[0] for r in db.execute("SELECT ref FROM open WHERE tag GLOB ? ORDER BY rowid", (glob(tag_prefix) + "*",))]
     db.close()
     return out

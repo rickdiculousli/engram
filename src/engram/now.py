@@ -24,7 +24,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from engram import config, dates, pack, threads, units
-from engram.index import Doc
+from engram.index import Doc, glob
 from engram.store import Store
 
 SOURCE = "current"
@@ -332,7 +332,7 @@ def care_team(repo: Path, today: date | None = None) -> list[tuple[str, str]]:
         from engram.paths import index_path
         idx = open_index(index_path(st.config.domain.name), readonly=True)
         if idx:
-            for by, day in idx.db.execute("SELECT author, max(date_key) FROM doc WHERE author LIKE ? GROUP BY author", (f"{team}:%",)):
+            for by, day in idx.db.execute("SELECT author, max(date_key) FROM doc WHERE author GLOB ? GROUP BY author", (glob(f"{team}:") + "*",)):
                 seen(by, day)
             idx.close()
     except Exception:

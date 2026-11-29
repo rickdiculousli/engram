@@ -193,7 +193,7 @@ def hand(domain: str, question: str, pic: tuple[list[str], str] | None = None,
     """The refs and texts in hand after one move: the `now` picture plus the top 5 of the question as the search, with
     their surroundings unless left out. A hit's text is its whole record (a unit's: its current version); its other
     versions and its surroundings show only their lines."""
-    from engram.index import open_index
+    from engram.index import glob, open_index
     from engram.paths import index_path
     refs, now_text = pic if pic is not None else picture(domain)
     refs, texts = list(refs), [line for line in now_text.splitlines() if line.strip()]  # each row of the picture is its own record
@@ -202,8 +202,8 @@ def hand(domain: str, question: str, pic: tuple[list[str], str] | None = None,
     try:
         for h in hits:
             refs += result_refs(h, surroundings)
-            rows = idx.db.execute("SELECT title, body FROM doc WHERE ref = ? OR parent = ? OR (? NOT LIKE '%#%' AND ref LIKE ? || '#%')",
-                                  (h["ref"], h["ref"], h["ref"], h["ref"])).fetchall() if idx else []
+            rows = idx.db.execute("SELECT title, body FROM doc WHERE ref = ? OR parent = ? OR (instr(?, '#') = 0 AND ref GLOB ?)",
+                                  (h["ref"], h["ref"], h["ref"], glob(h["ref"] + "#") + "*")).fetchall() if idx else []
             texts.append("\n".join(f"{t}\n{b}" for t, b in rows) or h.get("title", ""))
             texts += [*(h.get("unit") or {}).get("text", []), *(n.get("title", "") for n in h.get("surroundings", []) if surroundings)]
     finally:

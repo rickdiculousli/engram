@@ -950,3 +950,16 @@ def test_links_append_to_one_file_and_lint_allows_only_appends(tmp_path):
     p.write_text(p.read_text().replace("worse after", "better after"))
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
     assert lint.staged_event_violations(repo)  # an edited line isn't
+
+
+@pytest.mark.fast
+def test_a_whole_file_is_its_own_sections_whatever_its_name_holds(tmp_path):
+    from engram.index import Doc, open_index
+    idx = open_index(tmp_path / "i.sqlite")
+    names = ["a_b.md", "aXb.md", "A_B.md", "50%.md", "500.md", "x[1].md", "x1.md"]
+    idx.sync_source("s", [Doc(ref=f"{n}#Top", source="s", cls="section", kind="k", title=n, body=f"text of {n}", pointer=n)
+                          for n in names])
+    for n in names:  # `_` and `%` match only themselves, and case counts, as in a file system's names
+        assert idx.whole(n)["body"] == f"[ref: {n}#Top]\ntext of {n}"
+        assert [r["ref"] for r in idx.resolve(n)[1]] == [f"{n}#Top"]
+    idx.close()

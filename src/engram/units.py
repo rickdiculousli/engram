@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 
 from engram import labels
+from engram.index import glob
 from engram.sources.events import ID
 
 CHAIN = ("revises", "supersedes", "disagrees")
@@ -108,7 +109,7 @@ def session_day(db) -> str | None:
     """The day of the session ENGRAM_EXCLUDE_SOURCES hides, from its summary's rows."""
     for src in filter(None, os.environ.get("ENGRAM_EXCLUDE_SOURCES", "").split(",")):
         if src.startswith("sessions:"):
-            row = db.execute("SELECT min(date_key) FROM doc WHERE source LIKE ?", (src + "%",)).fetchone()
+            row = db.execute("SELECT min(date_key) FROM doc WHERE source GLOB ?", (glob(src) + "*",)).fetchone()
             if row and row[0]:
                 return said_on("", row[0])
     return None

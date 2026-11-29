@@ -730,8 +730,9 @@ _FETCHED = contextvars.ContextVar("engram_fetched", default=None)  # inside `onc
 
 @contextlib.contextmanager
 def once():
-    """Inside, a session is fetched from the mirror at most once, and held only until its summary's plan, the run's last
-    read of it: a run reads a due one to file, renew and summarize it. A second box that didn't answer isn't asked again."""
+    """Inside, a session is fetched from the mirror at most once, and held until its summary's plan, the run's last
+    read of it, or the run's end: a run reads a due one to file, renew and summarize it. A second box that didn't
+    answer isn't asked again."""
     token = _FETCHED.set({})
     try:
         yield

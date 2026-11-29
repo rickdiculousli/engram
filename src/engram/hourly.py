@@ -215,8 +215,8 @@ def _calls(out: dict, repos: dict[str, Path], summed: set, ask, dry_run: bool, s
 
 
 def _unfiled(d: str, root: Path | None, now: datetime | None) -> set[str]:
-    """In a repo with notes, the sessions still due once the run's filing is done (a note refused once, a filing that
-    failed): their summaries wait for a later run, as their note would take those lines. One whose filing is set aside
+    """In a repo with notes, the sessions still due once the run's filing is done (a note refused once, held, or a
+    filing that failed): their summaries wait for a later run, as their note would take those lines. One whose filing is set aside
     doesn't wait, since no note is coming."""
     idle = due(d, now, root) if root and config.record(root).notes else {}
     return {p.stem for p in idle} - parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()})
@@ -256,7 +256,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         except FAILED as e:
             failed("", e, spent)
             continue
-        if not r["mark"][3]:  # the filer holds it, to read it again next run: nothing after it reads it this one
+        if not r["mark"][3]:  # the filer holds it: neither its renewal past the mark nor the value review reads it this run
             held.add(p)
         try:  # after the filer and apart from it, over only what the filer took
             with llm.on(stage="renew"), llm.spending() as renewing:

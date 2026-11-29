@@ -311,3 +311,12 @@ def test_an_evidence_staging_or_question_page_that_doesnt_read_is_passed_over_an
     g = theory.load(repo)
     assert not {"discovery/D02", "pattern/warm", "question/Q-why"} & set(g.things) and "discovery/D01" in g.things
     assert sorted(g.unread) == ["evidence/D02-y.md", "evidence/staging/warm.md", "questions/Q-why.md"]
+
+
+def test_the_sweep_passes_over_a_page_with_bad_front_matter_as_every_reader_does(rec):
+    from engram import relink
+    repo = rec["repo"]
+    for name, broken in (("idea-a.md", ""), ("idea-b.md", "stories: [knee\n")):  # a guide's suggestions, one hand-edited wrong
+        (repo / "theory" / name).write_text(f"---\nby: {theory.SUGGESTION}\n{broken}---\n# Maybe the knee\n")
+    read = {r for r, _, _ in relink.records(repo)}
+    assert "theory/idea-a.md" not in read and "theory/idea-b.md" not in read  # an idea is never evidence

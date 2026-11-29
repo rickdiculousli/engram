@@ -247,6 +247,16 @@ def test_a_return_to_a_chat_whose_note_doesnt_read_waits_so_its_note_follows_it_
     assert len(notes) == 2 and notes[1]["fm"].get("follows") == first["fm"]["id"] and len(filer.of("file")) == 1
 
 
+def test_a_file_with_no_front_matter_in_the_notes_folder_is_read_whole(inner):
+    from engram import relink
+    w = inner()
+    (w.repo / "notes").mkdir(exist_ok=True)
+    (w.repo / "notes/how-these-are-kept.md").write_text("# How these are kept\n\nOne note a session.\n")
+    (w.repo / "notes/scratch.txt").write_text("a thought typed by hand\n")
+    read = {r: day for r, day, _ in relink.records(w.repo)}
+    assert read["notes/how-these-are-kept.md"] == "" and read["notes/scratch.txt"] == ""
+
+
 def test_25_a_check_in_gets_no_note_and_its_one_fact_is_an_entry(inner):
     """True today in full: notes aren't written yet, and the fact is filed as it always was."""
     w = inner(3)

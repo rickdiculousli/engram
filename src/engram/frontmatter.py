@@ -15,9 +15,9 @@ def split(text: str) -> tuple[dict | None, str]:
 
 
 def page(text: str) -> tuple[dict | None, str, str | None]:
-    """A page as the index, the theory, ways in and notes take it: (fields, body, None), or (None, text, why) when its front
-    matter doesn't parse. Such a page is passed over by them, and the index's read names it once in health
-    (sources.sections.docs_for), so one hand edit gone wrong never stops the rest."""
+    """A .md page as the index, the theory, ways in, notes and the sweep take it: (fields, body, None), or (None, text,
+    why) when its front matter doesn't parse. Such a page is passed over by them, and the index's read names it once in
+    health (sources.sections.docs_for), so one hand edit gone wrong never stops the rest."""
     try:
         fields, body = split(text)
     except (ValueError, yaml.YAMLError) as e:

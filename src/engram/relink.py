@@ -96,8 +96,8 @@ def records(repo: Path, skip: tuple[str, ...] = (), kinds_: Kinds = EVIDENCE) ->
     """(id, date, text) for every entry and document of the record, each whole: entries by their id, documents by their
     path. The pack's `relink_skip` (theory things, whose links are joins, not evidence; journals; the assistant's own
     files), dot paths, the agents' instructions, the guide's suggestions (never a moment: an idea isn't something that
-    happened), what the link kinds skip, by who said it or by kind, and a page whose front matter doesn't parse are left
-    out."""
+    happened), what the link kinds skip, by who said it or by kind, and a .md page whose front matter doesn't parse are
+    left out."""
     st, noted = Store(repo), notes.folder(repo)
     skip_re = re.compile("|".join(f"(?:{x})" for x in (re.escape(st.events_dir + "/"), r"\.", *skip)))
     unread = lambda fm: str(fm.get("by", "")) in {theory.SUGGESTION, *kinds_.skip_by} or str(fm.get("kind", "")) in kinds_.skip_kinds
@@ -112,8 +112,8 @@ def records(repo: Path, skip: tuple[str, ...] = (), kinds_: Kinds = EVIDENCE) ->
         if skip_re.match(rel) or rel in SKIP_FILES or "/." in rel or p.name.startswith("_"):
             continue
         text = p.read_text(errors="replace")
-        fm, _, bad = frontmatter.page(text)  # one whose front matter doesn't parse is named in health, and read once mended
-        fm = fm or {}  # a file with none (a README, a .txt) is read whole
+        fm, _, bad = frontmatter.page(text) if p.suffix == ".md" else (None, text, None)  # a bad one: health names it
+        fm = fm or {}  # a file with none (a README, any .txt) is read whole
         if bad or unread(fm):
             continue
         day = str(fm.get("date") or "") if noted and rel.startswith(noted + "/") else ""  # a note is its session's day

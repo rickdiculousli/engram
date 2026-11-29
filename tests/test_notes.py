@@ -252,7 +252,7 @@ def test_a_file_with_no_front_matter_in_the_notes_folder_is_read_whole(inner):
     w = inner()
     (w.repo / "notes").mkdir(exist_ok=True)
     (w.repo / "notes/how-these-are-kept.md").write_text("# How these are kept\n\nOne note a session.\n")
-    (w.repo / "notes/scratch.txt").write_text("a thought typed by hand\n")
+    (w.repo / "notes/scratch.txt").write_text("---\nfirst thought\n---\nsecond thought\n")  # text, whatever its first line
     read = {r: day for r, day, _ in relink.records(w.repo)}
     assert read["notes/how-these-are-kept.md"] == "" and read["notes/scratch.txt"] == ""
 

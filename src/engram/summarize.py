@@ -767,6 +767,8 @@ def plan(path: Path, domain: str) -> dict | None:
     if s is None:
         return None
     s = sessions.from_start(s, repo := (d := config.load().get(domain)) and d.repo)
+    if repo and (gap := notes.pause(repo)) and notes.unread(repo, s.stem, notes.parts(s, gap)):
+        return None  # a note of the chat on disk doesn't read: its lines aren't paid for meanwhile
     if held := notes.held(repo, s.stem):  # a working session's note stands for it: no summary beside it
         s.exchanges = [x for x in s.exchanges if x.line not in held]
     turns = clean(s)

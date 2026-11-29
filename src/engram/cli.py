@@ -367,7 +367,7 @@ def cmd_health(a):
             what = f"{name} ({g['n']} files)" if g["n"] > 1 else name
             print(f"{d}: {what} rows {g['rows']}, last ok {g['last_ok'] or 'never'}" + (f", errors: {'; '.join(g['errors'][:3])}" if g["errors"] else ""))
         idx.close()
-    from engram import pack
+    from engram import notes, pack
     for d, dom in config.load().items():
         if d in broken:
             continue
@@ -375,6 +375,8 @@ def cmd_health(a):
             print(f"{d}: its pack didn't load, so nothing is filed for it: {why}")
         elif (check := pack.load(d).health) and (why := check(dom.repo)):
             print(f"{d}: {why}")
+        if dom.repo and (odd := notes.untaken(dom.repo)):
+            print(f"{d}: notes no session takes as its own (no id, or its chat or start edited), so their chats wait: {', '.join(odd[:5])}")
     from engram import rewire
     for d, dom in config.load().items():
         if vault.is_vault(dom.repo):  # read as it stands: nothing to rewire

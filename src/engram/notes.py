@@ -119,6 +119,28 @@ def noted(root: Path, stem: str, part: Part) -> dict | None:
     return next((n for n in read(root) if n["fm"].get("chat") == stem and n["fm"].get("start") == part.start), None)
 
 
+def unread(root: Path, stem: str, parts: list[Part]) -> dict[int, str]:
+    """Each session of the chat whose note is on disk but isn't read as its own (its front matter broken, or no id, or
+    its chat or start edited by hand), by its first line -> that note's path: the chat waits for it."""
+    have = {(n["fm"].get("chat"), n["fm"].get("start")) for n in read(root)}
+    f = folder(root)
+    return {part.first: rel for part in parts if f and (stem, part.start) not in have
+            and (Path(root) / (rel := note_path(f, note_id(stem, part)))).exists()}
+
+
+def untaken(root: Path | None) -> list[str]:
+    """The notes whose front matter reads but that no session takes as its own: no id, or one its chat and start
+    don't make (edited by hand). One that doesn't read is named under `front matter`."""
+    base = Path(root) / folder(root) if root and folder(root) else None
+    out = []
+    for p in sorted(base.rglob("*-note-*.md")) if base and base.exists() else []:
+        fm, _, bad = frontmatter.page(p.read_text())
+        made = hashlib.sha256((str((fm or {}).get("chat", "")) + str((fm or {}).get("start", ""))).encode()).hexdigest()[:4]
+        if not bad and (not fm or fm.get("id") != p.stem or not p.stem.endswith(made)):
+            out.append(p.relative_to(root).as_posix())
+    return out
+
+
 def refs(root: Path | None) -> dict[str, str]:
     """note id -> the ref its note is indexed as (a whole note is one record)."""
     return {n["fm"]["id"]: f"{n['path']}#" for n in read(root)}
@@ -130,8 +152,8 @@ def note_id(stem: str, part: Part) -> str:
     return f"{t:%Y%m%d-%H%M%S}-note-{hashlib.sha256((stem + part.start).encode()).hexdigest()[:4]}"
 
 
-def note_path(cfg: Settings, nid: str) -> str:
-    return f"{cfg.folder}/{nid[:4]}/{nid[4:6]}/{nid}.md"
+def note_path(folder: str, nid: str) -> str:
+    return f"{folder}/{nid[:4]}/{nid[4:6]}/{nid}.md"
 
 
 def recent(root: Path, n: int = 5) -> list[dict]:

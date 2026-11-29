@@ -1,5 +1,6 @@
 """Change 4 of the inner-work spec: each working session is saved as one note in the repo (tests 17-31). The model's
 replies are canned: these check what engram's code does with them."""
+import contextlib
 import json
 import subprocess
 from datetime import timedelta
@@ -213,6 +214,37 @@ def test_a_refile_of_two_sessions_waits_whole_while_the_first_ones_note_doesnt_r
     w.run(filer, now=LATER + timedelta(days=1, hours=2))
     assert len(filer.of("file")) == 2  # both sessions read again, each beside its note
     assert len(w.notes_of(1)) == 2 and first.read_bytes() == good
+
+
+@pytest.mark.parametrize("how", ["broken", "start edited"])
+def test_a_return_to_a_chat_whose_note_doesnt_read_waits_so_its_note_follows_it_once_mended(inner, capsys, how):
+    from engram import capture
+    from engram.cli import main
+    w = inner(record=False)
+    w.chat(1, upto=40)
+    w.run(Model(chat1_note()))
+    first = one_note(w)
+    path, good = first["path"], first["path"].read_bytes()
+    rel = path.relative_to(w.repo).as_posix()
+    text = path.read_text()
+    path.write_text(text.replace("---\n", "---\nstories: [x\n", 1) if how == "broken"
+                    else text.replace(f"start: {first['fm']['start']}", "start: x", 1))
+    chat = w.chat(1)  # two days later, the same chat: its second session
+    filer = Model(chat1_second_note())
+    for hour in (0, 1):
+        out = w.run(filer, now=LATER + timedelta(days=1, hours=hour))
+        assert not filer.of("file") and len(list((w.repo / "notes").rglob("*.md"))) == 1  # no second note
+        assert [d for d in out["dropped"] if rel in d["why"] and "waits" in d["why"]]
+    with contextlib.closing(capture.db()) as c:
+        assert c.execute("SELECT bytes FROM filed WHERE session = ?", (chat.stem,)).fetchone() == (0,)
+    assert summarize.plan(chat, D) is None  # its lines aren't summarized meanwhile
+    capsys.readouterr()
+    main(["health"])
+    assert rel in capsys.readouterr().out
+    path.write_bytes(good)  # mended
+    w.run(filer, now=LATER + timedelta(days=1, hours=2))
+    notes = w.notes_of(1)
+    assert len(notes) == 2 and notes[1]["fm"].get("follows") == first["fm"]["id"] and len(filer.of("file")) == 1
 
 
 def test_25_a_check_in_gets_no_note_and_its_one_fact_is_an_entry(inner):

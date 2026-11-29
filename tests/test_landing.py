@@ -1186,7 +1186,8 @@ def test_a_landing_in_the_checkout_cut_short_is_logged_by_the_next_after_the_rem
     assert reviewed not in git(repo.parent / "origin.git", "rev-list", "main").split()  # still never pushed
 
 
-def test_a_pull_request_a_landing_cut_short_left_open_is_closed_once_the_change_lands_in_the_checkout(hosted, monkeypatch):
+def test_a_pull_request_a_landing_cut_short_left_open_is_closed_once_the_route_is_the_checkouts_landed_or_not(hosted,
+                                                                                                    monkeypatch):
     repo, remote = hosted["repo"], hosted["remote"]
     head = refine._head(repo)
     w = change(repo)
@@ -1199,6 +1200,7 @@ def test_a_pull_request_a_landing_cut_short_left_open_is_closed_once_the_change_
     git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's, unpushed")  # strictly ahead: the route is the checkout's
     with pytest.raises(SystemExit, match=f"{HEAD} won't fast-forward onto main; rebase it once on main"):
         landing.land(w)
+    assert not hosted["prs"]("open") and not git(remote, "branch", "--list", "refinement/*")  # so a pass may drop it now
     git(w, "rebase", "-q", "main")
     assert landing.land(w).startswith(f"landed {HEAD} on main in this checkout only")
     assert not hosted["prs"]("open") and not hosted["prs"]("merged")  # so merging it on GitHub can't land it again

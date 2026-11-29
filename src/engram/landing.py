@@ -334,7 +334,8 @@ def land(worktree: Path) -> str:
     the remote took it is found by the next. The landed commit is logged as reviewed for the check at the pass's end, and
     the worktree and branch are cleared. Where the checkout's default branch is strictly ahead of the remote's (the
     owner's commits, unpushed), it lands there alone, with no pull request and no push: pushing theirs is the owner's
-    call; a pull request on GitHub that a landing of it cut short left open, before the route flipped, is closed."""
+    call; a pull request on GitHub that a landing of it cut short left open, before the route flipped, is closed first,
+    whether this one lands or not."""
     ch = _change(worktree, landing=True)
     repo, branch, target = ch["repo"], ch["branch"], ch["target"]
     begun = {r["landing"] for r in refine.reviews() if "landing" in r and r["repo"] == str(repo) and r["branch"] == branch}
@@ -342,6 +343,8 @@ def land(worktree: Path) -> str:
     slug = (m := HOSTED.search(ch["remote"])) and m[1]
     hosted = ch["push"] and slug
     left = slug if hosted or begun else None  # where a landing of it may have left a pull request
+    if left and not ch["push"]:  # the checkout's route: merging one on GitHub would land it again
+        _withdraw(repo, left, branch)
     if ch.get("taken"):
         if not started:
             sys.exit(f"engram refine: {branch} changes nothing {target} doesn't have")
@@ -366,13 +369,10 @@ def land(worktree: Path) -> str:
 
 def _finish(ch: dict, landed: str, url: str, slug: str | None) -> str:
     """A landing the default branch has, logged as reviewed, then cleared: the worktree and branch, and on GitHub each
-    branch a landing left there whose pull request reads merged, and, for a landing in the checkout, its own at once,
-    with any pull request it has open there closed. The checkout then catches up where it can."""
+    branch a landing left there whose pull request reads merged. The checkout then catches up where it can."""
     repo, branch, target = ch["repo"], ch["branch"], ch["target"]
     _record({"repo": str(repo), "branch": branch, "landed": [landed], "patch": refine.mark(repo, landed)})
     with contextlib.suppress(SystemExit):
-        if slug and not ch["push"]:  # landed in the checkout: merging one on GitHub would land it again
-            _withdraw(repo, slug, branch)
         if slug:
             _tidy(repo, slug)
     _git(repo, "worktree", "remove", "--force", str(ch["worktree"]))

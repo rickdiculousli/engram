@@ -152,26 +152,23 @@ def current(d: Path, label: str, args: list[str], log: Path, hourly: bool = Fals
 
 
 def running(label: str) -> bool:
-    """Whether launchd or systemd has a run of the job going now."""
-    if KIND == "launchd":
-        said = _run(LAUNCHCTL, "print", f"gui/{os.getuid()}/{label}").stdout  # the job's own state, one tab in
-        return bool(re.search(r"^\tstate = running$", said, re.M))
-    return _run("systemctl", "--user", "is-active", f"{label}.service").stdout.strip() in ("activating", "deactivating")
+    """Whether launchd has a run of the job going now: a Mac's question, since there a reload stops it."""
+    said = _run(LAUNCHCTL, "print", f"gui/{os.getuid()}/{label}").stdout  # the job's own state, one tab in
+    return bool(re.search(r"^\tstate = running$", said, re.M))
 
 
 def up_since() -> datetime:
-    """When the box last booted or woke: a run missed asleep starts then, so the time before it isn't a stopped job."""
+    """When the box last booted, or on a Mac last woke: a run missed asleep starts then, so the time before it isn't a
+    stopped job."""
     if KIND == "launchd":
         try:  # one line each, `{ sec = <epoch>, usec = ... } <date>`
             said = _run(SYSCTL, "-n", "kern.boottime", "kern.waketime").stdout
         except OSError:
             said = ""
         boot = 0.0
-    else:  # the last resume is when systemd's sleep.target last stopped
-        said = (_run("systemctl", "show", "sleep.target", "-P", "ActiveExitTimestamp", "--timestamp=unix").stdout
-                if shutil.which("systemctl") else "")
-        boot = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
-    return datetime.fromtimestamp(max([boot, *map(float, re.findall(r"(?:\bsec = |@)(\d+)", said))])).astimezone()
+    else:
+        said, boot = "", time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+    return datetime.fromtimestamp(max([boot, *map(float, re.findall(r"\bsec = (\d+)", said))])).astimezone()
 
 
 def loaded(label: str) -> bool:

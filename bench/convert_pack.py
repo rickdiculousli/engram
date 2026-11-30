@@ -3,7 +3,11 @@
 prompt prints with the first 16 hex of its text's SHA-256. It writes only inside the folder it's given, and stops,
 saying what, at anything config can't say.
 
-usage: uv run python bench/convert_pack.py <folder>
+usage: uv run python bench/convert_pack.py <folder> [--old-core-defaults]
+
+`--old-core-defaults` writes into the converted pack what the release before this form supplied a pack that left them
+unset (OLD_CORE, PHRASES), so a pack that relied on them renders the same: the statuses of a thing still going, stopped
+and left unsaid, for a pack that follows things, and what a way in's names lose to be its phrases.
 """
 import ast
 import builtins
@@ -14,12 +18,16 @@ import inspect
 import json
 import re
 import sys
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 
 from engram import now, pack
 
 sys.dont_write_bytecode = True  # nothing of the converter's left in the folder it converts
+OLD_CORE = {"ongoing": frozenset({"taking", "prn", "active"}), "plain": frozenset({"taking", "active"}),
+            "finished": frozenset({"stopped", "done", "concluded", "ruled out", "resolved", "replaced", "inactive"})}
+PHRASES = pack.Forms(r"[\d.]+\s*(%|mg|mcg)", frozenset({"topical", "oral", "cream", "ointment", "solution", "drops", "spray",
+                                                       "gel", "foam", "shampoo", "tablet", "capsule"}))
 
 
 def old(folder: Path) -> pack.Pack:
@@ -74,6 +82,8 @@ def settings(p: pack.Pack) -> dict:
         out["health"] = out["health"].__name__
     if "summary_rules" in out:
         out["summary_rules"] = out["summary_rules"][0]
+    if "phrases" in out:
+        out["phrases"] = {"strip": p.phrases.strip, "drop": p.phrases.drop}
     return {**out, "current": cur} if cur else out
 
 
@@ -157,9 +167,13 @@ def differences(a: pack.Pack, b: pack.Pack) -> list[str]:
     return out
 
 
-def convert(folder: Path) -> list[str]:
+def convert(folder: Path, old_core: bool = False) -> list[str]:
     """The new form written beside the old one, and what reads otherwise (empty when the two are one pack)."""
     p = old(folder)
+    if old_core:
+        if p.current != pack.Current():
+            p.current = replace(p.current, **{k: v for k, v in OLD_CORE.items() if not getattr(p.current, k)})
+        p.phrases = p.phrases if p.phrases.strip or p.phrases.drop else PHRASES
     s = settings(p)
     (folder / pack.SETTINGS).write_text(toml(s))
     words = folder / pack.WORDS
@@ -179,9 +193,11 @@ def convert(folder: Path) -> list[str]:
 
 
 def main(argv: list[str]):
+    old_core = "--old-core-defaults" in argv
+    argv = [a for a in argv if a != "--old-core-defaults"]
     if len(argv) != 1:
         sys.exit(__doc__)
-    if wrong := convert(Path(argv[0]).expanduser()):
+    if wrong := convert(Path(argv[0]).expanduser(), old_core):
         sys.exit("the converted pack reads otherwise: " + ", ".join(wrong))
     print("the same pack: every prompt's bytes and every field equal")
 

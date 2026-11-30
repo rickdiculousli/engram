@@ -1093,12 +1093,12 @@ def mark(domain: str, path: Path, upto: int, size: int):
 RENEW_CONTEXT = 4000  # the end of Claude's message before his that the renewal call sees: where a question sits
 
 
-def _naming(names: list[set[str]], name: str) -> re.Pattern | None:
+def _naming(names: list[set[str]], name: str, cut: pack.Forms) -> re.Pattern | None:
     """What names a thing in talk, generously: every form of every name it goes by, and each word of four letters or
     more in their barest forms. The call and the quote check do the deciding."""
     from engram.sources import waysin
     words = {f for forms in names for f in forms} | {w for f in names[-1] for w in f.split() if len(w) >= 4}
-    words = {w for w in words | set(waysin.entity_phrases(name)) if len(w) >= 3}
+    words = {w for w in words | set(waysin.entity_phrases(name, cut)) if len(w) >= 3}
     return re.compile(r"\b(" + "|".join(sorted(map(re.escape, words), key=len, reverse=True)) + r")\b", re.I) if words else None
 
 
@@ -1123,7 +1123,7 @@ def renew(domain: str, root: Path, path: Path, upto: int, ask=None, dry_run: boo
     day = date.fromisoformat(max([when[l] for l in later if l in when] or [_now().date().isoformat()]))
     forms, cur = now_mod.names(st), now_mod.spec(st)
     marked = {c.thing: c for c in now_mod._chain(st, day) if now_mod.mark(c, day, cur)}
-    naming = {t: _naming(forms.get(t, [set(), set(), set()]), c.name) for t, c in marked.items()}
+    naming = {t: _naming(forms.get(t, [set(), set(), set()]), c.name, p.phrases) for t, c in marked.items()}
     named = {t: [l for l, words in later.items() if rx and rx.search(f"{before.get(l, '')}\n{words}")
                  and now_mod.mark(marked[t], date.fromisoformat(when.get(l, day.isoformat())), cur)]
              for t, rx in naming.items()}

@@ -1,6 +1,6 @@
 """Standard labels for what Claude reads. A record keeps its attribution in full; output prints it short, with one key.
 Who said it is one of four sources (.engram/README.md): the owner, worked out with Claude, a Claude suggestion he hasn't
-adopted, or an outside source, named from the record's people list (`[people]` in its engram.toml) so one clinician
+adopted, or an outside source, named from the record's people list (`[people]` in its engram.toml) so one person
 reads the same everywhere."""
 import hashlib
 import re
@@ -38,9 +38,10 @@ def people(conf: config.Record) -> dict[str, str]:
     return out
 
 
-def by_pattern() -> re.Pattern:
-    """What a record's `by` may say: the owner, worked out with Claude, a Claude suggestion, a clinician or another source."""
-    return re.compile(rf"^({re.escape(config.owner_id())}|with-claude|claude-suggestion|clinician:.+|other:.+)$")
+def by_pattern(team: str = "") -> re.Pattern:
+    """What a record's `by` may say: the owner, worked out with Claude, a Claude suggestion, one of the people the owner
+    sees (`team`, the pack's `by:` prefix for them) or another source."""
+    return re.compile(rf"^({re.escape(config.owner_id())}|with-claude|claude-suggestion|{re.escape(team) + ':.+|' if team else ''}other:.+)$")
 
 
 def coded(label: str) -> bool:

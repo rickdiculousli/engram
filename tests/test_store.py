@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import git, make_repo
+from conftest import git, make_repo, write_pack
 from engram import dates, frontmatter, lint
 from engram.store import Store, event_id
 
@@ -470,7 +470,8 @@ def test_a_way_in_lights_its_records_and_names_a_chain(repo, env):
     (repo / ".engram/engram.toml").write_text((repo / ".engram/engram.toml").read_text() + '[ways.treatment]\nlists = ["state-events.jsonl"]\n'
                                       '[people.a]\nname = "Dr. A"\naliases = ["Dr. A (PT)"]\nsay = ["Dr. A"]\n')
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    env["set_repo"]("medical", repo)
+    phrases = '[phrases]\nstrip = \'[\\d.]+\\s*(%|mg|mcg)\'\ndrop = ["topical", "cream"]\n'  # what its names lose
+    env["set_repo"]("medical", repo, pack=write_pack(env["tmp"] / "pack", phrases))
     main(["ingest", "--repo", "medical"])
     db = open_index(index_path("medical"), readonly=True).db
     assert waysin.named(db, "how did zentrazole go") == [("treatment", "zentrafen", "zentrazole")]  # the generic names it too

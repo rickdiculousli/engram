@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS way_ref (kind TEXT NOT NULL, key TEXT NOT NULL, ref T
 MAX_WORDS = 4  # a longer phrase (a quoted sentence) never turns up whole in a question, so it doesn't name a way in
 LINKED = ("note", "tag", "thread")  # a vault's, and a thread the filer made: they light what links to them or carries
 # them, never mere mentions (their names are everyday words: "dad", "work")
-FORMS = {"topical", "oral", "cream", "ointment", "solution", "drops", "spray", "gel", "foam", "shampoo", "tablet", "capsule"}
 
 
 def recurring(conf: config.Record) -> tuple[str, str] | None:
@@ -40,25 +39,25 @@ def page(conf: config.Record, slug: str) -> str:
     return f"{folder}/{slug}.md#{section}"
 
 
-def _phrases(*names: str) -> list[str]:
+def _phrases(cut, *names: str) -> list[str]:  # `cut`: the pack's `phrases`
     out = []
     for n in names:
-        n = re.sub(r"\s+", " ", re.sub(r"[\d.]+\s*(%|mg|mcg)|[()]", " ", n)).strip(" ,;-").lower()
-        if n and len(n) > 2 and len(n.split()) <= MAX_WORDS and n not in FORMS:
+        n = re.sub(r"\s+", " ", re.sub(r"[()]", " ", re.sub(cut.strip, " ", n) if cut.strip else n)).strip(" ,;-").lower()
+        if n and len(n) > 2 and len(n.split()) <= MAX_WORDS and n not in cut.drop:
             out.append(n)
     return list(dict.fromkeys(out))
 
 
-def entity_phrases(entity: str, whole: bool = False) -> list[str]:
-    """What names a medication in text: its brand, its generic (the bracket's first part), and the first word of a long
-    brand ("olopatadine" of a long name). A name kept whole (the pack's `whole_names`) is named by itself alone, at any
+def entity_phrases(entity: str, cut, whole: bool = False) -> list[str]:
+    """What names a thing in text: its name, its second name (the bracket's first part), and the first word of a long
+    name ("olopatadine" of a long name). A name kept whole (the pack's `whole_names`) is named by itself alone, at any
     length: a practice is said by its whole name, and four words of it name something else."""
     if whole:
         n = " ".join(entity.lower().split())
         return [n] if len(n) > 2 else []
     brand, _, generic = entity.partition("(")
     first = brand.split()[0] if len(brand.split()) > 1 and len(brand.split()[0]) >= 6 else ""
-    return _phrases(brand, generic.split(",")[0], first)
+    return _phrases(cut, brand, generic.split(",")[0], first)
 
 
 def _keys(d: Domain, conf: config.Record, docs: list[tuple], st) -> dict[tuple[str, str], dict]:
@@ -66,7 +65,8 @@ def _keys(d: Domain, conf: config.Record, docs: list[tuple], st) -> dict[tuple[s
     from engram import pack
     repo, ways, out = d.repo, conf.ways, {}
     refs = [r for r, *_ in docs]
-    whole = pack.load(d.name).current.whole_names
+    own = pack.load(d.name)
+    whole, cut = own.current.whole_names, own.phrases
     called = lambda entity: entity.strip().lower() if whole else entity.partition("(")[0].strip().lower()
 
     def add(kind, key, phrases, lit=(), roles=()):
@@ -77,54 +77,54 @@ def _keys(d: Domain, conf: config.Record, docs: list[tuple], st) -> dict[tuple[s
 
     for pid, p in conf.people.items():
         aliases = {a.lower() for a in p.aliases}
-        add("person", pid, _phrases(*p.say),
+        add("person", pid, _phrases(cut, *p.say),
             [r for r, _, author in docs if (author.split(":", 1)[1] if ":" in author else author).lower() in aliases],
-            _phrases(*p.roles))
+            _phrases(cut, *p.roles))
     t = ways.treatment
     for f in t.lists:
         for n, line in enumerate((repo / f).read_text().splitlines() if (repo / f).exists() else [], 1):
             if line.strip():
                 entity = json.loads(line).get("entity", "")
-                add("treatment", called(entity), entity_phrases(entity, whole), [f"{f}:{n}"])
+                add("treatment", called(entity), entity_phrases(entity, cut, whole), [f"{f}:{n}"])
     if t.entities:  # entries naming a medication (a med-change's entity), once log pages are gone
         for e in st.events(kind=t.entities):
             entity = str(e.fm.get("entity", ""))
             if entity:
-                add("treatment", called(entity), entity_phrases(entity, whole), [e.id])
+                add("treatment", called(entity), entity_phrases(entity, cut, whole), [e.id])
     if t.series_about:  # a treatment series: every entry about it
         for e in st.events():
             for a in e.about:
                 if a.startswith("series/") and not a.split("/", 1)[1].startswith("_") and a != "series/meds" and e.kind != "link":
                     name = a.split("/", 1)[1].replace("-", " ")
-                    add("treatment", name, _phrases(name), [e.id])
+                    add("treatment", name, _phrases(cut, name), [e.id])
     for pat in t.series_docs:  # a treatment's own document
         for r in refs:
             if fnmatchcase(r, pat):
                 stem = r.split("#", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                add("treatment", stem.replace("-", " "), _phrases(stem.replace("-", " ")), [r])
+                add("treatment", stem.replace("-", " "), _phrases(cut, stem.replace("-", " ")), [r])
     for pat in t.series:
         for r in refs:
             if fnmatchcase(r, pat) and not r.rsplit("/", 1)[-1].startswith("_"):
                 stem = r.split("#", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                add("treatment", stem.replace("-", " "), _phrases(stem.replace("-", " ")), [r])
+                add("treatment", stem.replace("-", " "), _phrases(cut, stem.replace("-", " ")), [r])
     for pat in ways.theory.threads if ways.theory else ():  # a loop or condition by its name: its own file
         from engram import frontmatter
         for f in sorted(repo.glob(pat + ".md")) if repo else []:
             fm, _, _ = frontmatter.page(f.read_text())
             if fm and fm.get("id"):
                 rel = f.relative_to(repo).as_posix()
-                add("theory", fm["id"], _phrases(*[str(s) for s in fm.get("say") or []]), [r for r in refs if r.split("#", 1)[0] == rel])
+                add("theory", fm["id"], _phrases(cut, *[str(s) for s in fm.get("say") or []]), [r for r in refs if r.split("#", 1)[0] == rel])
     for pat in ways.test.files:
         for r in refs:
             if fnmatchcase(r.split("#", 1)[0], pat):
                 stem = r.split("#", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
                 name = re.sub(r"[-_]?\d{4}(-\d\d)?(-\d\d)?.*$", "", stem).replace("-", " ").replace("_", " ")
-                add("test", name, _phrases(name), [r])
+                add("test", name, _phrases(cut, name), [r])
     for pat in ways.symptom.pages:
         for r in refs:
             if fnmatchcase(r, pat):
                 slug = r.split("#", 1)[0].rsplit("/", 1)[-1].removesuffix(".md")
-                add("symptom", slug, _phrases(slug.replace("-", " ")), [r])
+                add("symptom", slug, _phrases(cut, slug.replace("-", " ")), [r])
     return out
 
 
@@ -135,9 +135,11 @@ def sync(idx, d: Domain, conf: config.Record, st, more: list = ()) -> int:
     db.executescript(SCHEMA)
     docs = [(r, t, a) for r, t, a in db.execute("SELECT DISTINCT coalesce(parent, ref), title, author FROM doc")]
     keys = _keys(d, conf, docs, st)
+    from engram import pack
+    cut = pack.load(d.name).phrases
     for w in more:
         k = keys.setdefault((w.kind, w.key), {"phrases": [], "refs": set(), "roles": []})
-        said = [p.lower() for p in w.phrases] if w.kind == "tag" else _phrases(*w.phrases)  # a tag the owner asks by, however short
+        said = [p.lower() for p in w.phrases] if w.kind == "tag" else _phrases(cut, *w.phrases)  # a tag the owner asks by, however short
         k["phrases"] += [p for p in said if p not in k["phrases"]]
         k["refs"] |= set(w.refs)
     if made := threads.creatable(conf):  # a created thread by any of its names, however long: what's on it
@@ -149,7 +151,7 @@ def sync(idx, d: Domain, conf: config.Record, st, more: list = ()) -> int:
         for to in dict.fromkeys(r for (r,) in db.execute(  # in the order a scan read them before an index on rel
                 "SELECT to_ref FROM link WHERE family = 'evidence' AND rel IN ('strengthens', 'weakens') ORDER BY rowid")):
             if m := re.match(r".*/(D\d+)-([\w-]+)\.md$", to.split("#", 1)[0]):
-                w = keys.setdefault(("theory", m.group(1)), {"phrases": _phrases(m.group(1), m.group(2).replace("-", " ")), "refs": set(), "roles": []})
+                w = keys.setdefault(("theory", m.group(1)), {"phrases": _phrases(cut, m.group(1), m.group(2).replace("-", " ")), "refs": set(), "roles": []})
                 w["refs"] |= {to} | {f for (f,) in db.execute("SELECT from_ref FROM link WHERE to_ref = ? AND family = 'evidence'", (to,))}
     names = {}
     for (kind, key), w in keys.items():

@@ -79,8 +79,9 @@ class Current:
     ahead_dir: str = ""  # a folder whose documents are named by a date ahead
     team: tuple[str, str] = ("", "")  # the `by:` prefix of the people the owner sees, and what the picture calls them
     name_forms: Forms | None = None  # how an entity's name gives its plainer forms; none, it's only as written
-    ongoing: frozenset[str] = frozenset({"taking", "prn", "active"})  # the statuses of a thing still going
-    finished: frozenset[str] = frozenset({"stopped", "done", "concluded", "ruled out", "resolved", "replaced", "inactive"})
+    ongoing: frozenset[str] = frozenset()  # the statuses of a thing still going
+    finished: frozenset[str] = frozenset()  # the statuses of a thing that stopped
+    plain: frozenset[str] = frozenset()  # statuses the picture leaves unsaid on a thing's line, the usual ones
     whole_names: bool = False  # a name is whole: never split at a bracket into brand and generic, and a way in at any length
     origin: str = ""  # the theory kind an entity entry must name (`origin`) to be followed: one naming none is an entry
 
@@ -131,6 +132,7 @@ class Pack:
     on_request: frozenset[str] = frozenset()  # sources too big to read before each search: `engram ingest --source <name>`
     summary_rules: tuple[str, str, str] | None = None  # (version, rules, audit) the session summarizer adds for this area
     health: Callable[[Path], str | None] | None = None  # what's wrong between the repo and this pack, in a line, or None
+    phrases: Forms = Forms()  # what a way in's names lose to be its phrases: a pattern cut out, a phrase that's only a word
 
 
 NONE = Pack()
@@ -146,6 +148,7 @@ class Settings:  # pack.toml: Pack's fields as written, a function named by its 
     on_request: frozenset[str] = frozenset()
     summary_rules: str = ""  # the rules' version; their two texts are the prompt files SUMMARY names
     health: str = ""
+    phrases: Forms = Forms()
 
 
 def app_kind(root: Path) -> str:
@@ -204,7 +207,7 @@ def load_dir(name: str, path: Path) -> Pack:
         fns = vars(mod)
     return Pack(prompts=prompts, current=s.current, kinds=s.kinds, occurrence_kinds=s.occurrence_kinds,
                 relink_skip=s.relink_skip, read={src: fns[fn] for src, fn in s.read.items()}, on_request=s.on_request,
-                summary_rules=rules, health=fns[s.health] if s.health else None)
+                summary_rules=rules, health=fns[s.health] if s.health else None, phrases=s.phrases)
 
 
 def needs(p: Pack, rec: config.Record) -> list[str]:

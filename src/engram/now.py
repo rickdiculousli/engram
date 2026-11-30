@@ -69,7 +69,7 @@ def spec(st: Store) -> pack.Current:
 
 
 def base(name: str, cur: pack.Current) -> str:
-    """An entity's name without its bracket (a medication's generic), unless the pack keeps names whole."""
+    """An entity's name without its bracket (a second name for it), unless the pack keeps names whole."""
     return name if cur.whole_names else name.split("(")[0]
 
 
@@ -183,13 +183,13 @@ def _first_session(st: Store, thing: str, corrected: set[str], start: tuple[str,
     return min(days, key=dates.key) if days else ""  # as the record wrote it: a month stays a month
 
 
-def _said(evs: list, own: list, today: date, cur: pack.Current, renewed: list[str] = ()) -> str:
+def _said(evs: list, own: list, today: date, cur: pack.Current, cut: pack.Forms, renewed: list[str] = ()) -> str:
     """The day of the owner's last word on an entity's chain, up to today: its entries' dates, its renewals' and those
     of the owner's own dated entries its way in names. "" when its chain has no date."""
     from engram.sources import waysin
     if not any(_day(e) for e in evs):
         return ""
-    phrases = {p for e in evs for p in waysin.entity_phrases(str(e.fm["entity"]), cur.whole_names)}
+    phrases = {p for e in evs for p in waysin.entity_phrases(str(e.fm["entity"]), cut, cur.whole_names)}
     names = re.compile(r"\b(" + "|".join(sorted(map(re.escape, phrases), key=len, reverse=True)) + r")\b", re.I) if phrases else None
     chain = {e.id for e in evs}
     days = [_day(e) for e in evs if _day(e)] + list(renewed)
@@ -259,7 +259,7 @@ def _chain(st: Store, today: date | None = None) -> list[Current]:
                 shown = next((d for e in reversed(evs[:-1]) if (d := detail(e, cur.detail))), "")
             group = cur.groups.get(str(last.fm.get("group", "")), cur.group)
             started, changed = _run_start(evs, cur.detail, cur) if status in cur.ongoing else ("", "")
-            said = _said(evs, own, today, cur, renewed.get(thing, []))
+            said = _said(evs, own, today, cur, pack.for_repo(st.root).phrases, renewed.get(thing, []))
         else:
             prefix = thing.split("/")[0]
             name = str(last.fm.get(prefix) or thing.split("/", 1)[1].replace("-", " "))
@@ -315,7 +315,7 @@ def upcoming(repo: Path, today: date | None = None) -> list[tuple[str, str, str]
     return sorted(out)
 
 
-def care_team(repo: Path, today: date | None = None) -> list[tuple[str, str]]:
+def people_seen(repo: Path, today: date | None = None) -> list[tuple[str, str]]:
     """(name, last seen) for each person the owner sees (the pack's `team`) on the people list with a record in the
     last year, from the entries they wrote and the documents they wrote (by the index, when there is one)."""
     from engram import labels
@@ -420,7 +420,7 @@ def text(repo: Path, today: date | None = None, mark_shown: bool = False) -> str
             return
         lines.append(f"\n{name}:")
         for c in items:
-            label = c.status if c.status not in ("taking", "active") else ""
+            label = c.status if c.status not in cur.plain else ""
             if c.status in cur.finished:
                 since = c.when or "date not sure"
             elif name in cur.threads.values():  # a status line written that day, and when the thread began
@@ -436,7 +436,7 @@ def text(repo: Path, today: date | None = None, mark_shown: bool = False) -> str
     for name in cur.sections:
         if name != "stopped":
             section(name)
-    team = care_team(repo, today)
+    team = people_seen(repo, today)
     if team:
         lines.append(f"\n{cur.team[1]} (seen in the last year):")
         lines += [f"- {n}: last {d}" for n, d in team]

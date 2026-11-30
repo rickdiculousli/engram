@@ -274,6 +274,25 @@ def test_the_converter_writes_each_live_packs_shape_in_the_new_form_and_proves_i
         convert.convert(tmp_path / "two")
 
 
+@pytest.mark.fast
+def test_core_says_no_areas_words_and_the_old_core_defaults_go_into_a_converted_pack_that_relied_on_them(tmp_path):
+    """Statuses still going, stopped or left unsaid, and the strengths and forms a way in's names lose, are the pack's;
+    the converter writes the old core's into a pack when asked."""
+    from engram.sources import waysin
+    convert = _bench("convert_pack")
+    for flag in (False, True):
+        (tmp_path / str(flag)).mkdir()
+        (tmp_path / str(flag) / "__init__.py").write_text(MEDICAL)
+        assert convert.convert(tmp_path / str(flag), flag) == []
+    neutral, old = (pack.load_dir("m", tmp_path / str(flag)) for flag in (False, True))
+    assert (neutral.current.ongoing, neutral.current.finished, neutral.current.plain) == (set(), set(), set())
+    assert old.current.ongoing == {"taking", "prn", "active"} and old.current.plain == {"taking", "active"}
+    assert "ruled out" in old.current.finished
+    assert waysin.entity_phrases("Zorvane 10mg cream", neutral.phrases) == ["zorvane 10mg cream", "zorvane"]
+    assert waysin.entity_phrases("Zorvane 10mg cream", old.phrases) == ["zorvane cream", "zorvane"]
+    assert waysin._phrases(neutral.phrases, "cream") == ["cream"] and waysin._phrases(old.phrases, "cream") == []
+
+
 def test_the_page_script_says_every_page_is_identical_or_names_each_that_differs(env, tmp_path):
     """Two packs over one made-up record: the same pack in two folders renders every page the same; a pack that shows a
     practice's detail from another field changes the picture of where things stand alone."""

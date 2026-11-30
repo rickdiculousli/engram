@@ -1439,7 +1439,7 @@ def test_the_same_occurrence_is_still_a_repeat(tension):
 @pytest.mark.fast
 def test_a_restart_or_a_changed_dose_is_not_a_repeat():
     from engram import now
-    cur = pack.Current(entity_kind="med-change", detail="dose", repeats={"taking": {"taking"}})
+    cur = pack.Current(entity_kind="med-change", detail="dose", repeats={"taking": {"taking"}}, ongoing=frozenset({"taking"}))
     at = lambda thing, status, dose="": (now.Current(thing, "Quillmar", status, "", dose, "", ""), {"quillmar"})
     start = {"entity": "Quillmar", "status": "taking"}
     two = [at("treatment/quillmar", "taking"), at("med/quillmar", "stopped")]  # one thing on two chains

@@ -470,8 +470,10 @@ def _write(st: store.Store, fm: dict, body: str, ends=None):
     for a in fm.get("about", []):
         if prefixes and a.split("/")[0] not in prefixes:
             sys.exit(f"engram: about {a!r} must start with one of {', '.join(prefixes)}")
-    if fm.get("by") and not labels.by_pattern().match(fm["by"]):
-        sys.exit(f"engram: --by is {config.owner_id()}, with-claude, claude-suggestion, clinician:<name> (<role>) or other:<who>")
+    from engram import pack
+    team = pack.for_repo(st.root).current.team[0]
+    if fm.get("by") and not labels.by_pattern(team).match(fm["by"]):
+        sys.exit(f"engram: --by is {config.owner_id()}, with-claude, claude-suggestion, {team + ':<name> (<role>) ' if team else ''}or other:<who>")
     with st.transaction() as tx:
         if ends is not None:
             from engram import docreg
@@ -490,8 +492,10 @@ def cmd_add(a):
     st = _repo(a)
     if not dates.valid(a.date):
         sys.exit("engram: --date is YYYY, YYYY-MM, YYYY-MM-DD or not-sure")
-    if a.kind == "med-change" and (not a.entity or a.status not in ("taking", "paused", "stopped", "planned")):
-        sys.exit("engram: a med-change needs --entity and --status taking|paused|stopped|planned")
+    from engram import pack
+    cur = pack.for_repo(st.root).current
+    if cur.entity_kind and a.kind == cur.entity_kind and (not a.entity or a.status not in cur.statuses):
+        sys.exit(f"engram: a {a.kind} needs --entity and --status {'|'.join(cur.statuses)}")
     body = "" if sys.stdin.isatty() else sys.stdin.read()
     fm = {"title": a.title, "date": a.date, "date_note": a.date_note, "reported": a.reported,
           "approx": "true" if a.date_note and "approx" in a.date_note else "", "kind": a.kind,

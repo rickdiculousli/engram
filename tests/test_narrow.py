@@ -288,6 +288,9 @@ entity_kind = "med-change"
 entity_prefix = "med"
 detail = "dose"
 statuses = ["taking", "stopped"]
+ongoing = ["taking"]
+finished = ["stopped"]
+plain = ["taking"]
 group = "medications"
 sections = ["medications"]
 [current.repeats]

@@ -455,16 +455,11 @@ def default(repo: Path) -> tuple[str, str]:
 
 
 def change(at: Path, base: str, head: str) -> tuple[str, list[str], str]:
-    """The commits from base to head as a review reads them: their diff, git's plumbing one, read as bytes, which an
-    external tool, a text conversion, colour, `GIT_DIFF_OPTS`, a blank line printed empty, a carriage return read as a
-    line's end or a submodule set to be ignored doesn't shape; each `Refinement:` line they tell the owner; and the mark
-    of the two that a review passes and a landing is known by, "" where `git patch-id` finds no patch in the diff. The
-    mark counts the diff's lines, context and file names, and a binary file's blob ids, but not its place in the file,
-    so a rebase that leaves the change and its context alone keeps it. What still shapes the diff: what has git treat a
-    file as binary (an attribute, `diff.<driver>.binary`, `core.bigFileThreshold`), read as "Binary files ... differ"
-    and marked by its blob ids; `core.quotePath` and a diff driver's `algorithm`, which change the mark, so one changed
-    between review and land is refused; and a driver's `funcname` or `xfuncname`, which change only the hunk headers the
-    mark skips."""
+    """The commits from base to head as a review reads them: their diff, git's plumbing one, read as bytes, so the box's
+    diff settings don't shape it; each `Refinement:` line they tell the owner; and the mark of the two that a review
+    passes and a landing is known by, "" where `git patch-id` finds no patch in the diff. The mark counts the diff's
+    lines, context and file names, but not its place in the file, so a rebase that leaves the change and its context
+    alone keeps it."""
     env = {k: v for k, v in os.environ.items() if k != "GIT_DIFF_OPTS"}
     git = lambda *a, stdin=None: subprocess.run(["git", "-C", str(at), *a], input=stdin, capture_output=True,
                                                 env=env).stdout  # bytes: text mode reads a lone CR as a line's end

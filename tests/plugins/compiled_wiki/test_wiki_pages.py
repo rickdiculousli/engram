@@ -4,8 +4,8 @@ from dataclasses import replace
 
 import pytest
 
-from engram import wiki
-from engram.wiki import Answer, Concept, Says, Source, Spark, Steelman, Use
+from engram.plugins.compiled_wiki import wiki
+from engram.plugins.compiled_wiki.wiki import Answer, Concept, Says, Source, Spark, Steelman, Use
 
 HABITS = "Cues beat willpower. A study of 96 people found a median of 66 days to form a habit."
 TALK = "[00:12] Willpower can be trained like a muscle.\n[01:30] Cues fade when life changes."

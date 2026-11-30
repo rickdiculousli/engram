@@ -16,8 +16,9 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from engram import commitmsg, config, llm, pack, parking, recsum, store, verbatim, wiki
+from engram import commitmsg, config, llm, pack, parking, recsum, store, verbatim
 from engram.paths import data_path
+from engram.plugins.compiled_wiki import wiki
 
 ENTRIES = ("source", "spark")
 JOB = "compile"  # its job in `parking`: an item, by its area and ref, on its text
@@ -361,7 +362,7 @@ def _retry(prompt: str, why: dict[str, list[str]], src: list[str]) -> str:
 @contextlib.contextmanager
 def _compiler_commit():
     """The pre-commit lets only the compiler change `wiki/` (lint.WIKI_ENV)."""
-    from engram import lint
+    from engram.plugins.compiled_wiki import lint
     before = os.environ.get(lint.WIKI_ENV)
     os.environ[lint.WIKI_ENV] = "1"
     try:

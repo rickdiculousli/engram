@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from conftest import PAGE_MD, REWIRE, git, make_repo
-from engram import capture, frontmatter, intake, lint, parking, search, store
+from engram import capture, frontmatter, lint, parking, search, store
+from engram.plugins.compiled_wiki import intake
 
 TOML = """[domain]
 name = "essays"
@@ -186,7 +187,7 @@ def test_the_filer_writes_only_the_kinds_the_pack_offers(area, tmp_path):
 
 @pytest.mark.fast
 def test_entries_compile_once_drafts_after_a_day_and_a_published_post_at_once(area):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     st = store.Store(area)
     src = intake.add(st, "quote", "Small cues add up.", by="Ada Lane")
     its = cmp.items(area)
@@ -249,7 +250,7 @@ def test_a_source_kept_where_the_pack_compiles_fails_the_test_before_any_model_c
 @pytest.fixture
 def compiled(area):
     """Two sources compiled from fixed replies: a note, then a transcribed talk."""
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     st = store.Store(area)
     s1 = intake.add(st, "note", HABITS, by="Ada Lane", title="A habits study")
     r = cmp.compile_item("essays", s1.id, ask=replies(FIRST))
@@ -258,7 +259,8 @@ def compiled(area):
 
 
 def test_a_source_writes_its_page_and_its_concepts_in_one_commit(compiled):
-    from engram import compile as cmp, recsum
+    from engram import recsum
+    from engram.plugins.compiled_wiki import compile as cmp
     repo = compiled["repo"]
     assert git(repo, "log", "-1", "--format=%s").strip() == f"engram: the wiki from {compiled['s1']}, 3 pages"
     assert sorted(git(repo, "show", "--name-only", "--format=", "HEAD").split("\n")[:-1]) == [
@@ -274,7 +276,7 @@ def test_a_source_writes_its_page_and_its_concepts_in_one_commit(compiled):
 
 
 def test_a_page_whose_properties_dont_read_at_head_is_named_when_the_book_is_read(compiled):
-    from engram import compile as cmp, wiki
+    from engram.plugins.compiled_wiki import compile as cmp, wiki
     repo, page = compiled["repo"], compiled["repo"] / "wiki/concepts/Cues.md"
     page.write_text(page.read_text().replace('pillar: "habits"', "pillar: [habits", 1))
     git(repo, "commit", "-q", "--no-verify", "-am", "an edit made past lint")
@@ -284,7 +286,7 @@ def test_a_page_whose_properties_dont_read_at_head_is_named_when_the_book_is_rea
 
 
 def test_a_second_source_adds_to_a_page_and_leaves_the_rest_byte_for_byte(compiled):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     repo = compiled["repo"]
     s2 = intake.add(store.Store(repo), "video", TALK, by="Ben Ode", transcribed_by="claude-opus-5-5", title="A talk")
     ask = replies({"summary": [{"text": "Willpower can be trained.", "quote": "Willpower can be trained"}],
@@ -305,7 +307,7 @@ def test_a_second_source_adds_to_a_page_and_leaves_the_rest_byte_for_byte(compil
 
 
 def test_a_draft_sets_its_line_and_may_revise_the_summary(compiled):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     repo = compiled["repo"]
     ask = replies({"concepts": [{"name": "Cues", "summary": "Cues start habits, streaks don't. The owner trusts cues.",
                                  "line": "Says a streak is a story told after the cue did the work.",
@@ -322,7 +324,7 @@ def test_a_draft_sets_its_line_and_may_revise_the_summary(compiled):
 
 
 def test_a_spark_lands_verbatim_under_its_concept_and_on_its_source(compiled):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     repo = compiled["repo"]
     spark = intake.add(store.Store(repo), "spark", "Maybe the reward matters less than the cue.", sparked_by=compiled["s1"])
     r = cmp.compile_item("essays", spark.id, ask=replies({"concept": "Cues", "summary": None}))
@@ -337,7 +339,7 @@ def test_a_spark_lands_verbatim_under_its_concept_and_on_its_source(compiled):
 
 
 def test_a_failing_page_is_asked_again_once_then_parked_and_the_rest_lands(compiled):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     repo = compiled["repo"]
     s3 = intake.add(store.Store(repo), "note", "Streaks feel good. Breaking one feels worse than it is.", title="On streaks")
     bad = {"name": "Cues", "quote": "Cues are everything.", "position": "Cues win."}
@@ -356,7 +358,7 @@ def test_a_failing_page_is_asked_again_once_then_parked_and_the_rest_lands(compi
 
 
 def test_a_source_page_that_fails_fails_the_item_and_twice_parks_it(compiled):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     repo = compiled["repo"]
     s3 = intake.add(store.Store(repo), "note", "Sleep resets willpower.", title="On sleep")
     before = git(repo, "rev-parse", "HEAD")
@@ -371,7 +373,8 @@ def test_a_source_page_that_fails_fails_the_item_and_twice_parks_it(compiled):
 
 
 def test_only_the_compiler_changes_the_wiki_and_wiki_syntax_stays_out_of_the_writing(area, tmp_path):
-    from engram import compile as cmp, setup
+    from engram import setup
+    from engram.plugins.compiled_wiki import compile as cmp
     setup.setup(area, tmp_path / "LaunchAgents", load=False)
     s1 = intake.add(store.Store(area), "note", HABITS, by="Ada Lane", title="A habits study")
     assert cmp.compile_item("essays", s1.id, ask=replies(FIRST))["ok"]  # through the pre-commit
@@ -388,7 +391,7 @@ def test_only_the_compiler_changes_the_wiki_and_wiki_syntax_stays_out_of_the_wri
 
 
 def test_a_run_compiles_what_is_due_one_run_per_area(area):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     s1 = intake.add(store.Store(area), "note", HABITS, by="Ada Lane", title="A habits study")
     ask = replies(FIRST, {"concepts": [{"name": "Cues", "line": "Cues beat willpower, as the post says."}]})
     with cmp.lock("essays"):
@@ -400,7 +403,7 @@ def test_a_run_compiles_what_is_due_one_run_per_area(area):
 
 
 def test_the_index_and_open_list_are_written_from_the_pages_and_a_rebuild_is_byte_identical(compiled):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     repo = compiled["repo"]
     cmp.compile_item("essays", "drafts/streaks.md", ask=replies({"concepts": [{"name": "Cues", "line": "Streaks follow cues.",
                                                                                "answers": [{"steelman": "S1", "quote": "A streak is a story we tell"}]}]}))
@@ -431,7 +434,7 @@ def test_the_index_and_open_list_are_written_from_the_pages_and_a_rebuild_is_byt
 
 
 def test_the_health_check_merges_with_the_alias_kept_and_every_link_repointed(compiled):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     repo = compiled["repo"]
     st = store.Store(repo)
     s2 = intake.add(st, "note", "Habit cues are triggers. Triggers make habits automatic.", title="On triggers")
@@ -480,7 +483,8 @@ def test_the_health_check_merges_with_the_alias_kept_and_every_link_repointed(co
 
 
 def test_a_published_draft_s_links_follow_its_move_with_no_model_call(area, tmp_path):
-    from engram import compile as cmp, setup
+    from engram import setup
+    from engram.plugins.compiled_wiki import compile as cmp
     setup.setup(area, tmp_path / "LaunchAgents", load=False)
     s1 = intake.add(store.Store(area), "note", HABITS, by="Ada Lane", title="A habits study")
     cmp.compile_item("essays", s1.id, ask=replies(FIRST))
@@ -500,7 +504,7 @@ def test_a_published_draft_s_links_follow_its_move_with_no_model_call(area, tmp_
 
 
 def test_a_parked_new_page_s_links_come_out_of_its_siblings_and_a_missing_concept_s_link_is_its_words(compiled):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     repo = compiled["repo"]
     s3 = intake.add(store.Store(repo), "note", "Streaks feel good. Rewards fade.", title="On streaks")
     bad = {"name": "Rewards", "pillar": "habits", "summary": "Rewards fade. They come after.", "quote": "Rewards never fade.",
@@ -517,7 +521,7 @@ def test_a_parked_new_page_s_links_come_out_of_its_siblings_and_a_missing_concep
 
 @pytest.mark.fast
 def test_a_pure_rename_does_not_restart_a_draft_s_day(area):
-    from engram import compile as cmp
+    from engram.plugins.compiled_wiki import compile as cmp
     since = cmp.items(area)["drafts/streaks.md"].since
     git(area, "mv", "drafts/streaks.md", "drafts/streaks-renamed.md")
     subprocess.run(["git", "-C", str(area), "commit", "-qm", "rename"], check=True,

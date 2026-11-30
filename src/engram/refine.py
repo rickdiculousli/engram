@@ -23,7 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from engram import claude_env, config, frontmatter, llm, pack, review, rewire
+from engram import claude_env, config, frontmatter, llm, pack, plugin, review, rewire
 from engram.paths import DIR, PAGE, SPECS, data_dir, data_path
 from engram.sources import sessions
 
@@ -331,13 +331,9 @@ def run(only: str | None = None, dry_run: Path | None = None, show: bool = False
             _write(rows)
             (_dir() / "runs" / wk).mkdir(parents=True, exist_ok=True)
             (_dir() / "runs" / wk / f"{name}{'-dry' if dry_run else ''}.md").write_text(said or "")
-            if not dry_run and name in config.load() and pack.load(name).prompts.get("compile"):
-                from engram import compile as compile_mod
-                try:  # the compiled wiki's health check runs with the pass, its cost the pass's
-                    with llm.on(job=WEEKLY, run=started, area=name, stage="wiki health"):
-                        compile_mod.health(name)
-                except Exception as e:
-                    out.append(f"{name}: the wiki's health check failed: {type(e).__name__}: {e}")
+            for after in plugin.each("weekly") if not dry_run else []:  # a plugin's, as a wiki's health check
+                if said := after(name, started):
+                    out.append(said)
             out.append(f"{name}: {'ok' if row['ok'] else 'failed'}, ${cost:.2f}; week ${spent(wk):.2f} of "
                        f"${s.weekly_cap:.0f}")
         if ran and (written := page(targets)):  # opened by its own opener: `runner` starts a pass

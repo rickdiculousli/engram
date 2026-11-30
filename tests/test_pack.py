@@ -244,7 +244,7 @@ pack = Pack(read={"rows": read_rows, "more": read_more}, on_request=frozenset({"
 BLOG = '''from engram.pack import Pack
 
 COMMON = "Concepts: {concepts}. Pillars: {pillars}.\\n"
-pack = Pack(prompts={"compile": COMMON + "Source {title}: {text}", "compile_post": COMMON + "Post {title}: {text}"}, kinds=("spark",))
+pack = Pack(prompts={"file": COMMON + "Source {title}: {text}", "verify": COMMON + "Post {title}: {text}"}, kinds=("spark",))
 '''
 
 
@@ -259,7 +259,7 @@ def test_the_converter_writes_each_live_packs_shape_in_the_new_form_and_proves_i
     out = capsys.readouterr().out
     theory = "How it works for {owner}, after line {upto}:\n{graph}\n"
     assert f"theory {convert.sha(theory)}" in out and (tmp_path / "medical/prompts/theory.txt").read_bytes() == theory.encode()
-    assert (tmp_path / "blog/prompts/compile.txt").read_text().startswith("Concepts: {concepts}. Pillars: {pillars}.\nSource")
+    assert (tmp_path / "blog/prompts/file.txt").read_text().startswith("Concepts: {concepts}. Pillars: {pillars}.\nSource")
     book = pack.load_dir("book", tmp_path / "book")
     assert book.summary_rules[1] == "Keep {owner}'s own calls — “as said”.\n" and book.health(tmp_path) == "no rows.jsonl"
     readers = (tmp_path / "book/readers.py").read_text()

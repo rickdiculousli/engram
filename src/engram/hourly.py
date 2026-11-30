@@ -3,7 +3,7 @@
 The hourly job (`engram capture run`, `engram.jobs`), one run at a time: it reads which sessions changed; files each
 session started in a repo set up that has grown since it was last filed and has been idle an hour
 (`capture.file_session`, then `capture.renew`); saves what the owner typed in his own apps (`capture.app_rows`); for the areas that have them, narrows hedged dates by new dated
-documents (`narrow.run`), compiles onto the map, summarizes long records and runs the value review; then, after the
+documents (`narrow.run`), runs the plugins' steps for it (a wiki's compile), summarizes long records and runs the value review; then, after the
 filing, so a session part a note holds is never summarized, indexes the changed sessions (under "DO NOT STORE GARBAGE"
 that means their checked summaries, kept current for the repos set up and any domain whose config says `summaries =
 true`, which files nothing; raw transcripts are never indexed), each area's apart; re-checks theory
@@ -301,9 +301,8 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
             _error(out, f"narrow {d}: {n['error']}")
     if relink.kinds(root).hourly:  # after filing: the moments it filed, linked to the theory
         _step(out, f"linking {d}", "link", lambda: relink.hourly(root, ask, now))
-    if pack.load(d).prompts.get("compile"):  # what was handed over or filed, onto the map
-        from engram import compile as compile_mod
-        _step(out, f"compile {d}", "compile", lambda: compile_mod.run(d))
+    for what, stage, call in [s for steps in plugin.each("area") for s in steps(d, root)]:  # a plugin's, as a wiki's compile
+        _step(out, what, stage, call)
     if pack.load(d).prompts.get("file"):  # an area engram files for: its long records summarized; a failed call stops
         _step(out, f"record summaries {d}", "record summaries", lambda: recsum.run(d))  # it, what's done before it kept
     if review.on(root):  # the value review, behind its switch; off leaves the job as it was

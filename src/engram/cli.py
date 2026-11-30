@@ -348,19 +348,10 @@ def cmd_lint(a):
         for b in bad:
             print("  " + b, file=sys.stderr)
         sys.exit(1)
-    hand, pasted = lint.staged_wiki_violations(root, list(config.record(root).wiki.plain))
-    if hand:
-        print("engram lint: wiki/ is written only by engram's compiler; this commit changes:", file=sys.stderr)
-        for p in hand:
-            print("  " + p, file=sys.stderr)
-        print("Put them back with: git restore --source=HEAD --staged --worktree -- wiki/", file=sys.stderr)
-    if pasted:
-        print("engram lint: wiki syntax ([[links]], > [!callouts]) stays out of these folders, which are published as "
-              "they are:", file=sys.stderr)
-        for p in pasted:
-            print("  " + p, file=sys.stderr)
-    if hand or pasted:
-        sys.exit(1)
+    for check in plugin.each("lint"):  # a plugin's own rules for what a commit may change
+        if said := check(root):
+            print("\n".join(said), file=sys.stderr)
+            sys.exit(1)
     problems, fixed = docreg.staged_problems(root)
     for f in fixed:
         print(f"engram lint: recorded {f} in {docreg.Registry(root).rel}, staged with this commit", file=sys.stderr)
@@ -516,41 +507,6 @@ def _link(st: store.Store, source: str, family_rel: str, target: str, reg=None, 
     return {"title": f"{source} {rel} {target}", "date": date or datetime.now().date().isoformat(), "kind": "link",
             "about": list(dict.fromkeys(about)), "from": source, "to": target, "family": family, "rel": rel,
             "weight": weight, "author": author}
-
-
-def cmd_source(a):
-    from engram import intake
-    st = _repo(a)
-    text = "" if sys.stdin.isatty() else sys.stdin.read()
-    try:
-        e = intake.add(st, a.kind, text, title=a.title or "", by=a.by or "", url=a.url or "",
-                       file=Path(a.file) if a.file else None, transcribed_by=a.transcribed_by or "",
-                       sparked_by=a.sparked_by or "")
-    except (ValueError, OSError) as err:
-        sys.exit(f"engram source: {err}")
-    print(f"engram: kept {e.id} ({e.fm.get('form') or e.kind}: {e.fm['title']})")
-    from engram import compile as compile_mod, pack
-    if (domain := compile_mod.domain_of(st.root)) and pack.load(domain).prompts.get("compile"):
-        try:
-            r = compile_mod.run(domain, only=[e.id])  # on the wiki in the same session
-        except llm.Outage as err:  # no call answers until the owner signs in, the limit resets or the CLI can start
-            r = {"compiled": [], "failed": [{"ok": False, "error": str(err)}]}
-        for x in r["compiled"] + r["failed"]:
-            print("engram: on the wiki" if x["ok"] else
-                  f"engram: not on the wiki yet ({x.get('error', 'failed')}); the hourly job tries again")
-
-
-def cmd_wiki(a):
-    from engram import compile as compile_mod
-    st = _repo(a)
-    domain = compile_mod.domain_of(st.root)
-    if not domain:
-        sys.exit("engram wiki: this repo isn't a configured domain")
-    if a.action == "compile":
-        r = compile_mod.run(domain)
-        print(json.dumps({"compiled": len(r["compiled"]), "failed": len(r["failed"]), "usd": round(r["usd"], 4)}))
-    else:
-        print(json.dumps(compile_mod.health(domain)))
 
 
 def _payload(a) -> dict:
@@ -811,7 +767,7 @@ REPO_FOLDER = "the repo, by its name in the config or its folder"
 
 GROUPS = {  # how `engram --help` lists core's commands; every one is in one, and a plugin's in the one it names
     "find in a record": ["search", "timeline", "show", "now", "theory", "lenses", "session"],
-    "write to a record": ["add", "status", "link", "source", "fix", "exclude", "moved", "docs", "nodes", "wiki", "feedback"],
+    "write to a record": ["add", "status", "link", "fix", "exclude", "moved", "docs", "nodes", "feedback"],
     "set up and run": ["setup", "teardown", "capture", "refine", "release", "health"],
     "index, measure and rewire": ["ingest", "stats", "summarize", "rewire", "eval", "review", "callers", "lint"],
 }
@@ -1005,25 +961,6 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--author", default="claude")
     s.add_argument("--repo", help=REPO_ONE)
     s.set_defaults(fn=cmd_link)
-
-    s = sub.add_parser("source", help="keep what the owner hands over, as saved: a page (fetched from --url), a video, an "
-                                      "image or a scribble (the text read from it on stdin, --transcribed-by the model that "
-                                      "read it, the file kept with --file), a note, a quote, or their own spark")
-    s.add_argument("action", choices=["add"])
-    s.add_argument("--kind", required=True, choices=["page", "video", "image", "note", "quote", "spark"])
-    s.add_argument("--url")
-    s.add_argument("--file")
-    s.add_argument("--title")
-    s.add_argument("--by", help="its author or speaker")
-    s.add_argument("--transcribed-by", dest="transcribed_by", help="the model that read the text from it")
-    s.add_argument("--sparked-by", dest="sparked_by", help="the source that set a spark off without being its point")
-    s.add_argument("--repo", help=REPO_ONE)
-    s.set_defaults(fn=cmd_source)
-
-    s = sub.add_parser("wiki", help="the compiled wiki (wiki/): compile (every item due), check (the health check)")
-    s.add_argument("action", choices=["compile", "check"])
-    s.add_argument("--repo", help=REPO_ONE)
-    s.set_defaults(fn=cmd_wiki)
 
     s = sub.add_parser("capture", help="file what the owner says in a repo's sessions: run (the hourly job), check (the "
                                        "session-start health check and repair), repair (the box's timed jobs and the check in your own settings put "

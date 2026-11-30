@@ -305,3 +305,7 @@ def test_the_page_script_says_every_page_is_identical_or_names_each_that_differs
     differ, n = pages.compare(repo, (repo / ".engram", same), (None, None), None)
     assert differ == [] and n > 3
     assert pages.compare(repo, (repo / ".engram", other), (None, None), None)[0] == ["now"]
+    named = repo / ".engram/engram.toml"  # a record that leaves its name to the box's config, as one of the owner's does
+    named.write_text(named.read_text().replace('name = "inner-work"\n', ""))
+    env["set_repo"]("inner-work", repo, pack=None)
+    assert pages.compare(repo, (repo / ".engram", same), (None, None), None) == ([], n)

@@ -66,10 +66,12 @@ def _clear(p: Path):
 
 
 def _config(repo: Path, pack: Path, work: Path) -> tuple[str, str]:
-    """The domain's name and a config for one side: the caller's owner, zone and domain settings, the copy and the pack."""
+    """The domain's name (the record's own, else the one the caller's config gives this repo) and a config for one
+    side: the caller's owner, zone and domain settings, the copy and the pack."""
     from engram import config
-    name = config.record(repo).domain.name
-    box, d = config.get(), config.get().domains.get(name) or config.Domain()
+    box = config.get()
+    name = config.record(repo).domain.name or next(n for n, d in box.domains.items() if d.repo and d.repo.resolve() == repo)
+    d = box.domains.get(name) or config.Domain()
     lines = [f"{k} = {json.dumps(v)}" for k, v in (("owner", box.owner), ("zone", box.zone)) if v]
     lines += [f"[domains.{name}]", f"repo = {json.dumps(str(work / 'repo'))}", f"pack = {json.dumps(str(pack))}"]
     lines += [f"{k} = {json.dumps(v)}" for k, v in (("exclude", list(d.exclude)), ("sessions_from", list(d.sessions_from)),

@@ -488,9 +488,8 @@ FAKE_GH = r'''#!{python}
 """A stand-in `gh` for one GitHub repo, kept in the bare repo FAKE_GH_REMOTE, as GitHub behaves: a pull request opens on a
 pushed branch and follows its head; one whose head commit reaches the base, by a push or a merge, reads merged (with
 FAKE_GH_LAG=<n>, only n calls after the first that sees it there, as GitHub marks it a while after), and one whose branch
-is deleted unmerged reads closed; a rebase merge replays the head's change onto the base as it is then, under a new id.
-FAKE_GH_CUT=create stops whoever called it once the pull request is open."""
-import json, os, signal, subprocess, sys, tempfile
+is deleted unmerged reads closed."""
+import json, os, subprocess, sys
 remote, log = os.environ["FAKE_GH_REMOTE"], os.environ["FAKE_GH_LOG"]
 state = os.path.join(remote, "prs.json")
 prs = json.load(open(state)) if os.path.exists(state) else []
@@ -519,29 +518,11 @@ elif a[:2] == ["pr", "create"]:
                 "headRefOid": git("rev-parse", "--verify", "refs/heads/" + arg("--head")), "title": arg("--title"),
                 "body": arg("--body"), "state": "OPEN"}})
     print(prs[-1]["url"])
-elif a[:2] == ["pr", "merge"]:
-    p = pr()
-    head = p["headRefOid"]
-    if "--rebase" not in a or head != arg("--match-head-commit") or p["state"] != "OPEN":
-        sys.exit("merge refused")
-    with tempfile.TemporaryDirectory() as t:  # the head's change replayed onto the base as it is now
-        git("worktree", "add", "-q", "--detach", t, tip(p["base"]))
-        env = {{**os.environ, "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.com"}}
-        if subprocess.run(["git", "-C", t, "cherry-pick", head], capture_output=True, env=env).returncode:
-            sys.exit("merge refused: it conflicts")
-        new = subprocess.run(["git", "-C", t, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        git("worktree", "remove", "--force", t)
-    git("update-ref", "refs/heads/" + p["base"], new)
-    p.update(state="MERGED", mergeCommit={{"oid": new}})
-elif a[:2] == ["pr", "view"]:
-    print(json.dumps({{k: pr().get(k) for k in arg("--json").split(",")}}))
 elif a[:2] == ["pr", "close"]:
     pr()["state"] = "CLOSED"
 else:
     sys.exit(f"fake gh: {{a}}")
 json.dump(prs, open(state, "w"))
-if a[:2] == ["pr", "create"] and os.environ.get("FAKE_GH_CUT") == "create":
-    os.killpg(os.getpgrp(), signal.SIGKILL)
 '''
 HEAD = "refinement/2026-01-01-tidy"  # the branch `change` makes by default
 
@@ -787,92 +768,6 @@ def test_a_default_branch_that_moves_while_the_tests_run_takes_nothing_and_the_r
     assert landing.land(w).startswith(f"landed {HEAD} on main")  # the diff is the one reviewed
     assert git(remote, "rev-parse", "main").strip() == rebased and git(remote, "show", "main:b.txt") == "theirs\n"
     assert [r["landed"] for r in refine.reviews() if "landed" in r] == [[rebased]]
-
-
-POST_RECEIVE = '#!/bin/sh\nwhile read old new ref; do [ "$ref" = refs/heads/main ] && kill -9 0; done\nexit 0\n'
-
-
-@pytest.mark.parametrize("route, cut", [("bare", "pushed"), ("github", "pushed"), ("github", "merged there")])
-def test_a_landing_cut_short_after_the_remote_took_it_is_logged_by_the_next(repo, route, cut, request, monkeypatch):
-    remote = repo.parent / "origin.git"
-    hosted = request.getfixturevalue("hosted") if route == "github" else None
-    head = refine._head(repo)
-    w = change(repo)
-    reviewed = git(w, "rev-parse", "HEAD").strip()
-    assert landing.review(w, runner=reviewer(PASS)[0])[0]
-    if cut == "pushed":  # the landing stops dead the moment the remote's main takes the commit
-        (remote / "hooks/post-receive").write_text(POST_RECEIVE)
-        (remote / "hooks/post-receive").chmod(0o755)
-    else:  # it stops once its pull request is open, and the repo's owner merges that on GitHub
-        monkeypatch.setenv("FAKE_GH_CUT", "create")
-    cut_short = subprocess.run([sys.executable, "-m", "engram.cli", "refine", "land", str(w)], capture_output=True,
-                               start_new_session=True)
-    assert cut_short.returncode == -9 and w.exists() and not [r for r in refine.reviews() if "landed" in r]
-    (remote / "hooks/post-receive").unlink(missing_ok=True)
-    monkeypatch.delenv("FAKE_GH_CUT", raising=False)
-    if cut == "merged there":
-        url = hosted["prs"]("open")[0]["url"]
-        subprocess.run(["gh", "pr", "merge", url, "--rebase", "--match-head-commit", reviewed, "-R", "someone/notes"],
-                       check=True)
-    on_main = git(remote, "rev-parse", "main").strip()
-    assert "Refinement: the line the owner reads" in git(remote, "log", "-1", "--format=%B", on_main)
-    assert landing.land(w).startswith(f"landed {HEAD} on main")
-    assert [r["landed"] for r in refine.reviews() if "landed" in r] == [[on_main]] and not w.exists()
-    assert refine._unfinished(repo, [], head) == []  # no false "landed with no review"
-    assert not git(remote, "branch", "--list", "refinement/*") and not git(repo, "branch", "--list", "refinement/*")
-    if hosted:
-        assert [p["headRefOid"] for p in hosted["prs"]("merged")] == [reviewed]
-
-
-def test_a_landing_in_the_checkout_cut_short_is_logged_by_the_next_after_the_remote_moves(repo):
-    git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's, unpushed")  # strictly ahead: the change lands here
-    git(repo, "checkout", "-q", "-b", "drafts")
-    head = refine._head(repo)
-    w = repo.parent / "wt-pass"
-    git(repo, "worktree", "add", "-q", "-b", HEAD, str(w), landing.target(repo)[1])
-    (w / "a.txt").write_text("two\n")
-    git(w, "commit", "-qam", "tidy\n\nRefinement: the line the owner reads")
-    reviewed = git(w, "rev-parse", "HEAD").strip()
-    assert landing.review(w, runner=reviewer(PASS)[0])[0]
-    hooks = repo.parent / "hooks"  # the checkout's own, never a hooks folder the box's git config names
-    hooks.mkdir()
-    git(repo, "config", "core.hooksPath", str(hooks))
-    (hook := hooks / "reference-transaction").write_text('#!/bin/sh\n[ "$1" = committed ] && grep -q " refs/heads/main$" && kill -9 0\nexit 0\n')
-    hook.chmod(0o755)  # the landing stops dead the moment the checkout's main takes the commit
-    cut_short = subprocess.run([sys.executable, "-m", "engram.cli", "refine", "land", str(w)], capture_output=True,
-                               start_new_session=True)
-    assert cut_short.returncode == -9 and git(repo, "rev-parse", "main").strip() == reviewed and w.exists()
-    hook.unlink()
-    other = repo.parent / "other"  # then someone else pushes, so the checkout has diverged: the route is the remote's now
-    subprocess.run(["git", "clone", "-q", str(repo.parent / "origin.git"), str(other)], check=True)
-    git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--allow-empty", "-m", "theirs")
-    git(other, "push", "-q", "origin", "main")
-    assert landing.land(w).startswith(f"landed {HEAD} on main in this checkout only")  # found where it landed
-    assert [r["landed"] for r in refine.reviews() if "landed" in r] == [[reviewed]] and not w.exists()
-    assert refine._unfinished(repo, [], head) == []
-    assert reviewed not in git(repo.parent / "origin.git", "rev-list", "main").split()  # still never pushed
-
-
-def test_a_pull_request_a_landing_cut_short_left_open_is_closed_once_the_route_is_the_checkouts_landed_or_not(hosted,
-                                                                                                    monkeypatch):
-    repo, remote = hosted["repo"], hosted["remote"]
-    head = refine._head(repo)
-    w = change(repo)
-    assert landing.review(w, runner=reviewer(PASS)[0])[0]
-    monkeypatch.setenv("FAKE_GH_CUT", "create")  # the landing stops once its pull request is open
-    cut_short = subprocess.run([sys.executable, "-m", "engram.cli", "refine", "land", str(w)], capture_output=True,
-                               start_new_session=True)
-    assert cut_short.returncode == -9 and len(hosted["prs"]("open")) == 1
-    monkeypatch.delenv("FAKE_GH_CUT")
-    git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's, unpushed")  # strictly ahead: the route is the checkout's
-    with pytest.raises(SystemExit, match=f"{HEAD} won't fast-forward onto main; rebase it once on main"):
-        landing.land(w)
-    assert not hosted["prs"]("open") and not git(remote, "branch", "--list", "refinement/*")  # so a pass may drop it now
-    git(w, "rebase", "-q", "main")
-    assert landing.land(w).startswith(f"landed {HEAD} on main in this checkout only")
-    assert not hosted["prs"]("open") and not hosted["prs"]("merged")  # so merging it on GitHub can't land it again
-    assert not git(remote, "branch", "--list", "refinement/*")
-    assert refine._unfinished(repo, [], head) == []
 
 
 @pytest.mark.parametrize("route", ["bare", "github"])

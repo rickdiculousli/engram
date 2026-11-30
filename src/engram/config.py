@@ -418,16 +418,16 @@ def _check_record(r: Record) -> list[str]:
 # ---- reading a table into its dataclass
 
 class _Bad(Exception):
-    def __init__(self, path: tuple, what: str, table: bool = False):
-        self.path, self.what, self.table = path, what, table  # `table`: what's wrong is the table at `path` itself
+    def __init__(self, path: tuple, what: str):
+        self.path, self.what = path, what
 
 
 def _key(f) -> str:
     return f.name.rstrip("_")  # `for_` is the key `for`
 
 
-def _table(cls, data, path: tuple, bad: list):
-    """The table as its dataclass; every key that's wrong goes on `bad`, and a table missing a key it needs is None."""
+def _table(cls, data, path: tuple):
+    """The table as its dataclass; the first key that's wrong raises."""
     if not isinstance(data, dict):
         raise _Bad(path, "is a table")
     hints = get_type_hints(cls, include_extras=True)
@@ -436,60 +436,50 @@ def _table(cls, data, path: tuple, bad: list):
     kw, extra = {}, {}
     for k, v in data.items():
         if k in own:
-            try:
-                kw[own[k].name] = _value(hints[own[k].name], v, (*path, k), bad)
-            except _Bad as e:
-                bad.append(e)
+            kw[own[k].name] = _value(hints[own[k].name], v, (*path, k))
         elif rest:
             extra[k] = v
         else:
-            bad.append(_Bad((*path, k), "isn't a key engram reads" + (f" (it reads {', '.join(own)})" if len(own) <= 10 else "")))
+            raise _Bad((*path, k), "isn't a key engram reads" + (f" (it reads {', '.join(own)})" if len(own) <= 10 else ""))
     if rest:
-        kw[rest.name] = _value(hints[rest.name], extra, path, bad)
+        kw[rest.name] = _value(hints[rest.name], extra, path)
     if missing := [_key(f) for f in fields(cls) if f.name not in kw and f.default is MISSING and f.default_factory is MISSING]:
-        bad.append(_Bad(path, "needs " + " and ".join(missing), table=True))
-        return None
+        raise _Bad(path, "needs " + " and ".join(missing))
     return cls(**kw)
 
 
 SCALARS = {str: "a string", Path: "a path", bool: "true or false", int: "a whole number", float: "a number"}
 
 
-def _value(t, v, path: tuple, bad: list):
+def _value(t, v, path: tuple):
     origin, args = get_origin(t), get_args(t)
     if origin is Annotated:  # OneOrMore
-        return (v,) if isinstance(v, str) else _value(args[0], v, path, bad)
+        return (v,) if isinstance(v, str) else _value(args[0], v, path)
     if origin in (Union, types.UnionType):  # X | None: a key left out is None, and so is a path an overlay blanks
         inner = next(a for a in args if a is not type(None))
-        return None if inner is Path and v == "" else _value(inner, v, path, bad)
+        return None if inner is Path and v == "" else _value(inner, v, path)
     if origin is Literal:
         if v not in args:
             raise _Bad(path, "is one of " + ", ".join(map(repr, args)))
         return v
     if is_dataclass(t):
-        return _table(t, v, path, bad)
+        return _table(t, v, path)
     if origin is tuple:
         if not isinstance(v, list):
             raise _Bad(path, "is a list")
         if args[-1] is Ellipsis:
-            return tuple(_value(args[0], x, path, bad) for x in v)
+            return tuple(_value(args[0], x, path) for x in v)
         if len(v) != len(args):
             raise _Bad(path, f"is a list of {len(args)}")
-        return tuple(_value(a, x, path, bad) for a, x in zip(args, v))
+        return tuple(_value(a, x, path) for a, x in zip(args, v))
     if origin is frozenset:
         if not isinstance(v, list):
             raise _Bad(path, "is a list")
-        return frozenset(_value(args[0], x, path, bad) for x in v)
+        return frozenset(_value(args[0], x, path) for x in v)
     if origin is dict:
         if not isinstance(v, dict):
             raise _Bad(path, "is a table")
-        out = {}
-        for k, x in v.items():
-            try:
-                out[k] = _value(args[1], x, (*path, k), bad)
-            except _Bad as e:
-                bad.append(e)
-        return out
+        return {k: _value(args[1], x, (*path, k)) for k, x in v.items()}
     if t is str and isinstance(v, date):  # a day written bare: `start = 2026-01-05`
         return v.isoformat()
     if t in (str, Path):
@@ -504,19 +494,16 @@ def _value(t, v, path: tuple, bad: list):
 
 
 def _where(e: _Bad) -> str:
-    """Where in the file: a key as the file writes it, `[a.b] c` or `c` at the top, or a table, `[a.b]`."""
-    if e.table:
-        return f"[{'.'.join(e.path)}]" if e.path else "the file"
+    """Where in the file: a key as the file writes it, `[a.b] c`, or `c` at the top."""
     return f"[{'.'.join(e.path[:-1])}] {e.path[-1]}" if len(e.path) > 1 else e.path[0]
 
 
 def _build(cls, data: dict, name: str):
-    """The file's table as its dataclass, or a ConfigError naming every key that's wrong, in one line."""
-    bad: list[_Bad] = []
-    out = _table(cls, data, (), bad)
-    if bad:
-        raise ConfigError(f"{name}: " + "; ".join(f"{_where(e)} {e.what}" for e in bad))
-    return out
+    """The file's table as its dataclass, or a ConfigError naming the first key that's wrong."""
+    try:
+        return _table(cls, data, ())
+    except _Bad as e:
+        raise ConfigError(f"{name}: {_where(e)} {e.what}") from None
 
 
 def _toml(text: str, name: str) -> dict:

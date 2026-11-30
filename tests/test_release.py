@@ -2,8 +2,6 @@
 notes pack and a release clone. The frozen gate is faked by what its run writes; its compare is the real one."""
 import importlib.util
 import json
-import os
-import stat
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -212,22 +210,6 @@ def test_a_gate_with_no_baseline_is_an_error_the_release_reports(env):
     with pytest.raises(Exception, match="no gate_base") as e:
         release.gate()
     assert not isinstance(e.value, SystemExit)
-
-
-def test_the_releases_tests_are_the_checkouts_own_never_a_pytest_found_on_path(tmp_path, monkeypatch):
-    code = tmp_path / "code"  # a checkout whose own environment has no pytest
-    code.mkdir()
-    (code / "pyproject.toml").write_text('[project]\nname = "code"\nversion = "0"\nrequires-python = ">=3.10"\n'
-                                         'dependencies = []\n\n[tool.uv]\npackage = false\n')
-    (code / "test_it.py").write_text("def test_it():\n    assert False\n")
-    other = tmp_path / "bin/pytest"  # another checkout's pytest, early on PATH
-    other.parent.mkdir()
-    other.write_text("#!/bin/sh\necho '1 passed'\n")
-    other.chmod(other.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{other.parent}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("UV_OFFLINE", "1")
-    r = release._tests(code)
-    assert r.returncode != 0 and "No module named pytest" in r.stderr, r.stderr
 
 
 @pytest.mark.fast

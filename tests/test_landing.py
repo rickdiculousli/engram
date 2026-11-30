@@ -486,9 +486,8 @@ def test_apply_has_one_route_the_reviewed_build_and_the_weeks_pass_still_builds_
 
 FAKE_GH = r'''#!{python}
 """A stand-in `gh` for one GitHub repo, kept in the bare repo FAKE_GH_REMOTE, as GitHub behaves: a pull request opens on a
-pushed branch and follows its head; one whose head commit reaches the base, by a push or a merge, reads merged (with
-FAKE_GH_LAG=<n>, only n calls after the first that sees it there, as GitHub marks it a while after), and one whose branch
-is deleted unmerged reads closed."""
+pushed branch and follows its head; one whose head commit reaches the base, by a push or a merge, reads merged, and one whose
+branch is deleted unmerged reads closed."""
 import json, os, subprocess, sys
 remote, log = os.environ["FAKE_GH_REMOTE"], os.environ["FAKE_GH_LOG"]
 state = os.path.join(remote, "prs.json")
@@ -504,9 +503,7 @@ for p in prs:
     if p["state"] == "OPEN":
         p["headRefOid"] = tip(p["head"]) or p["headRefOid"]
         if run("merge-base", "--is-ancestor", p["headRefOid"], tip(p["base"])).returncode == 0:
-            p["lag"] = p.get("lag", int(os.environ.get("FAKE_GH_LAG", "0"))) - 1
-            if p["lag"] < 0:
-                p.update(state="MERGED", mergeCommit={{"oid": p["headRefOid"]}})
+            p.update(state="MERGED", mergeCommit={{"oid": p["headRefOid"]}})
         elif not tip(p["head"]):
             p["state"] = "CLOSED"
 pr = lambda: next(p for p in prs if p["url"] == a[2])
@@ -567,7 +564,7 @@ def test_a_change_lands_as_one_reviewed_commit_on_the_default_branch_through_a_p
     assert create[create.index("--base") + 1] == "main" and create[create.index("-R") + 1] == "someone/notes"
     assert [p["url"] for p in hosted["prs"]("merged")] == ["https://github.com/someone/notes/pull/1"]
     assert git(repo, "rev-parse", "drafts").strip() == drafts and (repo / "a.txt").read_text() == "one\n"
-    assert not git(remote, "branch", "--list", "refinement/*") and not git(repo, "branch", "--list", "refinement/*")
+    assert not git(repo, "branch", "--list", "refinement/*")
     assert refine._unfinished(repo, [], head) == []  # what landed is logged as the reviewed landing
     assert [line for _, _, line in refine._landed(repo)] == ["the line the owner reads"]  # read from the remote's main
 
@@ -693,46 +690,6 @@ def test_the_same_change_in_two_repos_is_on_the_page_for_each_and_unreviewed_in_
     git(other, "commit", "-qam", "tidy\n\nRefinement: the line the owner reads")
     assert refine._unfinished(other, [], head) == [f"landed with no review: {git(other, 'rev-parse', 'main')[:8]}"]
     assert page_lines({"notes": repo, "books": other}) == ["the line the owner reads"]  # shown for the second repo
-
-
-def test_a_branch_left_on_github_while_its_pull_request_read_open_goes_with_a_later_landing(hosted, monkeypatch):
-    repo, remote = hosted["repo"], hosted["remote"]
-    branches = lambda: git(remote, "branch", "--list", "refinement/*").split()
-    sessions = "refinement/a-sessions-own"  # a session's branch, merged on GitHub, with no landing of it logged here
-    git(repo, "commit", "-q", "--allow-empty", "-m", "a session's change")
-    git(repo, "push", "-q", "origin", f"main:{sessions}")
-    subprocess.run(["gh", "pr", "create", "-R", "someone/notes", "--base", "main", "--head", sessions, "--title", "theirs",
-                    "--body", ""], check=True, capture_output=True)
-    git(repo, "push", "-q", "origin", "main")  # which merges it
-    monkeypatch.setenv("FAKE_GH_LAG", "1")  # GitHub marks a pull request merged, sometimes a while after the push
-    assert landing.review(w := change(repo), runner=reviewer(PASS)[0])[0] and "pull/2" in landing.land(w)
-    assert branches() == [HEAD, sessions]  # still open: deleting it would close it
-    assert landing.review(w := change(repo, "more", {"c.txt": "c\n"}), runner=reviewer(PASS)[0])[0]
-    assert "pull/3" in landing.land(w)
-    assert HEAD not in branches()
-    assert [p["url"] for p in hosted["prs"]("merged")] == ["https://github.com/someone/notes/pull/2"]
-    reused = git(repo, "commit-tree", "-p", "main", "-m", "another change", "main^{tree}").strip()
-    git(repo, "push", "-q", "origin", f"{reused}:refs/heads/{HEAD}")  # the name again, on a commit no pull request merged
-    assert landing.review(w := change(repo, "last", {"d.txt": "d\n"}), runner=reviewer(PASS)[0])[0]
-    assert "pull/4" in landing.land(w)
-    assert "refinement/2026-01-01-more" not in branches() and {sessions, HEAD} <= set(branches())
-
-
-def test_a_branch_pushed_again_while_the_cleanup_reads_it_stays(hosted, monkeypatch):
-    repo, remote = hosted["repo"], hosted["remote"]
-    monkeypatch.setenv("FAKE_GH_LAG", "1")  # the first landing's pull request reads merged only at the next landing
-    assert landing.review(w := change(repo), runner=reviewer(PASS)[0])[0] and "pull/1" in landing.land(w)
-    reused = git(repo, "commit-tree", "-p", "main", "-m", "another change", "main^{tree}").strip()
-    real = landing._gh
-
-    def pushed_meanwhile(*a):  # the name pushed again between the cleanup's read of the branch and its delete
-        if a[:2] == ("pr", "list") and HEAD in a and "headRefOid" in a:
-            git(repo, "push", "-q", "--force", "origin", f"{reused}:refs/heads/{HEAD}")
-        return real(*a)
-    monkeypatch.setattr(landing, "_gh", pushed_meanwhile)
-    assert landing.review(w := change(repo, "more", {"c.txt": "c\n"}), runner=reviewer(PASS)[0])[0]
-    assert "pull/2" in landing.land(w)
-    assert git(remote, "rev-parse", HEAD).strip() == reused
 
 
 def a_tested_change(repo, monkeypatch, then="exit 0"):

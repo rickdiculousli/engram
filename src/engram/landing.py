@@ -274,18 +274,6 @@ def _open(slug: str, branch: str) -> list[dict]:
     return json.loads(_gh("pr", "list", "-R", slug, "--head", branch, "--state", "open", "--json", "url") or "[]")
 
 
-def _tidy(repo: Path, slug: str) -> None:
-    """Each `refinement/` branch a landing here left on GitHub, deleted once a pull request with the very commit it holds
-    reads merged, and only while it holds that commit: GitHub marks one merged, sometimes a while after the push that
-    lands it, and deleting it while it still reads open, or once it's pushed again, would close one unmerged."""
-    landed = {r["branch"] for r in refine.reviews() if r["repo"] == str(repo) and "landed" in r}
-    for sha, ref in (l.split("\t") for l in _git(repo, "ls-remote", "--heads", "origin", "refinement/*").splitlines()):
-        if (b := ref.removeprefix("refs/heads/")) in landed and sha in {p.get("headRefOid") for p in json.loads(_gh(
-                "pr", "list", "-R", slug, "--head", b, "--state", "merged", "--json", "headRefOid") or "[]")}:
-            subprocess.run(["git", "-C", str(repo), "push", "-q", f"--force-with-lease={b}:{sha}", "origin", "--delete", b],
-                           capture_output=True)
-
-
 def _catch_up(repo: Path, target: str) -> str:
     """The checkout brought to what landed, only when it has the default branch open, and never over the owner's edits
     or commits: a merge that can't fast-forward is refused whole."""
@@ -320,19 +308,16 @@ def land(worktree: Path) -> str:
         said = "\n".join((r.stdout + r.stderr).strip().splitlines()[-20:])
         sys.exit(f"engram refine: the tests fail on {branch}; nothing landed\n{said}".rstrip())
     if hosted:
-        return _finish(ch, ch["commit"], _pull_request(ch, hosted), hosted)
+        return _finish(ch, ch["commit"], _pull_request(ch, hosted))
     _push(ch)
-    return _finish(ch, ch["commit"], "", None)
+    return _finish(ch, ch["commit"], "")
 
 
-def _finish(ch: dict, landed: str, url: str, slug: str | None) -> str:
-    """A landing the default branch has, logged as reviewed, then cleared: the worktree and branch, and on GitHub each
-    branch a landing left there whose pull request reads merged. The checkout then catches up where it can."""
+def _finish(ch: dict, landed: str, url: str) -> str:
+    """A landing the default branch has, logged as reviewed, then cleared: the worktree and branch. The checkout then
+    catches up where it can."""
     repo, branch, target = ch["repo"], ch["branch"], ch["target"]
     _record({"repo": str(repo), "branch": branch, "landed": [landed], "patch": refine.mark(repo, landed)})
-    with contextlib.suppress(SystemExit):
-        if slug:
-            _tidy(repo, slug)
     _git(repo, "worktree", "remove", "--force", str(ch["worktree"]))
     _git(repo, "branch", "-D", branch)
     if not ch["remote"]:

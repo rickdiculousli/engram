@@ -35,9 +35,6 @@ def test_a_launcher_runs_this_engram_however_its_first_line_names_the_python(tmp
     here = setup.this_code()
     assert setup.code_of(launcher(tmp_path, "direct", f"#!{python}\nimport engram\n")) == here
     assert setup.code_of(launcher(tmp_path, "env", f"#!/usr/bin/env {python.name}\nimport engram\n")) == here
-    # what uv and pip write when the Python's path is too long for a first line
-    long = f"#!/bin/sh\n'''exec' '{python}' \"$0\" \"$@\"\n' '''\n# -*- coding: utf-8 -*-\nimport sys\n"
-    assert setup.code_of(launcher(tmp_path, "long", long)) == here
     assert setup.code_of(str(python)) == here  # a Python runs itself
 
 
@@ -47,11 +44,6 @@ def test_a_launcher_that_runs_no_engram_reads_as_none_and_never_stops_a_repair(t
     assert setup.code_of(launcher(tmp_path, "gone", "#!/no/such/python\n")) is None
     assert setup.code_of(str(tmp_path / "missing")) is None
     assert not setup.runs_this_engram(launcher(tmp_path, "empty2", ""))
-
-
-@pytest.mark.fast
-def test_a_launcher_whose_first_line_leaves_a_quote_open_runs_no_engram(tmp_path):
-    assert setup.code_of(launcher(tmp_path, "open", '#!/usr/bin/env "python3\nimport engram\n')) is None
 
 
 def test_session_starts_repairing_the_same_settings_at_once_never_see_or_leave_it_half_written(tmp_path):

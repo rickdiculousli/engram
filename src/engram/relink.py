@@ -569,7 +569,7 @@ def _sweep(repo: Path, ask, confirm, dry_run: bool, limit: int | None, cap: floa
     area = st.config.domain.name
     inputs = lambda rs: {f"{area} {i}": sig(t) for i, _, t in rs}  # records in `parking`, on their text
     parks = bool(path) and replay is None  # a look-back reads what it's asked, and a replay calls no model
-    aside = parking.held(LINKING, inputs(recs), every=f"{area} ") if parks else set()
+    aside = parking.held(LINKING, inputs(recs)) if parks else set()
     recs_ = [r for r in recs if f"{area} {r[0]}" not in aside]
     unread = [r for r in recs_ if state["read"].get(r[0]) != sig(r[2])]
     unread_added = [r for r in recs_ if added and state["read"].get(r[0]) == sig(r[2]) and adding["read"].get(r[0]) != sig(r[2])]

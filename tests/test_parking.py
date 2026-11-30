@@ -201,41 +201,6 @@ def test_a_record_summary_the_reply_never_gives_is_asked_for_twice_then_set_asid
     assert why in status() and not list(recsum._cache("medical").glob("*.json"))
 
 
-@pytest.mark.parametrize("change", ["shortened", "deleted"])
-def test_a_record_summary_set_aside_leaves_the_line_once_its_record_is_shortened_or_deleted(world, model, change):
-    st = store.Store(world["repo"])
-    with st.transaction() as tx:
-        e = tx.add({"title": "Knee, the long story", "date": "2026-10-01", "kind": "observation", "about": ["story/ankle"]},
-                   "- " + "The knee ached on the stairs and eased after icing. " * 20 + "\n")
-    hourly.ingest.record("medical")
-    model(lambda prompt, system: json.dumps({"summaries": []}) if prompt.startswith("Summarize each record below")
-          else json.dumps({"facts": []}))
-    runs(2, summaries=False)
-    assert "record summary medical" in status()
-    p = world["repo"] / e.path
-    p.unlink() if change == "deleted" else p.write_text(p.read_text().split("\n- ")[0] + "\n- The knee ached.\n")
-    hourly.ingest.record("medical")
-    runs(1, summaries=False)
-    assert "set aside" not in status()
-
-
-def test_a_record_summary_set_aside_keeps_its_place_while_its_areas_index_is_missing(world, model):
-    from engram.paths import index_path
-    st = store.Store(world["repo"])
-    with st.transaction() as tx:
-        tx.add({"title": "Knee, the long story", "date": "2026-10-01", "kind": "observation", "about": ["story/ankle"]},
-               "- " + "The knee ached on the stairs and eased after icing. " * 20 + "\n")
-    hourly.ingest.record("medical")
-    model(lambda prompt, system: json.dumps({"summaries": []}))
-    for _ in range(2):
-        recsum.run("medical")
-    aside = parking.parked()
-    assert [x["job"] for x in aside] == [recsum.JOB]
-    index_path("medical").unlink()  # being rebuilt: its records can't be listed
-    recsum.run("medical")
-    assert parking.parked() == aside
-
-
 def test_a_structural_change_whose_reply_holds_no_json_files_the_session_and_pays_once(graph, model):
     model(lambda prompt, system: PROSE if prompt.startswith(words("medical", "structure"))
           else json.dumps({"facts": [], "theory": [], "structural": 5}))

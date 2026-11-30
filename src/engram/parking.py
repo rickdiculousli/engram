@@ -24,7 +24,7 @@ def _db() -> sqlite3.Connection:
 def held(job: str, inputs: dict[str, str], every: str | None = None) -> set[str]:
     """Of these items, each with its input as it is now, the ones `job` has set aside on that same input. One whose
     input has changed since comes back, its count started over. With `every`, the prefix of items `inputs` lists all
-    of, one under it that's missing (its record deleted, renamed or too short now) is dropped."""
+    of (a compiled wiki's), one under it that's missing is dropped."""
     with contextlib.closing(_db()) as c, c:
         rows = c.execute("SELECT item, input, tries FROM item WHERE job = ?", (job,)).fetchall()
         c.executemany("DELETE FROM item WHERE job = ? AND item = ?",

@@ -94,8 +94,7 @@ def run(domain: str, limit: int | None = None) -> dict:
     system = pack.load(domain).prompts.get("recsum_system") or SYSTEM
     todo = [w for w in wanted(domain) if not (cache / f"{_key(w[2])}.json").exists()]
     inputs = lambda ws: {f"{domain} {ref}": _key(body) for ref, _, body in ws}  # records in `parking`, on their text
-    every = f"{domain} " if index_path(domain).exists() else None  # with no index its records aren't listed: none drops
-    aside = parking.held(JOB, inputs(todo), every=every)
+    aside = parking.held(JOB, inputs(todo))
     todo = [w for w in todo if f"{domain} {w[0]}" not in aside][:limit]
     stats = {"records": len(todo), "kept": 0, "sentences": 0, "dropped": {}}
     for i in range(0, len(todo), BATCH):

@@ -61,19 +61,3 @@ def test_a_sweep_batch_whose_call_failed_at_no_cost_is_set_aside_by_no_run(inner
     out = runs(2, now=INNER_LATER, summaries=False)
     assert all("Overloaded" in o["error"] for o in out) and len(llm.calls(stage="link")) == 2  # tried in each run
     assert not parking.parked()
-
-
-def test_a_record_the_linking_job_set_aside_leaves_the_line_once_it_is_deleted(inner, model, monkeypatch):
-    w = inner()
-    st = store.Store(w.repo)
-    with st.transaction() as tx:
-        stuck = tx.add({"title": "nobody likes me", "date": "2026-11-07", "kind": "observation", "about": [], "by": "sam",
-                        "domain": D}, "- Sam: “nobody likes me, I know it.”\n")
-    monkeypatch.setattr(relink, "SWEEP_BUDGET", 1)  # each record a batch of its own
-    model(lambda prompt, system: (PROSE if stuck.id in prompt else json.dumps({"links": []}))
-          if prompt.startswith(words(D, "sweep")) else json.dumps({"facts": []}))
-    runs(2, now=INNER_LATER, summaries=False)
-    assert f"linking {D} {stuck.id}" in status()
-    (w.repo / stuck.path).unlink()
-    runs(1, now=INNER_LATER, summaries=False)
-    assert "set aside" not in status()

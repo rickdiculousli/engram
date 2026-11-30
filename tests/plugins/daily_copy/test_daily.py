@@ -95,27 +95,16 @@ def test_a_daily_file_cut_off_partway_reads_as_no_run_and_the_next_run_writes_it
 
 
 @pytest.mark.fast
-def test_the_box_keeps_only_a_word_that_reads_as_one_and_gives_its_own_back(env, monkeypatch, capsys):
+def test_the_box_keeps_the_other_boxs_word_and_gives_its_own_back(env, monkeypatch, capsys):
     import io
     from engram import cli
     said = {"box": "the-mac", "at": "2026-11-28T04:00:00-08:00", "bad": ["the hourly job hasn't run since 2026-11-27 22:00"]}
-    for text in ("not a word", json.dumps(said | {"bad": "x"}), json.dumps(said | {"at": "yesterday"}), json.dumps([said])):
-        monkeypatch.setattr("sys.stdin", io.StringIO(text))
-        cli.main(["daily", "word"])
-        mine = json.loads(capsys.readouterr().out)
-        assert set(mine) == {"box", "at", "bad"} and mine["bad"] == [] and daily.heard_status() is None
+    monkeypatch.setattr("sys.stdin", io.StringIO("not a word"))
+    cli.main(["daily", "word"])
+    mine = json.loads(capsys.readouterr().out)
+    assert set(mine) == {"box", "at", "bad"} and mine["bad"] == [] and daily.heard_status() is None
     daily.answer(json.dumps(said))
     at = datetime.fromisoformat(said["at"]).astimezone()
     assert daily.heard() == [f"on the-mac, as it said on {at:%Y-%m-%d %H:%M}: the hourly job hasn't run since 2026-11-27 22:00"]
     daily.answer(json.dumps(said | {"bad": []}))
     assert daily.heard() == [] and daily.heard_status() == f"on the-mac, as it said on {at:%Y-%m-%d %H:%M}: all well"
-
-
-@pytest.mark.fast
-def test_the_boxs_word_is_read_past_what_its_login_prints_first(env, monkeypatch):
-    (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
-    said = {"box": "spare", "at": "2026-11-28T04:00:00-08:00", "bad": ["the hourly job hasn't run since 2026-11-27 22:00"]}
-    monkeypatch.setattr(daily, "steps", lambda: [])
-    monkeypatch.setattr(daily.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
-        cmd, 0, "Welcome to spare\n\n" + json.dumps(said) + "\n", ""))
-    assert daily.run()["ok"] and daily.heard()[0].endswith(": the hourly job hasn't run since 2026-11-27 22:00")

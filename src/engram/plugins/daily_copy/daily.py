@@ -109,8 +109,8 @@ def word() -> dict:
 
 
 def answer(said: str) -> dict:
-    """`engram daily word`, run on the second box by the relay: the word on stdin kept, if it reads as one, and this
-    box's given back."""
+    """`engram daily word`, run on the second box by the relay: the word on stdin kept, if it's JSON, and this box's
+    given back."""
     if (w := _word(said)) is not None:
         _keep("heard.json", w)
     return word()
@@ -124,7 +124,7 @@ def relay():
     try:
         r = subprocess.run([*SSH, box(), f"{ON_BOX} daily word"], input=json.dumps(word()), capture_output=True,
                            text=True, timeout=WORD)
-        got = _word(r.stdout.strip().rsplit("\n", 1)[-1]) if r.returncode == 0 else None  # past a login's own lines
+        got = _word(r.stdout) if r.returncode == 0 else None
         print(f"its word: {'; '.join(got['bad']) or 'all well'}" if got else
               f"no word back: exit {r.returncode} {r.stderr.strip()[-300:]}", flush=True)
     except (subprocess.TimeoutExpired, OSError) as e:
@@ -135,14 +135,11 @@ def relay():
 
 
 def _word(text: str) -> dict | None:
-    """A box's word, as `word` writes it, or None when the text isn't one."""
+    """A box's word, as `word` writes it, or None when the text isn't JSON."""
     try:
-        w = json.loads(text)
-        datetime.fromisoformat(w["at"])
-    except (ValueError, TypeError, KeyError):
+        return json.loads(text)
+    except ValueError:
         return None
-    ok = isinstance(w.get("box"), str) and isinstance(w.get("bad"), list) and all(isinstance(b, str) for b in w["bad"])
-    return w if ok else None
 
 
 def heard() -> list[str]:

@@ -4,7 +4,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from engram.index import connect, glob, now
+from engram.index import glob, now
 from engram.paths import usage_path
 
 SCHEMA = """
@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS feedback (search_id INTEGER, verdict TEXT, note TEXT,
 
 
 def _db(domain: str) -> sqlite3.Connection:
-    db = connect(usage_path(domain), 10)
+    db = sqlite3.connect(usage_path(domain), timeout=10)
+    db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
     return db
 

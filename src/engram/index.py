@@ -1,5 +1,4 @@
 """One SQLite file per domain: documents, their FTS5 index, links and ingest state."""
-import contextlib
 import re
 import sqlite3
 from dataclasses import dataclass, fields, replace
@@ -98,22 +97,14 @@ def cut(docs: list[Doc]) -> list[Doc]:
         for n, at in enumerate(range(0, len(d.body) - OVERLAP, CHUNK - OVERLAP), 1)])]
 
 
-def connect(path: Path, timeout: float) -> sqlite3.Connection:
-    """A connection that writes, in WAL mode. A fresh file's first openers race to switch it, and the switch can't wait
-    its turn as a write does: one switches it, and the rest go on to statements that wait."""
-    db = sqlite3.connect(path, timeout=timeout)
-    with contextlib.suppress(sqlite3.OperationalError):
-        db.execute("PRAGMA journal_mode=WAL")
-    return db
-
-
 class Index:
     def __init__(self, path: Path, readonly: bool = False):
         self.path = path
         if readonly:
             self.db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
         else:
-            self.db = connect(path, 10)
+            self.db = sqlite3.connect(path, timeout=10)
+            self.db.execute("PRAGMA journal_mode=WAL")
             self.db.executescript(SCHEMA)
         self.db.row_factory = sqlite3.Row
         self.cols = ", ".join(SQL_COLS)

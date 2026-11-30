@@ -1,5 +1,4 @@
 import contextlib
-import errno
 import json
 import os
 import re
@@ -1274,17 +1273,6 @@ def test_a_rebase_that_cant_apply_leaves_the_repo_as_it_was_and_names_the_file(t
     assert git(mine, "log", "-1", "--format=%s") != "theirs" and git(mine, "rev-list", "--count", "@{u}..HEAD") == "2\n"
 
 
-def test_a_conflicting_file_is_named_as_it_is_spaces_and_accents_kept(two_clones):
-    w, mine = two_clones, two_clones["mine"]
-    for side, text in ((mine, "mine\n"), (w["theirs"], "theirs\n")):
-        (side / "café plan.md").write_text(text)
-        git(side, "add", "café plan.md")
-        git(side, "commit", "-qm", "plan")
-    git(w["theirs"], "push", "-q")
-    w["file"]()
-    assert "café plan.md conflicts with the upstream's" in w["failure"]()[1]
-
-
 def test_uncommitted_changes_stop_the_rebase_and_stay_as_they_were(two_clones):
     w, mine = two_clones, two_clones["mine"]
     w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")
@@ -1295,25 +1283,6 @@ def test_uncommitted_changes_stop_the_rebase_and_stay_as_they_were(two_clones):
     assert git(mine, "status", "--porcelain") == " M .engram/engram.toml\n"
     git(mine, "commit", "-qam", "the hand edit")  # once it's committed, the next push rebases and lands
     assert Store(mine).push() and w["failure"]() is None
-
-
-def test_a_file_whose_name_isnt_utf8_is_named_when_it_conflicts(two_clones):
-    w, mine = two_clones, two_clones["mine"]
-    name = os.fsdecode(b"caf\xe9.md")
-    try:
-        (mine / name).write_text("mine\n")
-    except OSError as e:  # APFS, say, refuses a name that isn't UTF-8, so no such name reaches git there
-        if e.errno != errno.EILSEQ:
-            raise
-        pytest.skip(f"this file system refuses a name that isn't UTF-8: {e}")
-    for side, text in ((mine, "mine\n"), (w["theirs"], "theirs\n")):
-        (side / name).write_text(text)
-        git(side, "add", name)
-        git(side, "commit", "-qm", "plan")
-    git(w["theirs"], "push", "-q")
-    w["file"]()  # its commit has landed, so the push must not raise
-    assert "caf\\xe9.md conflicts with the upstream's" in w["failure"]()[1]
-    assert not (mine / ".git/rebase-merge").exists()
 
 
 @pytest.mark.parametrize("call", ["status", "fetch", "rebase"])

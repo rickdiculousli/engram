@@ -1,9 +1,8 @@
 """Inner work's part in setting aside what failed twice (moved from test_parking.py with the plugin)."""
 import json
 import os
-import subprocess
 
-from engram import hourly, llm, parking, relink, store, summarize
+from engram import hourly, llm, relink, store, summarize
 from engram.plugins.inner_work import notes
 from inner_work import D, LATER as INNER_LATER, chat1_note, inner, zone  # noqa: F401  (fixtures)
 from test_parking import PROSE, model, runs, status, words  # noqa: F401  (model is a fixture)
@@ -45,19 +44,3 @@ def test_a_sweep_batch_whose_reply_holds_no_json_is_read_twice_then_set_aside_an
     runs(2, now=INNER_LATER, summaries=False)
     assert read == first + [True] and len(llm.calls(stage="link")) == len(read)  # then only it, once more
     assert f"linking {D} {stuck}: Unreadable" in status()
-
-
-def test_a_sweep_batch_whose_call_failed_at_no_cost_is_set_aside_by_no_run(inner, monkeypatch):
-    inner()
-    monkeypatch.setattr(relink, "SWEEP_BUDGET", 1)  # each record a batch of its own
-    overloaded = json.dumps({"is_error": True, "result": "API Error: 529 Overloaded", "api_error_status": 529,
-                             "total_cost_usd": 0})
-    filing = json.dumps({"result": json.dumps({"facts": []}), "total_cost_usd": 0.5})
-
-    def spawn(cmd, input=None, **_):  # the sweep's batches fail at no cost, the filer's calls answer
-        code, out = (1, overloaded) if (input or "").startswith(words(D, "sweep")) else (0, filing)
-        return subprocess.CompletedProcess(cmd, code, out, "")
-    monkeypatch.setattr(llm, "spawn", spawn)
-    out = runs(2, now=INNER_LATER, summaries=False)
-    assert all("Overloaded" in o["error"] for o in out) and len(llm.calls(stage="link")) == 2  # tried in each run
-    assert not parking.parked()

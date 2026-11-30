@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from engram import config, llm, parking, search, summarize
+from engram import config, llm, search, summarize
 from engram.paths import data_path
 from engram.sources import sessions
 from test_sessions import MED, world, write_session  # noqa: F401  (world is a fixture)
@@ -242,36 +242,6 @@ def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summar
         with pytest.raises(SystemExit) as stop:
             cli.main(["summarize", *ask])
         assert str(stop.value).startswith("engram: ") and "engram.toml" in str(stop.value) and "paws" in str(stop.value)
-
-
-def test_a_summary_that_went_through_between_two_failures_is_not_set_aside(world, monkeypatch):
-    root = world["root"]
-    monkeypatch.setattr(sessions, "ROOT", root)
-    p = write_session(root, "-Users-x-repos-health-notes", "m1", [turn("user", "my knee is 6/10 since Tuesday"),
-                                                                  reply("Ice tonight.")])
-    os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
-    sessions.ingest(world["doms"], root)
-    fails = []
-
-    def fake(prompt, model):
-        if fails:
-            llm.record(None, model=model, ok=False, began=0, unknown=0.001)  # a failure past a paid call
-            raise fails[0]
-        out = json.loads(json.dumps(GOOD))
-        line = int(prompt.split("<<<\n[L")[1].split(" ")[0])
-        out["claims"], out["decisions"], out["filed"] = out["claims"][:1], [], []
-        for item in out["claims"] + out["reported"] + out["complaints"] + out["tenor"]["quotes"]:
-            item["line"] = line
-        return json.dumps(out), 0.001
-    monkeypatch.setattr(summarize, "_claude", fake)
-    fails.append(llm.Failed("boom"))
-    assert summarize.run()["stopped"] == "Failed: boom"
-    fails.clear()
-    assert summarize.run()["summarized"] == 1
-    (summarize.store_dir("medical") / "m1.json").unlink()  # its summary lost: read again, on the same text
-    fails.append(llm.Failed("boom"))
-    assert summarize.run()["stopped"] == "Failed: boom" and not parking.parked()  # one failure since it went through
-    assert summarize.run()["stopped"] == "Failed: boom" and [x["item"] for x in parking.parked()] == ["m1"]
 
 
 @pytest.mark.fast

@@ -165,7 +165,7 @@ def test_a_daily_copy_just_installed_just_woken_failed_once_or_running_isnt_a_st
     os.utime(job, ((now - timedelta(days=3)).timestamp(),) * 2)
     assert "the daily copy has never run" in hourly.session_start(world["payload"])
     good = (now - timedelta(days=2, hours=4)).isoformat(timespec="seconds")
-    daily_json.write_text(json.dumps({"started": good, "ok": True, "finished": good}))  # as an older engram wrote it
+    daily_json.write_text(json.dumps({"started": good, "ok": True, "finished": good, "since": good}))
     monkeypatch.setattr(hourly.jobs, "up_since", lambda: now - timedelta(minutes=5))  # shut for a weekend, just woken
     assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # the run missed asleep starts on wake
 

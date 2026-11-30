@@ -81,9 +81,7 @@ def run() -> dict:
             for f in (old, *(Path(f"{old}{side}") for side in ("-shm", "-wal"))):
                 f.unlink(missing_ok=True)
     state["finished"] = _stamp()
-    # an older engram's file has no `since`: its good run's end, or its failed run's start
-    good = before.get("since") or before.get("finished" if before.get("ok") else "started")
-    state["since"] = state["finished"] if state["ok"] else good or started
+    state["since"] = state["finished"] if state["ok"] else before.get("since") or started
     state["fails"] = 0 if state["ok"] else (0 if before.get("ok", True) else before.get("fails", 1)) + 1
     _keep("daily.json", state)
     relay()

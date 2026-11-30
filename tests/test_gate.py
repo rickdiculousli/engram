@@ -38,6 +38,8 @@ def test_compare_names_each_difference_and_ignores_meta():
     b = {"meta": {"at": "2"}, "index": {"doc": {"rows": 3, "hash": "y"}}, "filer": {"s1": {"asks": 1}, "s2": {"asks": 0}}}
     assert gate.compare(a, a | {"meta": {"at": "9"}}) == []
     assert gate.compare(a, b) == ["filer.s2.asks: (missing) -> 0", "index.doc.hash: x -> y"]
+    assert gate.compare(a | {"pack_tree": "t1"}, a | {"pack_tree": "t2"}) == ["pack_tree: t1 -> t2"]
+    assert gate.compare(a | {"pack_tree": "t1"}, a | {"pack_tree": None}) == []  # a pack by folder: no tree to compare
 
 
 @pytest.mark.fast

@@ -81,7 +81,7 @@ Every change must pass it before it lands, since the hourly job runs what's rele
   - `measure16` on the newer set (frame, single facts both ways, waxing, tokens), with its miss ids and a row hash
   - `engram now`'s picture, its index rows and the standing line of each entry
   - the theory graph's text, diagram and git history now and as of two fixed days; a fixed revision checked without writing, a status change, and a refused one; the evidence re-check against fixed replies
-  - the tree id of the pack it ran with ([technical](technical.md#packs)); `check-pin <out.json>` says whether the box's pin is that tree
+  - the tree id of the pack it ran with ([technical](technical.md#packs)), compared only when both runs measured one (a pack by folder has none); `check-pin <out.json>` says whether the box's pin is that tree
 - **Re-freezing** (a new record commit, new sessions) is a new baseline: it starts from an empty gate folder, reports the recording's model cost, and passes twice before it's trusted. So does a new measure, or a fix to what the gate pins: the baseline is made again on unchanged code, twice.
 
 ## Against grep

@@ -86,9 +86,9 @@ def flatten(d, at: str = "") -> dict:
 
 
 def compare(a: dict, b: dict) -> list[str]:
-    """Each value that differs, by name; `meta` (paths, times) is never compared, and the pack's tree only when the
-    baseline has one (one made before packs had none)."""
-    skip = {"meta"} | ({"pack_tree"} if not a.get("pack_tree") else set())
+    """Each value that differs, by name; `meta` (paths, times) is never compared, and the pack's tree only when both
+    runs measured one: a run with a pack by folder, while building, has none."""
+    skip = {"meta"} | ({"pack_tree"} if not (a.get("pack_tree") and b.get("pack_tree")) else set())
     fa, fb = flatten({k: v for k, v in a.items() if k not in skip}), flatten({k: v for k, v in b.items() if k not in skip})
     return [f"{k}: {fa.get(k, '(missing)')} -> {fb.get(k, '(missing)')}" for k in sorted(fa.keys() | fb.keys())
             if fa.get(k, "(missing)") != fb.get(k, "(missing)")]

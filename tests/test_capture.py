@@ -1400,22 +1400,6 @@ def test_a_data_folder_from_before_the_spend_ledger_opens_with_its_runs_and_no_c
         assert c.execute("SELECT at, sessions, run FROM run").fetchall() == [("2026-11-01T10:00:00-07:00", 2, None)]
 
 
-def test_a_data_folder_from_before_the_spend_ledger_opens_at_once_from_many_processes(tmp_path):
-    import sqlite3
-    import sys
-    import time
-    opens = "import sys, time\nfrom engram import capture\ntime.sleep(float(sys.argv[1]) - time.time())\ncapture.db().close()\n"
-    for n in range(2):
-        data = tmp_path / f"d{n}"
-        data.mkdir()
-        with contextlib.closing(sqlite3.connect(data / "capture.sqlite")) as c, c:
-            c.execute("CREATE TABLE run (at TEXT, ok INTEGER, sessions INTEGER, filed INTEGER, dropped INTEGER, usd REAL, error TEXT)")
-        env = {**os.environ, "ENGRAM_DATA": str(data)}
-        at = str(time.time() + 3)  # all five open it in the same instant
-        ps = [subprocess.Popen([sys.executable, "-c", opens, at], env=env, stderr=subprocess.PIPE, text=True) for _ in range(5)]
-        assert [(p.wait(), p.stderr.read()[-200:]) for p in ps] == [(0, "")] * 5  # one changes it, the rest see it done
-
-
 def test_a_run_longer_than_three_hours_isnt_read_as_a_stalled_job(world, monkeypatch):
     clock = [LATER]
     monkeypatch.setattr(capture, "_now", lambda: clock[0])

@@ -40,7 +40,6 @@ WINDOW_KEY, BASH_BUDGET = "bashOutputMaxChars", 100_000  # Claude Code's Bash wi
 HOOKS = {"SessionStart": "capture check"}
 ANYWHERE = "capture check --anywhere"  # the session-start check in the owner's own settings, run in every folder
 PRE_COMMIT = ("lint --staged",)  # what every commit in a record repo passes; drift is `engram health`'s to show
-GONE = "a set-up repo isn't made again, so `engram setup` it where it is now or `engram teardown` it"
 REPAIR = "CREATE TABLE IF NOT EXISTS repair (at TEXT, domain TEXT, what TEXT, ok INTEGER, error TEXT)"
 
 
@@ -595,7 +594,7 @@ def repair(domain: str) -> list[dict]:
     row = c.execute("SELECT root, setup FROM repo WHERE domain = ?", (domain,)).fetchone()
     if not row or not Path(row[0]).is_dir():
         c.close()
-        return [{"what": f"folder {row[0]} is gone", "ok": False, "error": GONE}] if row else []
+        return [{"what": f"folder {row[0]} is gone", "ok": False, "error": "engram doesn't make it again"}] if row else []
     root, man = Path(row[0]), json.loads(row[1])
     done, at = [], _now()  # one stamp per run, so status lists every repair it made
     skip = refused(root)
@@ -636,9 +635,6 @@ def checked(root: Path | None = None) -> list[tuple[str, bool]]:
         say("no repo is set up for capture" + (f" at {root}" if root else "") + " (engram setup <repo>)")
     for domain, r, man in rows:
         say(f"{domain} ({r})")
-        if not Path(r).is_dir():  # nothing of it to check, and a repair leaves it gone
-            say(f"  folder: gone ({GONE})", True)
-            continue
         bad = missing(Path(r), json.loads(man))
         say(f"  session-start check: {bad.get('settings', 'in place')}", "settings" in bad)
         say(f"  git pre-commit: {bad.get('git', 'in place')}", "git" in bad)

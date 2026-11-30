@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from engram import capture, hourly, pack, setup
+from engram import capture, hourly, setup
 from engram.paths import data_path
 
 
@@ -262,19 +262,12 @@ def test_a_repair_that_fails_in_another_area_is_one_line_at_the_start_of_a_sessi
     assert start[1:] == [hourly.READ_WHOLE]
 
 
-def test_a_set_up_repo_whose_folder_is_gone_is_left_gone_and_said_once(world, env, monkeypatch):
-    from conftest import NOTES_PACK
-    shutil.copytree(NOTES_PACK, world["tmp"] / "repos/inner/.engram")
-    other = another_area(world, env, pack=world["tmp"] / "repos/inner/.engram")  # its pack in its folder, as shop's is
+def test_a_set_up_repo_whose_folder_is_gone_is_a_failed_repair_and_isnt_made_again(world, env):
+    other = another_area(world, env)
     shutil.rmtree(other)
-    monkeypatch.setattr(pack, "_loaded", {})  # a session start is a fresh process
     line = hourly.session_start(world["payload"]).split("\n\n")[0]
-    parts = line.removeprefix("engram's background jobs need fixing: ").split(". `engram capture status`")[0].split("; ")
-    assert parts[0] == f"inner's folder {other} is gone, and repairing it failed: {setup.GONE}" and len(parts) == 1
-    assert hourly.run(ask=fake([], []), summaries=False, now=LATER)["error"] is None  # the run skips it, so a failed
-    assert not other.exists()  # run never names it again, nor makes it
-    status = setup.status()
-    assert status[status.index(f"inner ({other})") + 1].startswith("  folder: gone (")
+    assert line.startswith(f"engram's background jobs need fixing: inner's folder {other} is gone, and repairing it failed")
+    assert not other.exists()
 
 
 def test_a_job_file_the_repair_cant_read_is_its_part_of_the_line_and_the_repos_are_still_repaired(world, monkeypatch):

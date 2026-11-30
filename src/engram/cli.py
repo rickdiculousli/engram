@@ -514,7 +514,7 @@ def cmd_capture(a):
                 print(f"{h}: the next run reads it again")
             missing += [] if hits else [pre]
         if missing:
-            sys.exit(f"no session filed, or whose filing is set aside, starts with: {', '.join(missing)}")
+            sys.exit(f"no session filed starts with: {', '.join(missing)}")
     elif a.action == "repair":
         from engram import setup
         if why := setup.refused().get("job"):

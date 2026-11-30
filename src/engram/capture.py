@@ -1114,15 +1114,14 @@ def app_rows(domain: str, root: Path) -> int:
 
 def refile(prefixes: list[str]) -> dict[str, list[str]]:
     """Clear the filed mark of the sessions whose ids start with each prefix, so the next run reads them whole again,
-    set aside or not (one set aside on its first read has no mark). Nothing is deleted: the entries already filed from
-    them are shown to the model as already filed, and a session with a note keeps it as written, what's new being
-    filed beside it."""
-    out, aside = {}, {x["item"] for x in parking.parked() if x["job"] == FILING}
+    set aside or not. Nothing is deleted: the entries already filed from them are shown to the model as already filed,
+    and a session with a note keeps it as written, what's new being filed beside it."""
+    out = {}
     with contextlib.closing(db()) as c, c:
         for pre in prefixes:
             hits = [r for (r,) in c.execute("SELECT session FROM filed WHERE session GLOB ? ORDER BY session", (glob(pre) + "*",))]
             c.executemany("UPDATE filed SET upto = 0, bytes = 0 WHERE session = ?", [(h,) for h in hits])
-            out[pre] = sorted({*hits, *(i for i in aside if i.startswith(pre))})
+            out[pre] = hits
     parking.clear(FILING, [h for hits in out.values() for h in hits])
     return out
 

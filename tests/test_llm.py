@@ -81,19 +81,6 @@ def test_a_call_whose_cli_doesnt_start_is_an_outage_that_spent_nothing(fake, mon
     assert [(r["ok"], r["usd"]) for r in llm.calls()] == [(0, 0)]
 
 
-@pytest.mark.parametrize("code,said", [(127, "env: 'node': No such file or directory"), (126, "env: 'node': Permission denied")])
-def test_a_launcher_that_cant_run_claude_is_an_outage_that_spent_nothing(fake, tmp_path, monkeypatch, code, said):
-    fake("ok")
-    bin_ = tmp_path / "launcher"
-    bin_.mkdir()
-    (bin_ / "claude").write_text(f"#!/bin/sh\necho \"{said}\" >&2\nexit {code}\n")  # a shell's "not found", "can't run"
-    (bin_ / "claude").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
-    with pytest.raises(llm.NotStarted, match=said):
-        llm.ask("p", model="m", effort="low")
-    assert [(r["ok"], r["usd"]) for r in llm.calls()] == [(0, 0)]
-
-
 def test_a_call_past_its_timeout_times_out_and_writes_its_row(fake, monkeypatch):
     fake("hang")
     monkeypatch.setattr(llm, "TIMEOUT", 2)

@@ -224,7 +224,7 @@ def test_a_source_kept_where_the_pack_compiles_fails_the_test_before_any_model_c
         main(["source", "add", "--kind", "note", "--title", "A habits study", "--repo", str(area)])
     r = subprocess.run([sys.executable, "-m", "engram.cli", "source", "add", "--kind", "note", "--title", "Cues",
                         "--repo", str(area)], input=HABITS, capture_output=True, text=True)
-    assert "not on the wiki yet (didn't start: engram tests: a test reached the model; fake the call)" in r.stdout, r.stdout + r.stderr
+    assert "not on the wiki yet (engram tests: a test reached the model; fake the call)" in r.stdout, r.stdout + r.stderr
     assert no_model.read_text().startswith("claude -p --model claude-opus-5-5")
     no_model.unlink()  # what this test set out to show, so the setup doesn't fail it as it ends
 

@@ -114,13 +114,13 @@ st.events(kind="observation", about="story/frost")
 4. Release the lock; the next search's refresh takes the entries into the index.
 5. Push, outside the lock.
 
-If the commit fails (a refusing pre-commit, say), the transaction takes back what it wrote and nothing else, before it raises: its new entry files are deleted, links.jsonl and docs.jsonl are cut back to their old lengths, each other file it wrote or deleted is put back as it found it, and the paths it marked are unmarked. The owner's own edits and staging, in those files too, stay as they were. A stop (SIGTERM, Ctrl-C) that comes during the commit or a take-back is raised once it's done, so git is never cut off holding the index, and a commit that landed stands.
+If the commit fails (a refusing pre-commit, say), the transaction takes back what it wrote and nothing else, before it raises: its new entry files are deleted, links.jsonl and docs.jsonl are cut back to their old lengths, each other file it wrote or deleted is put back as it found it, and the paths it marked are unmarked. The owner's own edits and staging, in those files too, stay as they were.
 
 ## Pushing
 
 - **Normal case:** push after every commit.
 - **Rejected push:** fetch, rebase onto the upstream, and push once more; an unpushed merge stops it, for the owner to merge the upstream in and push. Entry files can't conflict, because every one is a new path. Never forced.
-- **The rebase can't apply** (a file both sides changed, links.jsonl and docs.jsonl included when each side appended to them), or uncommitted changes would be in its way: the rebase is aborted or never started, so the repo is left as it was, and `engram health` says why in one line, the conflicting files first. An abort git refuses, tried again for a few seconds while another git holds the index, says the repo is mid-rebase; any other push that fails keeps git's own line. A conflicted rebase is tried, and aborted, at each push until the owner settles it. It runs under the repo's write lock, so no engram write lands while it runs, and a stop that comes during it waits for git, then aborts what's left of it, so the run ends with the branch back.
+- **The rebase can't apply** (a file both sides changed, links.jsonl and docs.jsonl included when each side appended to them), or uncommitted changes would be in its way: the rebase is aborted or never started, so the repo is left as it was, and `engram health` says why in one line, the conflicting files first. An abort git refuses, tried again for a few seconds while another git holds the index, says the repo is mid-rebase; any other push that fails keeps git's own line. A conflicted rebase is tried, and aborted, at each push until the owner settles it. It runs under the repo's write lock, so no engram write lands while it runs.
 - **A failed push** is recorded and retried hourly, rebase included ([technical](technical.md#the-filer)).
 
 ## The pre-commit

@@ -45,20 +45,6 @@ def test_a_fix_edits_and_deletes_listed_events_in_one_commit_the_lint_lets_throu
     assert [e.fm["date"] for e in Store(repo).events() if e.kind != "link"] == ["not-sure"]
 
 
-def test_a_stop_while_a_fix_commits_waits_for_git_so_no_index_lock_is_left(rec):
-    """The hourly filer's rewrite of a slip and the sweep's drops commit through here too."""
-    import os
-    from engram import llm
-    repo, wrong, extra, link = rec
-    (repo / wrong).write_text((repo / wrong).read_text().replace("date: 2026-10-07", "date: not-sure"))
-    (repo / ".engram/hooks/pre-commit").write_text(f"#!/bin/sh\nkill -TERM {os.getpid()}\nsleep 1\n")
-    with pytest.raises(llm.Stopped):
-        with llm.stopping():
-            fix.apply(Store(repo), [wrong], "a date never said")
-    assert not (repo / ".git/index.lock").exists() and git(repo, "status", "--porcelain", "--", "events") == ""
-    assert "Engram-Fix: a date never said" in git(repo, "log", "-1", "--format=%B")
-
-
 def test_a_fix_refuses_what_it_was_not_given(rec):
     repo, wrong, extra, link = rec
     with pytest.raises(fix.Refused, match="unchanged"):

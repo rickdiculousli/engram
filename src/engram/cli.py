@@ -1120,13 +1120,11 @@ def main(argv=None):
             if not (name := named(domain, config.load())):
                 sys.exit(f"engram: {domain} names no repo engram serves (known: {', '.join(config.load())})")
             domain = a.domain = name
-        with llm.stopping(), llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),
-                                    area=domain if isinstance(domain, str) and "," not in domain else ""):
+        with llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),
+                    area=domain if isinstance(domain, str) and "," not in domain else ""):
             a.fn(a)
     except config.ConfigError as e:  # one line naming the file and the key, never a traceback
         sys.exit(f"engram: {e}")
-    except llm.Stopped as e:  # its manager, Ctrl-C or a closed terminal stopped it, and every call it had going ended
-        sys.exit(128 + e.signum)
 
 
 if __name__ == "__main__":

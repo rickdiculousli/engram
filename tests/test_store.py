@@ -1191,23 +1191,6 @@ def test_a_filing_waits_for_another_gits_hold_on_the_index_and_one_held_on_past_
     assert git(repo, "status", "--porcelain") == "" and git(repo, "rev-list", "--count", "HEAD") == "2\n"
 
 
-def test_a_stop_while_git_commits_waits_for_git_so_no_index_lock_is_left(tmp_path):
-    """The stop lands while git holds the index, running the pre-commit. Sent to engram alone (launchd's, through
-    caffeinate), the commit lands and stands; sent to git too (Ctrl-C, systemd's), git ends as it does by itself, and
-    the transaction takes back what it wrote."""
-    from engram import llm
-    repo = make_repo(tmp_path / "r", {".engram/engram.toml": TOML})
-    for to in ("", "$PPID"):
-        hook(repo, f"kill -TERM {os.getpid()} {to}\nsleep 1")
-        with pytest.raises(llm.Stopped):
-            with llm.stopping():
-                with Store(repo).transaction() as tx:
-                    tx.add({**OBSERVED, "title": f"x{to}"}, "- x\n")
-        assert not (repo / ".git/index.lock").exists()
-        assert git(repo, "status", "--porcelain") == ""  # no entry left uncommitted, none marked to be added
-        assert git(repo, "rev-list", "--count", "HEAD") == "2\n"  # the first stop's filing, and only it
-
-
 @pytest.fixture
 def two_clones(tmp_path, env):
     """A record that pushes, cloned twice from one hub: `mine` files through engram, `theirs` is another box."""
@@ -1341,27 +1324,6 @@ def test_a_filing_while_head_is_on_no_branch_stops_before_its_commit(two_clones,
         w["file"]()
     assert git(mine, "rev-parse", "HEAD") == head and git(mine, "status", "--porcelain") == was
     assert not Store(mine).events()
-
-
-@pytest.mark.parametrize("to", ["engram", "engram and git"])
-def test_a_stop_during_the_pushs_rebase_leaves_no_rebase_under_way(two_clones, to):
-    """The stop lands as the rebase picks the filing's commit: sent to engram alone, git finishes the rebase first; sent
-    to git too, git stops part way, and engram aborts the rebase it started. Either way the branch is back, and the
-    hourly retry pushes it."""
-    from engram import llm
-    w, mine = two_clones, two_clones["mine"]
-    w["theirs_commit"]("notes.md", "# Notes\ntheirs\n")  # the filing's push is rejected, and rebased
-    once = mine.parent / "stopped"
-    hooks = hook(mine, "exit 0").parent
-    (hooks / "post-commit").write_text(f'#!/bin/sh\n[ -d "$(git rev-parse --git-path rebase-merge)" ] && [ ! -e {once} ] || exit 0\n'
-                                       f"touch {once}\nkill -TERM {os.getpid()} {'$PPID' if to != 'engram' else ''}\nsleep 1\n")
-    (hooks / "post-commit").chmod(0o755)
-    with pytest.raises(llm.Stopped):
-        with llm.stopping():
-            w["file"]()
-    assert once.exists() and not (mine / ".git/rebase-merge").exists() and not (mine / ".git/index.lock").exists()
-    assert git(mine, "symbolic-ref", "HEAD") == "refs/heads/main\n" and git(mine, "status", "--porcelain") == ""
-    assert Store(mine).push() and git(w["hub"], "log", "--format=%s", "main").split("\n")[1] == "theirs"
 
 
 def test_a_rebase_waits_for_the_repos_write_lock_so_a_commit_made_meanwhile_is_kept(two_clones):

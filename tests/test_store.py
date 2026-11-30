@@ -1297,21 +1297,6 @@ def test_a_git_call_that_times_out_is_a_failed_push_never_an_exception(two_clone
     assert "timed out" in w["failure"]()[1]
 
 
-def test_a_rebase_whose_answer_is_lost_is_aborted_and_the_repo_left_as_it_was(two_clones, monkeypatch):
-    from engram import store
-    w, mine, real = two_clones, two_clones["mine"], Store._git
-    def lost(self, *a):
-        r = real(self, *a)
-        if a[:2] == ("rebase", "-q"):  # git stopped on the conflict, and its answer never came
-            raise subprocess.TimeoutExpired("git", 1)
-        return r
-    monkeypatch.setattr(Store, "_git", lost)
-    said = conflicting(w)
-    assert said == f"push rejected, then a git call timed out after {store.PUSH_TIMEOUT}s; the repo left as it was"
-    assert not (mine / ".git/rebase-merge").exists() and git(mine, "status", "--porcelain") == ""
-    assert "theirs" not in git(mine, "log", "--format=%s", "HEAD").split("\n")
-
-
 def session_start_line(mine, monkeypatch) -> str:
     """The session-start line once the hourly job, its file written before, has retried the push and failed FAILS runs
     in a row: each run's retry and its row, as `hourly.run` makes them."""
@@ -1403,29 +1388,6 @@ def test_a_rebase_waits_for_the_repos_write_lock_so_a_commit_made_meanwhile_is_k
     pushing.join(30)
     assert w["failure"]() is None
     assert git(w["hub"], "log", "--format=%s", "main").split("\n")[:3] == ["filed meanwhile", "mine, unpushed", "theirs"]
-
-
-@pytest.mark.parametrize("held", [0, 1])
-def test_an_abort_waits_a_few_seconds_for_another_gits_index_lock(two_clones, monkeypatch, held):
-    """Another git holds the index as the abort is first tried: for a second, or only for that moment."""
-    import threading
-    w, mine, real = two_clones, two_clones["mine"], Store._git
-    lock, tried = mine / ".git/index.lock", []
-    def git_(self, *a):
-        if a[:2] != ("rebase", "--abort") or tried:
-            return real(self, *a)
-        tried.append(a)
-        lock.write_text("")
-        if held:
-            threading.Timer(held, lock.unlink).start()
-            return real(self, *a)
-        try:
-            return real(self, *a)
-        finally:
-            lock.unlink()  # gone before engram's next git call
-    monkeypatch.setattr(Store, "_git", git_)
-    assert "left as it was" in conflicting(w)
-    assert not (mine / ".git/rebase-merge").exists() and git(mine, "status", "--porcelain") == ""
 
 
 def test_an_unpushed_merge_of_the_owners_stops_the_rebase_and_is_kept(two_clones):

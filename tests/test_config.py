@@ -154,16 +154,6 @@ def test_the_weekly_pass_skips_a_repo_whose_config_is_broken_and_serves_the_rest
     assert lines[2].startswith("books: claude -p")
 
 
-def test_a_search_of_every_area_skips_a_broken_record_in_one_line(env, garden, capsys):
-    other = make_repo(env["tmp"] / "shed", {".engram/engram.toml": '[domain]\nname = "shed"\n' + REWIRE, "roof.md": "# Roof\n\nThe shed roof leaks.\n"})
-    env["set_repo"]("shed", other, pack=None)
-    (garden / ".engram/engram.toml").write_text(TOML + '[index]\nevent = true\n')
-    cli.main(["search", "roof leaks", "--repo", "all"])
-    out, err = capsys.readouterr()
-    assert "roof.md" in out
-    assert err.count("\n") == 1 and "[index] event isn't a key engram reads" in err and err.endswith("; searching the rest\n")
-
-
 def test_an_hourly_run_that_fails_exits_1_and_one_that_doesnt_exits_0(env, garden, capsys):
     setup.setup(garden, env["tmp"] / "LaunchAgents", load=False)
     cli.main(["capture", "run"])  # nothing due, nothing failed

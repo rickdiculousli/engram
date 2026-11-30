@@ -41,25 +41,8 @@ def _header(domains: list[str]) -> str:
     return "engram · " + " · ".join(parts)
 
 
-def _usable(domains: list[str]) -> list[str]:
-    """The domains whose record engram can use, each other one said in a line; with none left, its error stops the
-    command."""
-    ok, bad = [], []
-    for d in domains:
-        try:
-            config.record(config.load()[d].repo)
-            ok.append(d)
-        except config.ConfigError as e:
-            bad.append(e)
-    if bad and not ok:
-        raise bad[0]
-    for e in bad:
-        print(f"engram: {e}; searching the rest", file=sys.stderr)
-    return ok
-
-
 def cmd_search(a):
-    domains = _usable(resolve(Path.cwd(), config.load(), a.domain))
+    domains = resolve(Path.cwd(), config.load(), a.domain)
     ingest.refresh_if_stale(domains)
     ingest.refresh_sessions()
     if a.lens and not any(a.lens in search.lenses(d) for d in domains):

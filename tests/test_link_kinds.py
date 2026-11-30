@@ -120,6 +120,14 @@ def test_80_the_linking_job_runs_hourly_while_the_weekly_pass_is_paused_and_a_lo
     assert [x.fm["from"] for x in filed(w, "didnt-fit")] == [c]
 
 
+def test_a_pack_that_lacks_the_linking_jobs_words_fails_its_hourly_step(inner):
+    """The record-repo step docs/migration.md gives such a pack adds the sample's `prompts/sweep.txt` and
+    `sweep_confirm.txt`, with which the step links (test 80)."""
+    w = inner(prompts={"sweep": None, "sweep_confirm": None})
+    moment(w, NOBODY)
+    assert "has no `sweep` and `sweep_confirm` words" in w.run(Model())["error"]
+
+
 def test_81_the_repos_own_plan_and_design_pages_are_skipped_once_the_pack_names_them(inner):
     """True today: the pack's `relink_skip`."""
     w = inner()

@@ -729,9 +729,7 @@ def cmd_summarize(a):
         return
     try:
         out = summarize.run(a.domain, stems, a.limit, a.workers, a.sample, a.seed)
-    except llm.Outage as e:  # what was summarized before it is searchable, and the stop stays the one line
-        with contextlib.suppress(Exception):
-            summarize.index_all()
+    except llm.Outage as e:
         sys.exit(f"engram: stopped, {type(e).__name__}: {e}. Run it again later to pick up the rest.")
     out["usd"] = llm.spent(run=llm.where()["run"])
     out["indexed"] = summarize.index_all()

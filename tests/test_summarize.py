@@ -215,30 +215,6 @@ def test_a_session_is_summarized_stored_indexed_and_withdrawn_with_its_session(w
     assert not list(data_path("summaries").glob("*/*.json"))
 
 
-def test_engram_summarize_stopped_by_an_outage_makes_what_it_summarized_before_it_searchable(world, monkeypatch):
-    from engram import cli
-    root = world["root"]
-    monkeypatch.setattr(sessions, "ROOT", root)
-    for stem, words in (("m1", "my knee is 6/10 since Tuesday, worse than 2026-10-01"), ("m2", "my elbow clicks")):
-        p = write_session(root, "-Users-x-repos-health-notes", stem, [turn("user", words), reply("Ice tonight.")])
-        os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
-    sessions.ingest(world["doms"], root)
-
-    def fake(prompt, model):
-        if "elbow" in prompt:
-            raise llm.UsageLimit("You've hit your weekly limit")
-        out = json.loads(json.dumps(GOOD))
-        line = int(prompt.split("<<<\n[L")[1].split(" ")[0])
-        out["claims"], out["decisions"], out["filed"] = out["claims"][:1], [], []
-        for item in out["claims"] + out["reported"] + out["complaints"] + out["tenor"]["quotes"]:
-            item["line"] = line
-        return json.dumps(out), 0.001
-    monkeypatch.setattr(summarize, "_claude", fake)
-    with pytest.raises(SystemExit, match="UsageLimit"):
-        cli.main(["summarize", "--workers", "1"])
-    assert any(h["ref"] == "summary:m1" for h in search.search("knee", ["medical"], limit=5))
-
-
 def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summaries(world, env, monkeypatch):
     root = world["root"]
     monkeypatch.setattr(sessions, "ROOT", root)
@@ -269,19 +245,6 @@ def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summar
         with pytest.raises(SystemExit) as stop:
             cli.main(["summarize", *ask])
         assert str(stop.value).startswith("engram: ") and "engram.toml" in str(stop.value) and "paws" in str(stop.value)
-
-
-def test_engram_summarize_stopped_by_an_outage_says_so_in_one_line_when_indexing_fails_too(world, monkeypatch):
-    from engram import cli
-    def raises(error):
-        def f(*a, **k):
-            raise error
-        return f
-    monkeypatch.setattr(summarize, "run", raises(llm.UsageLimit("You've hit your weekly limit")))
-    monkeypatch.setattr(summarize, "index_all", raises(OSError("the index is locked")))
-    with pytest.raises(SystemExit) as stop:
-        cli.main(["summarize"])
-    assert str(stop.value) == "engram: stopped, UsageLimit: You've hit your weekly limit. Run it again later to pick up the rest."
 
 
 def test_a_summary_that_went_through_between_two_failures_is_not_set_aside(world, monkeypatch):

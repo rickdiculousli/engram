@@ -386,7 +386,7 @@ def failing() -> list[str]:
             out.append(f"{d}: its repair stopped at {type(e).__name__}: {e}"[:300])
     for what, repair in (("the jobs'", setup.repair_jobs), ("your settings'", setup.repair_user)):
         try:  # a file it can't read, or a folder it can't lock, raises out of it
-            out += [f"{r['what']}, and repairing it failed: {r['error']}" for r in repair() if r["ok"] is False]
+            out += [f"{r['what']}, and repairing it failed: {r['error']}" for r in repair() if not r["ok"]]
         except Exception as e:
             out.append(f"{what} repair stopped at {type(e).__name__}: {e}"[:300])
     if written := setup.job_written():

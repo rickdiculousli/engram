@@ -194,35 +194,6 @@ def test_a_job_file_cut_off_partway_reads_as_stale_and_one_being_written_is_neve
     assert plist.read_bytes() == whole and [p.name for p in tmp_path.iterdir()] == [plist.name]
 
 
-def test_a_job_left_stale_because_its_run_is_going_is_recorded_and_capture_repair_says_so(world, monkeypatch, capsys):
-    import plistlib
-    from engram import hourly
-    from engram.cli import main
-    plist = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist"
-    job = plistlib.loads(plist.read_bytes())
-    plist.write_bytes(plistlib.dumps(job | {"ProgramArguments": job["ProgramArguments"][2:]}))  # stale
-    with capture_db() as c, c:
-        c.execute("UPDATE repo SET setup = json_set(setup, '$.load', json('true'))")
-    monkeypatch.setattr(setup.jobs, "loaded", lambda label: True)
-    monkeypatch.setattr(setup.jobs, "running", lambda label: True)
-    with pytest.raises(SystemExit) as stop:
-        main(["capture", "repair"])  # what a release runs
-    assert stop.value.code not in (0, None)
-    assert "left: the hourly job isn't the one this engram writes (a run of it is going" in capsys.readouterr().out
-    assert "  the hourly job isn't the one this engram writes — left: a run of it is going; the next session start repairs it" in setup.status()
-    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE  # a run going is nothing to fix
-
-
-def test_on_linux_a_job_whose_run_is_going_is_still_put_right(world, monkeypatch):
-    monkeypatch.setattr(setup.jobs, "KIND", "systemd")
-    monkeypatch.setattr(setup.jobs, "_run", lambda *a: setup.jobs.subprocess.CompletedProcess(a, 0, "", ""))
-    monkeypatch.setattr(setup.jobs, "running", lambda label: True)  # systemd's reload leaves a running oneshot be
-    with capture_db() as c, c:
-        c.execute("UPDATE repo SET setup = json_set(setup, '$.load', json('true'))")
-    assert [(d["what"], d["ok"]) for d in setup.repair_jobs()] == [("the hourly job is missing", True)]
-    assert (world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.timer").exists()
-
-
 # What still fails in the box's background jobs reaches the owner as one line at a session start, once a retry hasn't
 # cleared it
 

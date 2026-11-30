@@ -41,7 +41,6 @@ HOOKS = {"SessionStart": "capture check"}
 ANYWHERE = "capture check --anywhere"  # the session-start check in the owner's own settings, run in every folder
 PRE_COMMIT = ("lint --staged",)  # what every commit in a record repo passes; drift is `engram health`'s to show
 GONE = "a set-up repo isn't made again, so `engram setup` it where it is now or `engram teardown` it"
-LEFT = "a run of it is going; the next session start repairs it"  # a job `repair_jobs` leaves stale for now
 REPAIR = "CREATE TABLE IF NOT EXISTS repair (at TEXT, domain TEXT, what TEXT, ok INTEGER, error TEXT)"
 
 
@@ -396,10 +395,9 @@ def repair_jobs() -> list[dict]:
     missing or not, the daily and weekly ones where they're installed (a missing one was never installed, or removed).
     None `refused()` leaves alone. A repair keeps what the job carries (PATH, HOME and `jobs.CARRIED`), set when it was
     installed, and puts only the rest right: a session start's environment depends on what started it, and a job that
-    followed it would be rewritten and reloaded each time two of them alternate. Left, its `ok` None: on a Mac, one
-    whose run is going, which the reload would stop (systemd's reload leaves a running oneshot be). Failed, it stays
-    broken: one with nothing to keep (missing or unreadable) under another `ENGRAM_CONFIG` than the box's jobs carry
-    (`other_config`), or whose install raises. Each attempt is recorded under the job's label."""
+    followed it would be rewritten and reloaded each time two of them alternate. On a Mac, one whose run is going is
+    left for the next session start: the reload would stop it (systemd's reload leaves a running oneshot be). Each
+    attempt is recorded under the job's label."""
     from engram import capture
     if not (at := jobs_at()) or "job" in refused():
         return []
@@ -409,21 +407,17 @@ def repair_jobs() -> list[dict]:
         for label in timed_jobs():
             if label != LABEL and not jobs.path(d, label).exists() or not (why := job_problem(d, load, label)):
                 continue
-            if load and jobs.KIND == "launchd" and jobs.running(label):  # its run ends first: left, so a release can tell
-                ok, err = None, LEFT
-            elif (not (had := jobs.written(d, label)) or not had[0]) and (other := other_config(d)):
-                ok, err = False, other  # a scratch config's shell would put it back carrying that config
-            else:
-                try:
-                    _install(d, label, load, keep=True)
-                    err = f"still: {still}" if (still := job_problem(d, load, label)) else None
-                except Exception as e:
-                    err = f"{type(e).__name__}: {e}"[:300]
-                ok = err is None
-            done.append({"what": why, "ok": ok, "error": err})
+            if load and jobs.KIND == "launchd" and jobs.running(label):  # its run ends first
+                continue
+            try:
+                _install(d, label, load, keep=True)
+                err = f"still: {still}" if (still := job_problem(d, load, label)) else None
+            except Exception as e:
+                err = f"{type(e).__name__}: {e}"[:300]
+            done.append({"what": why, "ok": err is None, "error": err})
             with contextlib.closing(capture.db()) as c, c:
                 c.execute(REPAIR)
-                c.execute("INSERT INTO repair VALUES (?, ?, ?, ?, ?)", (stamp, label, why, None if ok is None else int(ok), err))
+                c.execute("INSERT INTO repair VALUES (?, ?, ?, ?, ?)", (stamp, label, why, int(err is None), err))
     return done
 
 
@@ -511,18 +505,6 @@ def refused(root: Path | None = None) -> dict[str, str]:
     if rel.exists() and not Path(this_code()).is_relative_to(rel.resolve()):
         return dict.fromkeys(("settings", "git", "job", "user"), f"this engram runs from {this_code()}, not the release clone {rel}")
     return {}
-
-
-def other_config(d: Path) -> str | None:
-    """Why a repair here puts no missing job back: this engram reads another `ENGRAM_CONFIG` than the box's other jobs
-    carry (a scratch one, say), and the job it wrote would carry this one. None when they match or no job is left to
-    say. An install is the owner's own choice of what the jobs carry, so it's never stopped by this."""
-    had = next((w for label in timed_jobs() if (w := jobs.written(d, label)) and w[0]), None)
-    mine, theirs = jobs.carried().get("ENGRAM_CONFIG"), had and had[1].get("ENGRAM_CONFIG")
-    if had and mine != theirs:
-        return (f"this engram reads ENGRAM_CONFIG {mine or 'unset'} and the box's jobs {theirs or 'unset'}, "
-                "and an install from the shell the jobs should follow puts it in")
-    return None
 
 
 # ---- the commands --------------------------------------------------------------------------------------------------
@@ -700,7 +682,7 @@ def checked(root: Path | None = None) -> list[tuple[str, bool]]:
                          f"({','.join('?' * len(labels))})", (at, *labels)).fetchall()
         say(f"last job repair: {at}" if reps else "last job repair: none")
         for w, ok, err in reps:
-            say(f"  {w} — {'fixed' if ok else 'left: ' + str(err) if ok is None else 'failed: ' + str(err)}", ok is not None and not ok)
+            say(f"  {w} — {'fixed' if ok else 'failed: ' + str(err)}", not ok)
     if last:  # what it spent is the spend ledger's for its run
         say(f"last hourly run: {last[0]} {'ok' if last[1] else 'failed'}; {last[2]} sessions read, {last[3]} filed, "
             f"{last[4]} dropped, ${llm.spent(job='hourly', run=last[6] or ''):.2f}" + (f"; error: {last[5]}" if last[5] else ""),

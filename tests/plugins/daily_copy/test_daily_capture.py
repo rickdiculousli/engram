@@ -249,7 +249,6 @@ def test_the_daily_and_weekly_jobs_are_installed_only_where_a_repair_would_be(wo
 
 def test_an_install_puts_its_shells_config_in_the_jobs_and_a_repair_keeps_the_jobs_own(world, loaded, monkeypatch):
     from engram import refine
-    from engram.cli import main
     agents, box, other = world["tmp"] / "LaunchAgents", str(world["tmp"] / "config.toml"), world["tmp"] / "other.toml"
     carried = lambda p: plistlib.loads(p.read_bytes())["EnvironmentVariables"].get("ENGRAM_CONFIG")
     monkeypatch.setattr("engram.paths.default_data_dir", lambda: world["tmp"] / "data")  # the box's own data folder
@@ -260,12 +259,6 @@ def test_an_install_puts_its_shells_config_in_the_jobs_and_a_repair_keeps_the_jo
     other.write_text((world["tmp"] / "config.toml").read_text())
     monkeypatch.setenv("ENGRAM_CONFIG", str(other))  # a shell that reads another config
     assert [d["ok"] for d in setup.repair_jobs()] == [True] and carried(loaded["plist"]) == box  # the job's own kept
-    loaded["plist"].unlink()
-    failed = setup.repair_jobs()  # put back from here, it would carry this shell's config, so it isn't
-    assert [(d["what"], d["ok"]) for d in failed] == [("the hourly job is missing", False)] and "ENGRAM_CONFIG" in failed[0]["error"]
-    with pytest.raises(SystemExit):
-        main(["capture", "repair"])
-    assert not loaded["plist"].exists()
     for install in (daily.install, refine.install):  # an install puts in what its shell carries
         assert carried(install(agents, load=True)) == str(other)
     setup.setup(world["repo"], agents, load=True)

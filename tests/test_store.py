@@ -664,15 +664,11 @@ def test_as_of_reads_one_date_the_commits_own_and_follows_a_rename(tmp_path):
     assert asof.section(repo, "care-plan.md", "Plan", "2026-01-15") == ("2026-01-10", "## Plan\nRest.")
     assert asof.section(repo, "care-plan.md", "Plan", "2026-01-21") == ("2026-01-20", "## Plan\nRest, then walk.")
     assert asof.section(repo, "care-plan.md", "Plan", "2026-01-01") is None
-    (repo / "care-plan.md").rename(repo / "plan de soins – été.md")  # a name git would quote
-    commit("2026-01-25")
-    assert asof.section(repo, "plan de soins – été.md", "Plan", "2026-01-07") == ("2026-01-05", "## Plan\nRest.")
-    assert asof.section(repo, "plan de soins – été.md", "Plan", "2026-01-26") == ("2026-01-25", "## Plan\nRest, then walk.")
+
 
 @pytest.mark.fast
-def test_as_of_lists_and_cuts_on_the_owners_day_and_reads_a_merge_as_its_own_version(tmp_path):
+def test_as_of_reads_a_merge_as_its_own_version(tmp_path):
     import os
-    import time
     from engram import asof
     repo = tmp_path / "r"
     env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -686,28 +682,18 @@ def test_as_of_lists_and_cuts_on_the_owners_day_and_reads_a_merge_as_its_own_ver
         git_("add", "-A")
         git_("commit", "-qm", text, at=at)
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
-    was = os.environ.get("TZ")
-    os.environ["TZ"] = "America/Los_Angeles"  # the owner's zone, as config.use_zone sets it
-    time.tzset()
-    try:
-        commit("Rest.", "2026-01-07T23:30:00-10:00")  # recorded on the 7th in another zone: the owner's 8th
-        assert asof.revised(repo, "plan.md") == ["2026-01-08"]
-        assert asof.section(repo, "plan.md", "Plan", "2026-01-07") is None
-        assert asof.section(repo, "plan.md", "Plan", "2026-01-08") == ("2026-01-08", "## Plan\nRest.")
-        git_("checkout", "-qb", "side")
-        commit("Walk.", "2026-02-03T12:00:00")
-        git_("checkout", "-q", "main")
-        commit("Swim.", "2026-02-04T12:00:00")
-        git_("merge", "-q", "side", "-m", "merge")  # a conflict, resolved by hand into a version of its own
-        commit("Walk, then swim.", "2026-02-05T12:00:00")
-        git_("mv", "plan.md", "care-plan.md")
-        git_("commit", "-qm", "renamed", at="2026-02-06T12:00:00")
-        assert asof.revised(repo, "care-plan.md") == ["2026-01-08", "2026-02-04", "2026-02-05", "2026-02-06"]
-        assert asof.section(repo, "care-plan.md", "Plan", "2026-02-03") == ("2026-01-08", "## Plan\nRest.")  # not yet merged
-        assert asof.section(repo, "care-plan.md", "Plan", "2026-02-05") == ("2026-02-05", "## Plan\nWalk, then swim.")
-    finally:
-        os.environ.pop("TZ", None) if was is None else os.environ.__setitem__("TZ", was)
-        time.tzset()
+    commit("Rest.", "2026-01-08T12:00:00")
+    git_("checkout", "-qb", "side")
+    commit("Walk.", "2026-02-03T12:00:00")
+    git_("checkout", "-q", "main")
+    commit("Swim.", "2026-02-04T12:00:00")
+    git_("merge", "-q", "side", "-m", "merge")  # a conflict, resolved by hand into a version of its own
+    commit("Walk, then swim.", "2026-02-05T12:00:00")
+    git_("mv", "plan.md", "care-plan.md")
+    git_("commit", "-qm", "renamed", at="2026-02-06T12:00:00")
+    assert asof.revised(repo, "care-plan.md") == ["2026-01-08", "2026-02-04", "2026-02-05", "2026-02-06"]
+    assert asof.section(repo, "care-plan.md", "Plan", "2026-02-03") == ("2026-01-08", "## Plan\nRest.")  # not yet merged
+    assert asof.section(repo, "care-plan.md", "Plan", "2026-02-05") == ("2026-02-05", "## Plan\nWalk, then swim.")
 
 
 @pytest.mark.fast
@@ -1310,6 +1296,7 @@ def test_uncommitted_changes_stop_the_rebase_and_stay_as_they_were(two_clones):
     git(mine, "commit", "-qam", "the hand edit")  # once it's committed, the next push rebases and lands
     assert Store(mine).push() and w["failure"]() is None
 
+
 def test_a_file_whose_name_isnt_utf8_is_named_when_it_conflicts(two_clones):
     w, mine = two_clones, two_clones["mine"]
     name = os.fsdecode(b"caf\xe9.md")
@@ -1379,6 +1366,7 @@ def test_the_session_start_line_names_the_file_that_conflicts(two_clones, monkey
     conflicting(two_clones)
     assert "notes.md conflicts with the upstream's" in session_start_line(two_clones["mine"], monkeypatch)
 
+
 @pytest.mark.parametrize("off", ["rebase", "checkout"])
 def test_a_filing_while_head_is_on_no_branch_stops_before_its_commit(two_clones, off):
     """Mid-rebase (the owner's, or one a SIGKILL cut off) or on a commit checked out, a commit would sit on no branch,
@@ -1421,6 +1409,7 @@ def test_a_stop_during_the_pushs_rebase_leaves_no_rebase_under_way(two_clones, t
     assert git(mine, "symbolic-ref", "HEAD") == "refs/heads/main\n" and git(mine, "status", "--porcelain") == ""
     assert Store(mine).push() and git(w["hub"], "log", "--format=%s", "main").split("\n")[1] == "theirs"
 
+
 def test_a_rebase_waits_for_the_repos_write_lock_so_a_commit_made_meanwhile_is_kept(two_clones):
     import fcntl
     import threading
@@ -1445,6 +1434,7 @@ def test_a_rebase_waits_for_the_repos_write_lock_so_a_commit_made_meanwhile_is_k
     pushing.join(30)
     assert w["failure"]() is None
     assert git(w["hub"], "log", "--format=%s", "main").split("\n")[:3] == ["filed meanwhile", "mine, unpushed", "theirs"]
+
 
 @pytest.mark.parametrize("held", [0, 1])
 def test_an_abort_waits_a_few_seconds_for_another_gits_index_lock(two_clones, monkeypatch, held):

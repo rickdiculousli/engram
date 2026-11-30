@@ -2,11 +2,9 @@
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -714,55 +712,6 @@ def test_the_same_change_in_two_repos_is_on_the_page_for_each_and_unreviewed_in_
     git(other, "commit", "-qam", "tidy\n\nRefinement: the line the owner reads")
     assert refine._unfinished(other, [], head) == [f"landed with no review: {git(other, 'rev-parse', 'main')[:8]}"]
     assert page_lines({"notes": repo, "books": other}) == ["the line the owner reads"]  # shown for the second repo
-
-
-@pytest.mark.parametrize("then", ["the owner amends theirs", "someone else pushes", "the owner resets to the remote's",
-                                  "someone else rewrites the remote's", "someone else drops what the owner pushed",
-                                  "someone else drops what they and the owner pushed"])
-def test_a_pass_whose_default_branch_moved_under_it_is_told_to_replay_only_its_own_commit(repo, then):
-    remote = repo.parent / "origin.git"
-    if "drops" in then:  # so both reflogs give a fork: the newer is the pass's own, the checkout's or the remote's
-        git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's, pushed")
-        git(repo, "push", "-q", "origin", "main")
-    if then in ("someone else rewrites the remote's", "someone else drops what they and the owner pushed"):
-        push_theirs(remote)  # the checkout behind: the pass branches from the remote's main
-        landing.target(repo)
-        gone = git(remote, "rev-parse", "main").strip()
-    else:  # the owner's commit, unpushed: the pass branches from the checkout's main
-        (repo / "mine.txt").write_text("mine\n")
-        git(repo, "add", "mine.txt")
-        git(repo, "commit", "-qm", "the owner's")
-        gone = git(repo, "rev-parse", "main").strip()
-    w = repo.parent / "wt-pass"
-    git(repo, "worktree", "add", "-q", "-b", HEAD, str(w), landing.target(repo)[1])
-    (w / "a.txt").write_text("two\n")
-    git(w, "commit", "-qam", "tidy\n\nRefinement: the line the owner reads")
-    assert landing.review(w, runner=reviewer(PASS)[0])[0]
-    if then == "the owner amends theirs":  # still ahead: the change lands in the checkout
-        git(repo, "commit", "-q", "--amend", "-m", "the owner's, reworded")
-    elif then == "someone else pushes":  # diverged now: the change lands on the remote
-        push_theirs(remote)
-    elif then == "the owner resets to the remote's":  # level now: the change lands on the remote
-        git(repo, "reset", "-q", "--hard", "origin/main")
-    elif then == "someone else rewrites the remote's":
-        other = repo.parent / "other"
-        git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--amend", "-m", "theirs, reworded")
-        git(other, "push", "-q", "--force", "origin", "main")
-    else:  # diverged now, what was pushed gone from the remote: the change lands there
-        other = repo.parent / "other"
-        if not other.exists():
-            subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
-        git(other, "reset", "-q", "--hard", git(other, "rev-list", "--max-parents=0", "HEAD").strip())
-        git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "-q", "--allow-empty", "-m", "theirs")
-        git(other, "push", "-q", "--force", "origin", "main")
-    with pytest.raises(SystemExit, match=f"{HEAD} holds commits .* doesn't have") as told:
-        landing.land(w)
-    assert "squash" not in str(told.value)  # which would fold the commit left behind into the change
-    subprocess.run(shlex.split(re.search(r"`(git rebase [^`]+)`", str(told.value))[1]), cwd=w, check=True,
-                   capture_output=True)
-    assert landing.land(w).startswith(f"landed {HEAD} on main")  # the diff reviewed, alone
-    on = "main" if then == "the owner amends theirs" else "origin/main"
-    assert git(repo, "log", "--format=%s", "-1", on).strip() == "tidy" and gone not in git(repo, "rev-list", on).split()
 
 
 def test_a_branch_left_on_github_while_its_pull_request_read_open_goes_with_a_later_landing(hosted, monkeypatch):

@@ -95,9 +95,8 @@ def target(repo: Path) -> tuple[str, str]:
 def _change(worktree: Path, landing: bool = False) -> dict:
     """What a pass's worktree would land: its repo, branch and target, its one commit and its diff, what the owner would
     be told, and a mark of the two that a review vouches for, as `refine.change` reads them. More than one commit, a diff
-    patch-id finds no patch in, or under a pass a path it may not change, is refused here, before a review is paid for;
-    a branch holding commits from a default branch that moved or was rewritten under it is told the `git rebase --onto`
-    that replays only its own. For `land`, a commit the default branch has already, the remote's or the checkout's,
+    patch-id finds no patch in, or under a pass a path it may not change, is refused here, before a review is paid for.
+    For `land`, a commit the default branch has already, the remote's or the checkout's,
     comes back `taken`, from there: a landing cut short after one took it leaves it so."""
     repo = Path(_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
     branch = _git(worktree, "symbolic-ref", "--short", "HEAD")
@@ -119,11 +118,8 @@ def _change(worktree: Path, landing: bool = False) -> dict:
     if not diff:
         sys.exit(f"engram refine: {branch} changes nothing")
     if len(commits := _git(worktree, "rev-list", f"{base}..HEAD").split()) != 1:
-        sys.exit(f"engram refine: {branch} holds commits {(short := ref.split('/', 2)[-1])} doesn't have, from the default "
-                 f"branch it left, which moved or was rewritten since; replay only its own onto {short} with "
-                 f"`git rebase --onto {short} {fork}` and run this again" if (fork := _fork(repo, name, base, commit)) else
-                 f"engram refine: {branch} has {len(commits)} commits; a change lands as one, so one revert undoes it: "
-                 f"squash them")
+        sys.exit(f"engram refine: {branch} has {len(commits)} commits; a change lands as one, so one revert undoes it: "
+                 f"squash them if all are this branch's own, else start again from `engram refine base`")
     changes = _git(worktree, "-c", "core.quotepath=off", "diff", "--no-renames", "--ignore-submodules=none", "--name-status",
                    base, "HEAD").splitlines()
     names = [c.split("\t", 1)[1] for c in changes]
@@ -134,17 +130,6 @@ def _change(worktree: Path, landing: bool = False) -> dict:
         sys.exit(f"engram refine: git patch-id finds no patch in {branch}'s diff, so no review can vouch for it; "
                  f"write it as a spec")
     return at | {"base": base, "commit": commits[0], "changes": changes, "diff": diff, "told": told, "patch": mark}
-
-
-def _fork(repo: Path, name: str, base: str, commit: str) -> str:
-    """Where a branch left the default branch, past the base it now shares with it, by the reflogs of both the checkout's
-    branch and the remote's, so a route that flipped since (someone else pushed; the owner reset to the remote's) still
-    finds it: the newer of the two, "" where neither is past the base."""
-    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True)
-    forks = [f for r in (f"refs/heads/{name}", f"refs/remotes/origin/{name}")
-             if (f := git("merge-base", "--fork-point", r, commit).stdout.strip()) and f != base
-             and git("merge-base", "--is-ancestor", base, f).returncode == 0]
-    return next((f for f in forks if all(git("merge-base", "--is-ancestor", g, f).returncode == 0 for g in forks)), "")
 
 
 def _only_new_specs(worktree: Path, ch: dict) -> bool:

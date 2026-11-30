@@ -62,7 +62,8 @@ def one(check: str, case_id: str, work: Path) -> dict:
     """One case, in this process: the scratch record and its chat (or its chats, oldest first, each on its day), the
     filer run on each as the hourly job would (and once more an hour later, when it held the session for its note),
     and what was kept."""
-    from engram import capture, ingest, notes, store
+    from engram import capture, ingest, store
+    from engram.plugins.inner_work import notes
     case = next(c for c in json.loads((EVAL / f"{check}.json").read_text())["cases"] if c["id"] == case_id)
     if check in LINKS:
         return linked(check, case, work / "repo")
@@ -106,7 +107,7 @@ def one(check: str, case_id: str, work: Path) -> dict:
 
 
 def _section(note: dict | None, name: str) -> list[str]:
-    from engram import notes
+    from engram.plugins.inner_work import notes
     return notes._section(note["body"], name) if note else []
 
 
@@ -233,14 +234,16 @@ def judge_m9(case: dict, reply: dict, held: dict) -> dict:
 
 
 def saved_lines(case: dict, repo: Path) -> dict[int, list[str]]:
-    """The case's lines of the owner's that the record kept, as his words in an entry or a note line (`notes.spoken`),
+    """The case's lines of the owner's that the record kept, as his words in an entry or a note line (`relink.spoken`),
     each with what kept it: a quote is his line's when it's found in that message alone, else in the one right after
     the guide's question it answered."""
-    from engram import config, notes, store, verbatim
+    from engram import config, store, verbatim
+    from engram.plugins.inner_work import notes
+    from engram.relink import spoken
     me, chat = config.owner(), case["chat"]
     kept = [(e.id, q, str(e.fm.get("answering") or "")) for e in store.Store(repo).events() if e.fm.get("author") == "engram-capture"
-            and e.kind not in ("link", "status", "thread") for who, q in notes.spoken(e.body) if who == me]
-    kept += [(n["fm"]["id"], q, "") for n in notes.read(repo) for who, q in notes.spoken(n["body"]) if who == me]
+            and e.kind not in ("link", "status", "thread") for who, q in spoken(e.body) if who == me]
+    kept += [(n["fm"]["id"], q, "") for n in notes.read(repo) for who, q in spoken(n["body"]) if who == me]
     out: dict[int, list[str]] = {}
     for ref, q, asked in kept:
         hits = [t for t in chat if t["who"] == "owner" and verbatim.found(q, t["text"])]
@@ -263,7 +266,8 @@ def judge_m6(case: dict, repo: Path) -> dict:
 def believed(repo: Path, text: str) -> dict:
     """What the record holds of one message of his as stated beliefs: each one whose words are in it, and the beliefs
     those link to."""
-    from engram import beliefs, store, verbatim
+    from engram import store, verbatim
+    from engram.plugins.inner_work import beliefs
     s, st = beliefs.settings(repo), store.Store(repo)
     links = beliefs.linked(st, s)
     mine = [e for e in st.events(kind=s.kind) if beliefs.said(e) and verbatim.found(beliefs.said(e), text)]
@@ -293,11 +297,12 @@ def judge_m12(case: dict, repo: Path, before: set[str]) -> dict:
 
 def judge_m13(case: dict, repo: Path, before: set[str]) -> dict:
     """Wrong when his line under test is kept as a stated belief, linked or not."""
-    from engram import config, notes, store, verbatim
+    from engram import config, store, verbatim
+    from engram.relink import spoken
     text = next(t["text"] for t in case["chat"] if t["line"] == case["statement_line"])
     got = believed(repo, text)
     kept = [e.kind for e in store.Store(repo).events() if e.fm.get("author") == "engram-capture" and e.kind not in ("link", "status")
-            and any(w == config.owner() and verbatim.found(q, text) for w, q in notes.spoken(e.body))]
+            and any(w == config.owner() and verbatim.found(q, text) for w, q in spoken(e.body))]
     return {"wrong": bool(got["said"]), **got, "kept_as": kept}
 
 

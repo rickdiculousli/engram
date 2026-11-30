@@ -35,9 +35,9 @@ read: never a feature left off without a word.
 | `[domains.<name>] sessions_from` | parts of other folders' names its sessions start in |
 | `[domains.<name>] pack` | its pack: a commit of the repo's `.engram/`, or a directory. None: searched, never filed for |
 | `[domains.<name>] summaries` | the hourly job keeps its session summaries current, though engram doesn't file for it |
-| `[domains.<name>] show_in` | a vault's folder for its session pages; needs `summaries = true` |
-| `[archive] mirror` | the folder of session files `engram archive` takes in |
-| `[daily] box` | the ssh host the daily copy goes to, which keeps the mirror and the archive |
+| `[domains.<name>] show_in` | a vault's folder for its session pages (the vault pages plugin); needs `summaries = true` |
+| `[archive] mirror` | the folder of session files `engram archive` takes in (the daily copy plugin) |
+| `[daily] box` | the ssh host the daily copy goes to (the daily copy plugin), which keeps the mirror and the archive |
 | `[daily] copy` | pairs of a local folder and where under that box's data folder it lands; needs `box` |
 | `[refine] repo` | engram's own checkout, the first repo the weekly pass serves |
 | `[refine] weekly_cap` | dollars a week for every pass and sweep together (100) |
@@ -113,7 +113,7 @@ read: never a feature left off without a word.
 | `[sessions] start` | the record's first day: what was typed before it is never filed, summarized or quoted |
 | `[sessions] exclude` | chats, by id, that aren't record |
 | `[sessions] pause` | minutes: a silence this long ends a session, and a chat is saved once it's this old, and summarized then when that's over two hours |
-| `[notes] folder` | where a working session's note goes ([technical](technical.md#notes)); `[notes]` needs it, its sections, `[sessions] pause` and the pack's `note` words |
+| `[notes] folder` | where a working session's note goes (the inner work plugin, [technical](technical.md#notes)); `[notes]` needs it, its sections, `[sessions] pause` and the pack's `note` words |
 | `[notes] line_words` | past this, a line of the guide's is kept by its opening words (40) |
 | `[notes] stopped` | the section a chat starts with |
 | `[notes.sections] name` | a section of the note |
@@ -124,11 +124,11 @@ read: never a feature left off without a word.
 | `[theory.kinds.<name>] needs_note` | one is added only from a session with a note |
 | `[suggestions] quiet_days` | a guide's suggestion the owner never mentions leaves the picture a chat starts with after this many days; needs `[theory.kinds]` |
 | `[app] kind` | the entry kind a row typed in the owner's own app is saved as; needs a pack reader |
-| `[beliefs] kind` | the entry kind a statement the owner makes about himself is saved as ([technical](technical.md#stated-beliefs)); `[beliefs]` needs all four keys and the pack's `stated` words |
+| `[beliefs] kind` | the entry kind a statement the owner makes about himself is saved as (the inner work plugin, [technical](technical.md#stated-beliefs)); `[beliefs]` needs all four keys and the pack's `stated` words |
 | `[beliefs] belief` | the theory kind a statement links to: one of `[theory.kinds]` |
 | `[beliefs] rel` | the moment link kind it links by: one of `[links.moment.rels]` |
 | `[beliefs] under` | the theory link that puts a belief under a broader one: one of `[links.theory] rels`, where that's set |
-| `[wiki] pillars` | the compiled wiki index's sections, one per concept ([data model](data-model.md#sources-sparks-and-the-wiki)) |
+| `[wiki] pillars` | the compiled wiki index's sections, one per concept (the compiled wiki plugin, [data model](data-model.md#sources-sparks-and-the-wiki)) |
 | `[wiki] plain` | folders published as they are, where the pre-commit refuses wiki syntax |
 | `[wiki.posts] <name>` | a folder of posts, and its stage: `draft` or `published` |
 | `[rewire] at` | the id of the jobs the repo was rewired against ([shape](shape.md#rewiring-a-repo)) |

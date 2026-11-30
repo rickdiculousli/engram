@@ -48,7 +48,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from engram import beliefs, commitmsg, config, dates, fix, llm, notes, pack, parking, periods, recsum, store, threads, units, verbatim
+from engram import commitmsg, config, dates, fix, llm, pack, parking, periods, plugin, recsum, store, threads, units, verbatim
 from engram import now as now_mod
 from engram import theory as theory_mod
 from engram.capture_checks import _his, check
@@ -418,8 +418,8 @@ def links_for(eid: str, fm: dict, where: dict, quote: str, source: str, st: stor
             except docreg.MoveError:  # a page without the section: filed as named, the rename check guards it
                 return lfm
         out = [(ided(lfm), note) for lfm, note in out]
-    if where.get("beliefs"):  # a stated belief: each belief it expresses
-        out += beliefs.links(eid, fm, where["beliefs"], beliefs.settings(st.root), st.root)
+    for more in plugin.each("links"):  # a plugin's own, as a stated belief's to each belief it expresses
+        out += more(eid, fm, where, st)
     if fixes := where.get("corrects"):  # a note it corrects: shown with the note, which stays as it was
         out.append(({"title": f"{eid} corrects {fixes}", "date": fm.get("reported"), "kind": "link", "about": fm.get("about"),
                      "from": eid, "to": fixes, "family": "evidence", "rel": "corrects", "by": "claude",
@@ -735,11 +735,8 @@ def file_session(domain: str, root: Path, path: Path, ask=None, dry_run: bool = 
                  ask_verify=None) -> dict:
     """Read one session whole and file what's new since it was last filed; returns counts, the session's new mark
     (`mark`), which the caller writes once all its steps on the session have succeeded, and, for a dry run, what it
-    would file. The domain's pack says what's worth writing down; with no `file` words in it, nothing is filed. In a
-    repo with notes, each session of the chat (`notes.parts`) is its own call, in order, and one whose note is refused
-    the first time holds the mark before it, as does any while the theory has a page that doesn't read, or the chat an
-    earlier note on disk that doesn't read; a refile waits whole, the mark where it is, while a session it would read
-    has such a note."""
+    would file. The domain's pack says what's worth writing down; with no `file` words in it, nothing is filed. A
+    plugin may file the chat its own way (`file_chat`: inner work's, session by session, each with its note)."""
     p = pack.load(domain)
     if not p.prompts.get("file"):
         raise RuntimeError(f"engram files only for an area whose pack says what to write down; {domain}'s has no `file` words")
@@ -751,51 +748,23 @@ def file_session(domain: str, root: Path, path: Path, ask=None, dry_run: bool = 
     s = sessions.from_start(_parse(path), root)
     size = s.size
     res = {"session": path.stem[:8], "filed": 0, "dropped": [], "kept": [], "would_file": []}
-    cfg, gap = notes.settings(root, p.prompts.get("note", "")), notes.pause(root)
-    if not (cfg and gap):
-        later = owners(s, upto)
-        res["mark"] = (domain, path, max([upto, *later]), size)
-        if later and _file(domain, root, path, p, s, s, upto, later, res, ask, ask_structure, ask_verify, dry_run):
-            res["mark"] = (domain, path, upto, 0)
-        return res
-    again = not upto  # a refile cleared the mark: a session with a note is read again beside it, for what was missed
-    split = [(part, {l: w for l, w in owners(s, upto).items() if part.first <= l <= part.last}, notes.noted(root, path.stem, part))
-             for part in notes.parts(s, gap)]
-    unread = notes.unread(root, path.stem, [part for part, _, _ in split])  # never asked for again, nor written over
-
-    def waits(first: int, rel: str, then: str):
-        res["dropped"].append({"session": path.stem[:8], "line": first, "text": "the session's note",
-                               "why": f"the chat's note {rel} doesn't read or isn't taken as its session's: {then}"})
-    if again and (due := [part.first for part, later, _ in split if later and part.first in unread]):
-        for first in due:  # the whole refile waits: a part read first would move the mark, which ends the refile
-            waits(first, unread[first], "the refile waits until it's mended")
+    file = lambda shown, at, later, session: _file(domain, root, path, p, s, shown, at, later, res, ask, ask_structure,
+                                                    ask_verify, dry_run, session)
+    if (done := plugin.first("file_chat", domain, root, path, p, s, upto, res, file)) is not None:
+        return done
+    later = owners(s, upto)
+    res["mark"] = (domain, path, max([upto, *later]), size)
+    if later and file(s, upto, later, None):
         res["mark"] = (domain, path, upto, 0)
-        return res
-    for part, later, have in split:  # each session its own call, its note written once
-        if later and part.first in unread:  # filed once, its note there: passed over
-            waits(part.first, unread[part.first], "mend it and refile")
-        elif later and (before := [rel for first, rel in unread.items() if first < part.first]):
-            waits(part.first, before[-1], "this session waits until it's mended, so its note follows it")
-            res["mark"] = (domain, path, upto, 0)
-            return res
-        if not later or (have and not again) or part.first in unread:  # a session saved once: a rewritten chat keeps its note
-            upto = max([upto, *later])
-            continue
-        one = dataclasses.replace(s, exchanges=part.exchanges)
-        if _file(domain, root, path, p, s, one, upto, later, res, ask, ask_structure, ask_verify, dry_run, part, cfg, have):
-            res["mark"] = (domain, path, upto, 0)  # its note is asked for again next run, and nothing after it before then
-            return res
-        upto = max(later)
-    res["mark"] = (domain, path, upto, size)
     return res
 
 
 def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session, shown: sessions.Session, upto: int,
-          later: dict[int, str], res: dict, ask, ask_structure, ask_verify, dry_run: bool,
-          part: "notes.Part | None" = None, cfg: "notes.Settings | None" = None, have: dict | None = None) -> bool:
+          later: dict[int, str], res: dict, ask, ask_structure, ask_verify, dry_run: bool, session=None) -> bool:
     """One call over `shown` (the chat, or one session of it), filing what the owner said past `upto` (`later`) into
-    `res`; for a session in a repo with notes, its note too. True when its note was refused for the first time, or the
-    theory has a page it passed over (before any call): then nothing is filed and the session waits to be asked again."""
+    `res`, with what a plugin adds to it (`filing`: inner work's stated beliefs, and for a session, given by its
+    `file_chat`, its note). True when its note was refused for the first time, or the theory has a page it passed over
+    (before any call): then nothing is filed and the session waits to be asked again."""
     cur = p.current
     st = store.Store(root)
     kinds, abouts, home = shape(st, p.kinds)
@@ -804,16 +773,16 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
     if tt:
         home = ""  # its entries render into no page: a remark on no thread stays on none
     th = theory_shape(st, p.prompts.get("theory", ""), p.prompts.get("suggest", ""))
-    bel = beliefs.settings(root) if p.prompts.get("stated") else None  # what he says about himself, kept as a trail
-    g = th[0] if th else theory_mod.load(root) if cur.origin or bel else None  # read again only for what needs it
+    ext = plugin.first("filing", root, p, session)  # a plugin's part: inner work's stated beliefs and note
+    g = th[0] if th else theory_mod.load(root) if cur.origin or ext and ext.theory else None  # read again only for what needs it
     read = g if g is not None else theory_mod.load(root) if p.prompts.get("theory") else None  # even one it read none of
     if read and read.unread:
         for rel, why in read.unread.items():  # what he says of that thing would be dropped as unknown: no call until it reads
             res["dropped"].append({"session": path.stem[:8], "line": None, "text": "the session",
                                    "why": f"the theory's page {rel} doesn't read ({why[:80]}): the session waits until it's mended"})
         return True
-    stating = config.voice(p.prompts["stated"]).format(kind=bel.kind, beliefs=beliefs.block(st, g, bel)) if bel else ""
-    asked = bool(p.prompts.get("suggest") or bel)  # where the guide's suggestions or his beliefs are kept, a short yes is
+    stating = ext.words(st, g) if ext else ""
+    asked = bool(p.prompts.get("suggest") or ext and ext.asks)  # where the guide's suggestions or his beliefs are kept, a short yes is
     # kept as the question and the yes, whatever the theory holds yet
     mine = filed_from(st, path.stem)
     already = [f"{e.date} {e.fm.get('title', '')}: {' '.join(e.body.split())[:200]} (id {e.id})" for e in mine]
@@ -834,11 +803,12 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
                                           theory=(th[3].replace("{upto}", str(upto)) if th else "") + (f"\n{stating}\n" if stating else ""),
                                           already="\n".join(already) or "nothing",
                                           record=record)
-                         + (f"\n\n{notes.prompt(cfg, part, notes.recent(root))}" if part else ""))
+                         + (f"\n\n{tail}" if ext and (tail := ext.tail()) else ""))
     parsed = _reply(reply)  # a reply with no JSON raises: the session's mark stays and the run's error says why
     turns, recent, his = turn_before(s), turn_before(s, RECENT), "\n".join(owners(s).values())
-    entries, lines, places, fixable = [], [], [], notes.refs(root)
-    made, threaded_writes, held, made_beliefs = {}, [], {e.id: e for e in st.events() if e.kind != "link"}, []
+    fixable = {n["fm"]["id"]: f"{n['path']}#" for n in (plugin.first("records", root) or ("", []))[1]}  # a note's
+    entries, lines, places = [], [], []
+    made, threaded_writes, held = {}, [], {e.id: e for e in st.events() if e.kind != "link"}
     for op in parsed.get("thread_ops") or [] if tt else []:  # a join, a split or an end is the owner's, in conversation
         kind = str(op.get("op") if isinstance(op, dict) else op)
         res["dropped"].append({"session": path.stem[:8], "line": None, "text": json.dumps(op)[:120],
@@ -862,17 +832,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
             f = {**f, "kind": p.kinds[0] if p.kinds else "observation"}  # what he said is still his entry
         if not why and cur.entity_kind and f.get("kind") == cur.entity_kind:
             why = entity_repeat(f, stands, cur, thing)
-        believed, context = [], " ".join(turns.get(line, "").split())
-        if not why and bel and f.get("kind") == bel.kind:
-            if len(" ".join(str(f.get("quote", "")).split()).split()) < SHORT and context:  # a short reply: the guide's words
-                res["dropped"].append({"session": path.stem[:8], "line": line, "text": str(f.get("text") or "")[:120],
-                                       "why": f"a reply of under {SHORT} words is kept as the question and the reply, never as a "
-                                              f"{bel.kind} in {config.owner()}'s voice"})
-                f = {**f, "kind": p.kinds[0] if p.kinds else "observation"}
-            else:
-                believed, whys = beliefs.check(f, g, bel, verbatim.span(" ".join(str(f["quote"]).split()), later[line]), when[line],
-                                               root, made_beliefs)
-                res["dropped"] += [{"session": path.stem[:8], "line": line, "why": w, "text": str(f.get("text") or "")[:120]} for w in whys]
+        f, fm_more, where_more = ext.fact(f, line, later, turns, when, g, res, path.stem) if ext and not why else (f, {}, {})
         if why:
             res["dropped"].append({"session": path.stem[:8], "line": f.get("line"), "why": why, "text": str(f.get("text") or "")[:120],
                                    "quote": str(f.get("quote", ""))[:200]})
@@ -887,43 +847,25 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
                 res["dropped"] += [{"session": path.stem[:8], "line": line, "why": w, "text": str(f.get("text") or "")[:120]} for w in whys]
             if thing and fm["kind"] == cur.entity_kind:  # an existing chain: "Zorvane" joins "Zorvane 0.7%"
                 fm["thing"] = thing
-            if bel and fm["kind"] == bel.kind:  # his words as he typed them, the guide's message before, the chat
-                fm |= {"said": verbatim.span(" ".join(str(f["quote"]).split()), later[line]), "context": context, "chat": path.stem}
+            if fm_more and fm["kind"] == f.get("kind"):  # what the plugin's check keeps with it: a stated belief's words
+                fm |= fm_more
             if target := correction_target(f, st):
                 fm["supersedes"] = target
             where = place(f, fm, st, stories, complaints, rels, p.occurrence_kinds)
-            if believed and fm["kind"] == bel.kind:
-                where["beliefs"] = believed
+            if where_more and fm["kind"] == f.get("kind"):
+                where |= where_more
             if not target and (fixes := str(f.get("corrects") or "")) in fixable:
                 where["corrects"] = fixes  # a note isn't replaced by a correction of it: the correction shows with it
             entries.append((placed(fm, where), body))
             lines.append(line)
             places.append((where, " ".join(str(f.get("quote", "")).split())))
-    if have:  # read again beside the note it has, which is never rewritten
-        note, hold = {"fm": have["fm"], "sections": {"": notes.cited(have)}, "path": have["path"]}, False
-    else:
-        note, hold = _note(root, path, s, parsed, part, cfg, st, when, res, dry_run, set(made)) if part else (None, False)
+    hold, noted, note = False, "", None  # the session's note beside its facts, taken out where it states them
+    if ext:
+        hold, noted, note, entries, lines, places = ext.beside(path, s, parsed, st, when, res, dry_run, set(made), entries,
+                                                            lines, places, cur)
     if hold:
         return True
-    if note:  # what the note states isn't filed again; what's filed beside it is shown under it
-        cited = [(l.at, " ".join(l.quote.lower().split())) for ls in note["sections"].values() for l in ls if l.who == "owner"]
-        own = {cur.entity_kind, bel.kind if bel else None} - {None, ""}  # a practice's change, a stated belief: kept beside it
-
-        def stated(i: int) -> bool:  # its words are the note's: a long message holds more than the sentence a note quotes
-            q = places[i][1].lower()
-            return entries[i][0]["kind"] not in own and any(at == lines[i] and (q in c or c in q) for at, c in cited)
-        keep = [i for i in range(len(entries)) if not stated(i)]
-        for i in [i for i in range(len(entries)) if i not in keep]:
-            res["dropped"].append({"session": path.stem[:8], "line": lines[i], "why": f"in the note {note['fm']['id']}",
-                                   "text": entries[i][0]["title"]})
-        if not have:
-            on = [a for i, (fm, _) in enumerate(entries) if i not in keep for a in fm["about"]]
-            note["fm"]["about"] = list(dict.fromkeys(note["fm"]["about"] + on))  # on the threads of what it states
-            note["text"] = notes.render(note["fm"], note["sections"], cfg)
-        entries, lines, places = [entries[i] for i in keep], [lines[i] for i in keep], [places[i] for i in keep]
-        for fm, _ in entries:
-            fm["note"] = note["fm"]["id"]
-    occurs = dataclasses.replace(p, occurrence_kinds=p.occurrence_kinds | {bel.kind}) if bel else p  # each statement is one more time he said it
+    occurs = dataclasses.replace(p, occurrence_kinds=p.occurrence_kinds | ext.occurrences) if ext and ext.occurrences else p
     repeats, kept = verify(domain, st, entries, ask_verify, occurs, forms(s, root))
     for i, ref in kept.items():
         if i not in repeats:
@@ -959,13 +901,13 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
             res["dropped"].append({"session": path.stem[:8], "line": t.get("line"), "why": why, "text": str(t.get("quote", ""))[:120]})
             continue
         t = said
-        why = check_theory(t, later, turns, *th[:3], note=note["fm"]["id"] if note else "") if th else "the record has no theory graph"
+        why = check_theory(t, later, turns, *th[:3], note=noted) if th else "the record has no theory graph"
         if why:
             res["dropped"].append({"session": path.stem[:8], "line": t.get("line"), "why": why, "text": str(t.get("quote", ""))[:120]})
             continue
         line = int(t["line"])
         if isinstance(t.get("add"), dict):
-            files.append(owned(t, when[line], later[line], g, note["fm"]["id"] if note else ""))
+            files.append(owned(t, when[line], later[line], g, noted))
             continue
         short = adopting(t, g) and len(" ".join(str(t["quote"]).split()).split()) < SHORT
         if t.get("agrees") is not None or short:  # a yes when asked adopts nothing
@@ -983,7 +925,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
         spoke.add(t["status"]["id"] if isinstance(t.get("status"), dict) else "")
         entries.append(theory_entry(t, when[line], path.stem, g))
     entries += [x for tid, x in proposed.items() if tid not in spoke] + joins
-    files += made_beliefs  # a belief a statement of his named
+    files += ext.files if ext else []  # a belief a statement of his named
     revision = None
     try:
         line = int(parsed.get("structural"))
@@ -1005,7 +947,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
                              for (fm, body), w in zip(entries, places)]
         if revision:
             res["would_file"].append({"session": path.stem[:8], "kind": "theory-change", "ops": revision["ops"]})
-        if note and not have:
+        if note:
             res["would_file"].append({"session": path.stem[:8], **note["fm"], "body": note["text"]})
         res["would_file"] += [{"session": path.stem[:8], "file": f, "body": text} for f, text in files]
         return False
@@ -1028,7 +970,6 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
             x[0]["supersedes"] = old
         left.append((x, w))
     entries, places = [x for x, _ in left], [w for _, w in left]
-    note = None if have else note  # from here, the note to write
     if entries or note or files:
         msg = commitmsg.message("note", n=len(entries), session=path.stem[:8]) if note else \
             commitmsg.message("facts", n=len(entries), session=path.stem[:8])
@@ -1042,43 +983,6 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
                     tx.add({**lfm, "domain": dom}, why)
     res["filed"] += len(entries) + bool(note) + len(files)
     return False
-
-
-NOTE_TRIES = 2  # a refused note is asked for once more, the next run; then the session is summarized instead
-
-
-def _note(root: Path, path: Path, s: sessions.Session, parsed: dict, part: "notes.Part", cfg: "notes.Settings",
-          st: store.Store, when: dict, res: dict, dry_run: bool, made: set[str] = frozenset()) -> tuple[dict | None, bool]:
-    """The session's note from the reply, checked (`notes.check`), and whether to hold the session for one more try:
-    (the note, False); (None, True) the first time a note is refused; else (None, False), as for a session that
-    wasn't a working one."""
-    if parsed.get("working") is not True:
-        return None, False
-    given = parsed.get("note") if isinstance(parsed.get("note"), dict) else {}
-    sections, left, refused = notes.check(given, part, cfg, owners(s), turn_before(s))
-    for at, why in left:
-        res["dropped"].append({"session": path.stem[:8], "line": at, "why": why, "text": "a line of the note"})
-    if refused:
-        with contextlib.closing(db()) as c, c:
-            tries = 1 + (c.execute("SELECT refused FROM note WHERE session = ? AND start = ?", (path.stem, part.start)).fetchone() or (0,))[0]
-            if not dry_run:
-                c.execute("INSERT OR REPLACE INTO note VALUES (?, ?, ?, ?)", (path.stem, part.start, tries, _now().isoformat(timespec="seconds")))
-        again = tries < NOTE_TRIES and not dry_run
-        res["dropped"].append({"session": path.stem[:8], "line": refused[0], "text": "the session's note",
-                               "why": f"note refused: {refused[1]}; " + ("asked for again next run" if again else "summarized instead")})
-        return None, again
-    same = [n for n in notes.read(root) if n["fm"].get("chat") == path.stem and notes.first_line(n) < part.first]
-    follows, named = same[-1]["fm"]["id"] if same else "", str(given.get("follows") or "")
-    continues = named if named != follows and named in {n["fm"]["id"] for n in notes.recent(root)} else ""
-    known = {a for e in st.events() for a in e.about} | made  # and the threads this session started
-    nid, day = notes.note_id(path.stem, part), when.get(part.exchanges[0].line) or _now().date().isoformat()
-    fm = {"id": nid, "title": f"{config.owner()}'s session on {day}", "date": day, "kind": "note", "chat": path.stem,
-          "start": part.start, "lines": [part.first, part.last], "follows": follows,
-          **({"continues": continues} if continues else {}),
-          "about": [a for a in given.get("about") or [] if isinstance(a, str) and a in known],
-          "source": f"said in session {path.stem[:8]} on {day}", "author": "engram-capture",
-          "recorded": _now().isoformat(timespec="seconds")}
-    return {"fm": fm, "sections": sections, "path": notes.note_path(cfg.folder, nid)}, False
 
 
 def mark(domain: str, path: Path, upto: int, size: int):

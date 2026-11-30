@@ -4,7 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from engram import commitmsg, config, dates, frontmatter, notes, theory
+from engram import commitmsg, config, dates, frontmatter, plugin, theory
 from engram.config import Domain
 from engram.index import Doc
 from engram.labels import nid
@@ -131,12 +131,12 @@ def prune_nodes(repo: Path, dry_run: bool = False) -> list[str]:
     return drop
 
 
-def _noted(d: Domain, st) -> dict[str, dict]:
+def _noted(d: Domain, st, noted: list[dict]) -> dict[str, dict]:
     """Each note's path -> its day and the threads it's on (`engram.threads`), from its front matter."""
     from engram import threads
     on = threads.Threads(st.events(), threads.creatable(st.config))
     out = {}
-    for n in notes.read(d.repo):
+    for n in noted:
         about = n["fm"].get("about") or []
         day = str(n["fm"].get("date") or "")
         out[n["path"]] = {"date": day if dates.key(day) else None,
@@ -151,8 +151,9 @@ def docs_for(d: Domain, st) -> tuple[list[Doc], list[str]]:
     skipped: list[str] = []
     attrs = nodes(st)
     folders = config.record(d.repo).index.spines
-    whole = f"{notes.folder(d.repo)}/" if notes.folder(d.repo) else ""  # a note is one record, read whole
-    held = _noted(d, st) if whole else {}
+    folder, noted = plugin.first("records", d.repo) or ("", [])  # a plugin's own records: inner work's notes
+    whole = f"{folder}/" if folder else ""  # a note is one record, read whole
+    held = _noted(d, st, noted) if whole else {}
     bare = vault.is_vault(d.repo)
     for rel in files(d):
         text = (d.repo / rel).read_text(errors="replace")

@@ -7,7 +7,7 @@ import pytest
 from conftest import git
 from inner_work import inner, zone  # noqa: F401  (fixtures)
 
-spec = importlib.util.spec_from_file_location("inner_checks", Path(__file__).parent.parent / "bench/inner_checks.py")
+spec = importlib.util.spec_from_file_location("inner_checks", Path(__file__).parents[3] / "bench/inner_checks.py")
 checks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checks)
 

@@ -10,7 +10,7 @@ from typing import Callable
 
 HOOKS = {  # every hook core calls, with what it's given and what it does with the answer
     "commands": "(the parser's subcommands) adds its commands; gives each one's help group by name",
-    "theory": "the `engram theory` actions it adds, each given (args, domain, repo)",
+    "theory": "() the `engram theory` actions it adds, by name, each given (args, domain, repo)",
     "area": "(domain, repo) the hourly run's steps of its own for an area, after filing: (what, stage, call) each",
     "read": "(domain, its config, ok) the hourly run's step after it read a domain, ok when its summaries and read went through",
     "jobs": "() its timed jobs, as `setup.timed_jobs` gives each",
@@ -19,6 +19,12 @@ HOOKS = {  # every hook core calls, with what it's given and what it does with t
     "health": "() its lines in `engram health`, each (text, problem)",
     "area_health": "(domain, its config) its lines about that area in `engram health`, each (text, problem)",
     "copies": "() a reader of a session gone from this box, from the copy another box keeps (`summarize.load_session`)",
+    "records": "(repo) the folder of its own records in the repo and each one (front matter, path, body), or None: each is read whole, never rewritten",
+    "file_chat": "(domain, repo, chat, pack, session, upto, result, file) files a chat its own way through `file`, or None",
+    "filing": "(repo, pack, its part of the call) what it adds to one call of the filer (`capture._file`), or None",
+    "links": "(entry id, front matter, placement, store) the links it files with an entry",
+    "held": "(repo, session) the lines its records stand for, left out of the session's summary; None, the summary waits",
+    "start": "(repo, the session starting) its lines at a set-up repo's session start",
     "released": "(tag) after a release moved this box, on the box with the gate",
     "weekly": "(domain, the pass's start) after an area's weekly pass; an error line, or None",
     "lint": "(repo) what's wrong with its staged commit, a line each: the pre-commit refuses it",
@@ -55,6 +61,11 @@ def problems() -> list[str]:
 def each(hook: str) -> list[Callable]:
     """Every loaded plugin's function for `hook` (one of HOOKS), in the order they're found."""
     return [p.hooks[hook] for p in loaded() if hook in p.hooks]
+
+
+def first(hook: str, *args):
+    """The first loaded plugin's answer to `hook` that isn't None, else None."""
+    return next((got for f in each(hook) if (got := f(*args)) is not None), None)
 
 
 def prompts() -> frozenset[str]:

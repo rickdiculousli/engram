@@ -7,7 +7,7 @@ them, so search can pick the section that fits the query."""
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from engram import notes
+from engram import plugin
 from engram.config import Domain
 from engram.index import LINK
 from engram.paths import record_toml
@@ -53,7 +53,7 @@ def links(d: Domain, st: Store, refs: list[str] = (), first: dict[str, str] | No
     reg = Registry(Path(d.repo))
     patterns = st.config.nodes
     by_id = {e.id: e for e in st.events()}
-    noted = notes.refs(d.repo)
+    noted = {n["fm"]["id"]: f"{n['path']}#" for n in (plugin.first("records", d.repo) or ("", []))[1]}
     have = set(refs)
     first = first or {}
 

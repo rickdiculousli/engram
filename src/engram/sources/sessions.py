@@ -14,7 +14,7 @@ import os
 import re
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from engram import config
@@ -421,3 +421,9 @@ def summary() -> dict:
     st.close()
     return {r[0]: {"files": r[1], "exchanges": r[2], "docs": r[3], "mb": round((r[4] or 0) / 1e6), "gone": r[5], "rewrites": r[6]}
             for r in rows}
+
+
+def pause(root: Path | None) -> timedelta | None:
+    """`[sessions] pause`: the silence that ends a session, and how long a chat waits before it's saved."""
+    minutes = config.record(root).sessions.pause
+    return timedelta(minutes=minutes) if minutes else None

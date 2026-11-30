@@ -13,7 +13,7 @@ import pytest
 from conftest import git
 from engram import config, frontmatter, hourly, pack, setup, store
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
 SAMPLE = EXAMPLES / "inner-work"
 CHATS = EXAMPLES / "sessions/-home-sam-inner-work"
 D = "inner-work"

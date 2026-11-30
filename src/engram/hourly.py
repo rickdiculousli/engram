@@ -16,20 +16,19 @@ The install's health: the SessionStart hook (a set-up repo's own, and in every o
 settings, `anywhere_start`) checks the install and repairs it, the box's jobs included (it's the only thing that
 notices a dead job), printing one line only when this box's background jobs still fail after that (`failing`), in any
 area, or the other box's did when it last said (`heard`, which the daily copy relays); then, in a set-up repo, where setup widened Claude's Bash window, that engram's output is read
-whole; then, in a repo with notes, where the last session stopped and whether the latest chat is saved yet; then where things stand (`engram now`), cut from its end to fit what Claude Code shows whole; then the weekly
+whole; then the plugins' lines (inner work's: where the last session stopped and whether the latest chat is saved yet); then where things stand (`engram now`), cut from its end to fit what Claude Code shows whole; then the weekly
 refinement's files that won't parse. `engram capture status` shows the record's side of it (`record_state`). State
 lives in the data folder, never in the repo.
 """
 import contextlib
 import fcntl
 import os
-import re
 import sqlite3
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import capture, config, ingest, jobs, llm, narrow, notes, pack, parking, plugin, recsum, refine, relink, review, setup, store, summarize
+from engram import capture, config, ingest, jobs, llm, narrow, pack, parking, plugin, recsum, refine, relink, review, setup, store, summarize
 from engram import now as now_mod
 from engram.paths import data_path
 from engram.sources import sessions
@@ -54,7 +53,7 @@ def due(domain: str, now: datetime | None = None, root: Path | None = None) -> d
     ended. With a second box, so too one Claude Code cleaned up from this box after the repo was set up, at its size
     when last seen: the filer reads the daily copy's mirror of it, unless the second box said it has none. One gone
     before then was never this filer's to read."""
-    now, wait = now or capture._now(), notes.pause(root) or IDLE
+    now, wait = now or capture._now(), sessions.pause(root) or IDLE
     with contextlib.closing(sqlite3.connect(data_path("sessions-state.sqlite"), timeout=30)) as st:
         has = st.execute("SELECT 1 FROM sqlite_master WHERE name = 'file'").fetchone()
         rows = st.execute("SELECT path, bytes, gone FROM file WHERE domain = ? AND path NOT LIKE '%/subagents/%'",
@@ -438,44 +437,6 @@ def fit(picture: str, room: int) -> str:
     return cut[:cut.rfind("\n") + 1] + MORE
 
 
-def last_chat(root: Path, current: str) -> Path | None:
-    """The repo's most recent chat file but the one starting (or resuming, or being compacted), by when it was last
-    written, read off the folder alone; an excluded chat is never it. None when that one is no session of the owner's
-    in the repo: one started elsewhere (a sibling folder named like it, `sessions.started_in`), an agent's
-    (`sessions.by_agent`, a delegate's or an executor's in the repo or a worktree of it) or one the sessions state
-    skips. Why not the one before it: chat start reads one chat file at most."""
-    if not sessions.ROOT.is_dir():
-        return None
-    name = re.compile(rf"-{re.escape(sessions._dashed(root.name))}(-|$)")
-    skip = [current, *config.record(root).sessions.exclude]
-    chats = [p for d in sessions.ROOT.iterdir() if d.is_dir() and name.search(d.name) for p in d.glob("*.jsonl")
-             if p.stem != current and not any(x and p.stem.startswith(x) for x in skip)]
-    p = max(chats, key=lambda p: p.stat().st_mtime_ns, default=None)
-    if p is None:
-        return None
-    with contextlib.closing(sessions._state()) as st:
-        skipped = (st.execute("SELECT domain FROM file WHERE path = ?", (str(p),)).fetchone() or ("",))[0] == "skipped"
-    s = sessions.parse(p, sessions.ROOT)
-    return None if skipped or sessions.by_agent(s) or not sessions.started_in(s, root) else p
-
-
-def last_session(root: Path, current: str) -> list[str]:
-    """What a chat starts with in a repo with notes: where the last session stopped (`notes.stopped`), and, when the
-    latest chat isn't filed yet, one line saying so with the command that prints it. Only data on this box is read, and
-    of the chat files only that latest one."""
-    if not notes.stopping(root):
-        return []
-    out = [t] if (t := notes.stopped(root, store.Store(root).events())) else []
-    if (p := last_chat(root, current)) is not None:
-        with contextlib.closing(capture.db()) as c:
-            filed = (c.execute("SELECT bytes FROM filed WHERE session = ?", (p.stem,)).fetchone() or (0,))[0]
-        if p.stat().st_size > filed:
-            at = capture.last_message(p)
-            out.append(f"The last session ({p.stem}, last message {at:%Y-%m-%d %H:%M}) isn't saved yet: "
-                       f"`engram session {p.stem}` prints it.")
-    return out
-
-
 def anywhere_start(payload: dict) -> str:
     """The session-start check in the owner's own settings, run in every folder: every set-up repo's pieces and the
     box's jobs repaired, with one line only when something still fails (`failing`), here or on the other box
@@ -508,8 +469,8 @@ def session_start(payload: dict) -> str:
     out = [line] if (line := needs_fixing(failing() + heard())) else []
     if isinstance(w := setup.settings(found[1]).get(setup.WINDOW_KEY), int) and w >= setup.BASH_BUDGET:  # only a window that wide holds a long timeline whole
         out.append(READ_WHOLE)
-    with contextlib.suppress(Exception):  # where the last session stopped is a help too, never a block
-        out += last_session(found[1], str(payload.get("session_id") or ""))
+    with contextlib.suppress(Exception):  # a plugin's, as where the last session stopped: a help too, never a block
+        out += [line for start in plugin.each("start") for line in start(found[1], str(payload.get("session_id") or ""))]
     picture, after = "", []
     if config.record(found[1]).index.events:
         with contextlib.suppress(Exception):  # the picture is a help; a broken record mustn't block the session

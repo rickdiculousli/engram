@@ -49,12 +49,6 @@ def settings(root: Path, words: str) -> Settings | None:
     return Settings(n.folder.strip("/"), tuple((s.name, frozenset(s.by)) for s in n.sections), n.line_words, n.stopped, words)
 
 
-def pause(root: Path | None) -> timedelta | None:
-    """`[sessions] pause`: the silence that ends a session, and how long a chat waits before it's saved."""
-    minutes = config.record(root).sessions.pause
-    return timedelta(minutes=minutes) if minutes else None
-
-
 @dataclass
 class Part:
     """One session of a chat: its exchanges, its first and last line of the chat file, and its first message's id."""
@@ -270,22 +264,12 @@ def render(fm: dict, sections: dict[str, list[Line]], cfg: Settings) -> str:
     return store.render_event(fm, "\n".join(body))
 
 
-SPOKEN = re.compile(r"^- (?P<who>[^“(:\n]+?)(?: \(line \d+\))?(?:, answering “.*?”)?: “(?P<quote>.*)”\s*$", re.M)
-
-
 CITED = re.compile(r"^- (?P<who>[^“(:\n]+?) \(line (?P<at>\d+)\)(?:, answering “.*?”)?: “(?P<quote>.*)”\s*$", re.M)
 
 
 def cited(n: dict) -> list[Line]:
     """The lines a stored note cites, read back as `render` wrote them."""
     return [Line(int(m["at"]), "owner" if m["who"] == config.owner() else "guide", m["quote"]) for m in CITED.finditer(n["body"])]
-
-
-def spoken(body: str) -> list[tuple[str, str]]:
-    """(speaker, words) for each line that names its speaker, as `render` writes a note's and the filer an entry's
-    quote (`- <who>[ (line N)][, answering “<question>”]: “<words>”`): the question a reply answers is the guide's, never
-    his, and a headline is nobody's words."""
-    return [(m["who"], m["quote"]) for m in SPOKEN.finditer(body)]
 
 
 def _section(body: str, name: str) -> list[str]:

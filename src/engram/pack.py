@@ -37,9 +37,8 @@ from engram.paths import DIR, HOOKS, PAGE, RECORD_TOML, SPECS, data_path, record
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # every model call a pack may word, by the name core reads it under, beside the loaded plugins' (`plugin.prompts`):
 # a pack naming any other is refused at load
-PROMPTS = frozenset({"correct_confirm", "file", "narrow", "narrow_confirm", "note", "record", "recsum_system", "regroup",
-                     "relink", "relink_system", "renew", "stated", "structure", "suggest", "sweep", "sweep_confirm", "theory",
-                     "verify"})
+PROMPTS = frozenset({"correct_confirm", "file", "narrow", "narrow_confirm", "record", "recsum_system", "relink",
+                     "relink_system", "renew", "structure", "suggest", "sweep", "sweep_confirm", "theory", "verify"})
 NOT_PACK = {Path(p).name for p in (PAGE, SPECS, RECORD_TOML, HOOKS)}  # what else `.engram/` holds
 SETTINGS, WORDS, READERS = "pack.toml", "prompts", "readers.py"
 SUMMARY = ("summary_rules", "summary_audit")  # the prompt files holding `summary_rules`' two texts

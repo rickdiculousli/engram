@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import commitmsg, config, docreg, frontmatter, llm, notes, pack, parking, recsum, theory, theorychange
+from engram import commitmsg, config, docreg, frontmatter, llm, pack, parking, plugin, recsum, theory, theorychange
 from engram.paths import data_path
 from engram.store import Store
 from engram.now import RENEWAL
@@ -92,13 +92,23 @@ def _ask(prompt: str, system: str, effort: str = "low") -> tuple[str, float]:
     return llm.ask(prompt, system, model=recsum.MODEL, effort=effort)
 
 
+SPOKEN = re.compile(r"^- (?P<who>[^“(:\n]+?)(?: \(line \d+\))?(?:, answering “.*?”)?: “(?P<quote>.*)”\s*$", re.M)
+
+
+def spoken(body: str) -> list[tuple[str, str]]:
+    """(speaker, words) for each line that names its speaker, as a note's are written (the inner work plugin) and the filer an entry's
+    quote (`- <who>[ (line N)][, answering “<question>”]: “<words>”`): the question a reply answers is the guide's, never
+    his, and a headline is nobody's words."""
+    return [(m["who"], m["quote"]) for m in SPOKEN.finditer(body)]
+
+
 def records(repo: Path, skip: tuple[str, ...] = (), kinds_: Kinds = EVIDENCE) -> list[tuple[str, str, str]]:
     """(id, date, text) for every entry and document of the record, each whole: entries by their id, documents by their
     path. The pack's `relink_skip` (theory things, whose links are joins, not evidence; journals; the assistant's own
     files), dot paths, the agents' instructions, the guide's suggestions (never a moment: an idea isn't something that
     happened), what the link kinds skip, by who said it or by kind, and a .md page whose front matter doesn't parse are
     left out."""
-    st, noted = Store(repo), notes.folder(repo)
+    st, noted = Store(repo), (plugin.first("records", repo) or ("",))[0]
     skip_re = re.compile("|".join(f"(?:{x})" for x in (re.escape(st.events_dir + "/"), r"\.", *skip)))
     unread = lambda fm: str(fm.get("by", "")) in {theory.SUGGESTION, *kinds_.skip_by} or str(fm.get("kind", "")) in kinds_.skip_kinds
     out = []
@@ -122,17 +132,17 @@ def records(repo: Path, skip: tuple[str, ...] = (), kinds_: Kinds = EVIDENCE) ->
 
 
 def his_lines(repo: Path, kinds_: Kinds = EVIDENCE) -> tuple[dict[str, list[str]], set[str]]:
-    """The owner's own words in each record, line by line, as the lines that name their speaker say (`notes.spoken`:
+    """The owner's own words in each record, line by line, as the lines that name their speaker say (`spoken`:
     a note's lines, an entry's quote of his), for an entry of his and a note: where a record has them, only they can be
     a link's passage; and the notes. Empty where the link kinds need none of his words and the record keeps no notes."""
-    folder = notes.folder(repo)
+    folder, noted = plugin.first("records", repo) or ("", [])
     if not folder and not any(r.owner_words for r in kinds_.rels.values()):
         return {}, set()
     me, st = config.owner(), Store(repo)
-    out = {e.id: [q for who, q in notes.spoken(e.body) if who == me] for e in st.events() if str(e.fm.get("by")) == config.owner_id()}
-    inside = {n["path"] for n in notes.read(repo)} if folder else set()
+    out = {e.id: [q for who, q in spoken(e.body) if who == me] for e in st.events() if str(e.fm.get("by")) == config.owner_id()}
+    inside = {n["path"] for n in noted}
     for n in inside:
-        out[n] = [q for who, q in notes.spoken((repo / n).read_text(errors="replace")) if who == me]
+        out[n] = [q for who, q in spoken((repo / n).read_text(errors="replace")) if who == me]
     return out, inside
 
 

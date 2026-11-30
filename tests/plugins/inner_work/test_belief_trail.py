@@ -4,7 +4,8 @@ belief is an entry of the kind `[beliefs] kind` names, linked "showed up" (famil
 import json
 import re
 
-from engram import beliefs, hourly, ingest, store, theory
+from engram import hourly, ingest, store, theory
+from engram.plugins.inner_work import beliefs
 from inner_work import D, Model, add, chat1_note, chat_id, inner, line_of, stated, stated_all, zone  # noqa: F401  (fixtures)
 from test_capture import LATER as MED_LATER, fake, world  # noqa: F401  (world is a fixture)
 

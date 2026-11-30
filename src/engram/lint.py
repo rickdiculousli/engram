@@ -16,10 +16,10 @@ def staged_event_violations(repo: Path) -> list[str]:
     """Staged changes that modify, delete, rename or retype an existing event file or note, change any line of the
     links file or the document registry other than by appending, or change the node list other than by dropping rows.
     An `engram fix` commit (engram.fix) names the paths it may edit or delete in ENGRAM_FIX, and only those pass."""
-    from engram import notes
+    from engram import plugin
     fixing = set(json.loads(os.environ.get("ENGRAM_FIX") or "[]"))
     events_dir = config.record(repo).domain.events_dir
-    kept = [events_dir, *filter(None, [notes.folder(repo)])]  # a note, once committed, is never rewritten
+    kept = [events_dir, *filter(None, [(plugin.first("records", repo) or ("",))[0]])]  # a note, once committed, is never rewritten
     out = subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-status", "-M", "--diff-filter=MDRT",
                           "--", *kept], capture_output=True, text=True, check=True).stdout
     bad = []

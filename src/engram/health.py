@@ -3,7 +3,7 @@ only, each line marked when it's a problem. `--problems` shows those alone, each
 problem makes the command exit 1."""
 import contextlib
 
-from engram import config, notes, pack, plugin, rewire, setup, summarize
+from engram import config, pack, plugin, rewire, setup, summarize
 from engram.index import open_index
 from engram.paths import index_path, strays, vault_map
 from engram.sources import sessions, vault
@@ -69,9 +69,6 @@ def report() -> list[Line]:
             say(f"{d}: its pack didn't load, so nothing is filed for it: {why}", True)
         elif (check := pack.load(d).health) and (why := check(dom.repo)):
             say(f"{d}: {why}", True)
-        if dom.repo and (odd := notes.untaken(dom.repo)):
-            say(f"{d}: notes no session takes as its own (no id, or its chat or start edited), so their chats wait: "
-                f"{', '.join(odd[:5])}", True)
     for d, dom in domains.items():
         if vault.is_vault(dom.repo):  # read as it stands: nothing to rewire
             why = vault.load_map(d)[1]

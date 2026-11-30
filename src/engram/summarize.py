@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from engram import config, dates, llm, notes, pack, parking, plugin, verbatim
+from engram import config, dates, llm, pack, parking, plugin, verbatim
 from engram.index import Doc, cut, now, open_index
 from engram.paths import data_path, index_path
 from engram.sources import sessions, vault
@@ -742,7 +742,7 @@ def copies():
     """A reader of a session gone from this box, from the copy a plugin's other box keeps (the daily copy's mirror):
     given its path under the sessions folder, its bytes, or None when the box answered it has none. None when no
     copies are kept."""
-    return next(filter(None, (f() for f in plugin.each("copies"))), None)
+    return plugin.first("copies")
 
 
 def load_session(path: Path, last: bool = False) -> sessions.Session | None:
@@ -806,7 +806,7 @@ def known_sessions(domain: str | None = None, stems: list[str] | None = None, sk
         if dom in skip or domain and dom != domain or stems and p.stem not in stems or not stems and gone and p.stem in aside:
             continue
         if dom not in wait:
-            wait[dom] = max(IDLE, notes.pause(doms[dom].repo) or IDLE)
+            wait[dom] = max(IDLE, sessions.pause(doms[dom].repo) or IDLE)
         if not gone and p.exists() and datetime.now().timestamp() - p.stat().st_mtime < wait[dom].total_seconds():
             continue
         if not stems and not p.exists() and _settled(p, dom):
@@ -825,9 +825,9 @@ def plan(path: Path, domain: str) -> dict | None:
     except Unreachable:  # read the next run
         return None
     s = sessions.from_start(s, repo := (d := config.load().get(domain)) and d.repo)
-    if repo and (gap := notes.pause(repo)) and notes.unread(repo, s.stem, notes.parts(s, gap)):
-        return None  # its lines aren't paid for meanwhile
-    if held := notes.held(repo, s.stem):  # a working session's note stands for it: no summary beside it
+    for holds in plugin.each("held") if repo else []:  # a working session's note stands for it: no summary beside it
+        if (held := holds(repo, s)) is None:
+            return None  # its lines aren't paid for meanwhile
         s.exchanges = [x for x in s.exchanges if x.line not in held]
     turns = clean(s)
     if not turns:

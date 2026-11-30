@@ -169,15 +169,8 @@ def cmd_theory(a):
                     Path(a.out).write_text(json.dumps(r, ensure_ascii=False, indent=1))
                 print(json.dumps({k: len(v) if isinstance(v, list) else v for k, v in r.items()}))
                 return
-            if a.action in ("trail", "regroup"):
-                from engram import beliefs
-                if a.action == "regroup":
-                    print(json.dumps(beliefs.regroup(d, repo, dry_run=a.dry_run), ensure_ascii=False))
-                    return
-                if not a.target:
-                    sys.exit("engram: theory trail needs a belief, as belief/<name>")
-                from engram import timeline
-                print(timeline.render(*beliefs.fit(d, a.target, _room(), skip=a.skip or 0)))
+            if run := _theory_actions().get(a.action):  # a plugin's, as inner work's trail and regroup
+                run(a, d, repo)
                 return
             if a.action == "change":
                 from engram import theorychange
@@ -199,6 +192,10 @@ def cmd_theory(a):
                 print(theory.files_then(repo, g, a.as_of))
             return
     sys.exit("engram: no theory graph here")
+
+
+def _theory_actions() -> dict:
+    return {name: run for actions in plugin.each("theory") for name, run in actions().items()}
 
 
 def cmd_lenses(a):
@@ -816,7 +813,7 @@ def parser() -> argparse.ArgumentParser:
                        "again the links engram placed on one; `theory trail <belief>` gives every statement of the owner's "
                        "about himself linked to it or to a belief under it, oldest first; `theory regroup` reads them all "
                        "and adds the guide's suggested groupings")
-    s.add_argument("action", nargs="?", choices=["change", "relink", "sweep", "recheck", "trail", "regroup"])
+    s.add_argument("action", nargs="?", choices=["change", "relink", "sweep", "recheck", *_theory_actions()])
     s.add_argument("target", nargs="?", help="for recheck: the loop or Discovery whose links engram placed are read again; "
                    "for sweep: the one thing every record is read against; for trail: the belief")
     s.add_argument("--skip", type=int, help="for trail: start after this many statements, as a cut trail's header says")

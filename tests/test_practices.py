@@ -86,7 +86,7 @@ MEDICAL_NOW = """where things stand, as of 2026-10-20 (from the record; `engram 
 
 medications:
 - Tablet Y: stopped; 2026-10-10; 5mg; why: made him dizzy [{tablet}]
-- Drop X (olopatadine): since 2026-10-01; 1 drop [{drop}]
+- Drop X (zorvanol): since 2026-10-01; 1 drop [{drop}]
 
 supplements:
 - Zinc picolinate: since 2026-03-01; 30mg; last mentioned 2026-03 [{zinc}]"""
@@ -96,12 +96,12 @@ supplements:
 def test_64_engram_now_for_the_made_up_medical_record_is_unchanged(quiet):
     """True today: no pack sets its own ongoing or finished statuses, so the built-in ones and the bracket split stand."""
     add_ = quiet["add"]
-    drop = add_(kind="med-change", entity="Drop X (olopatadine)", status="taking", date="2026-10-01", body="- dose: 1 drop").id
+    drop = add_(kind="med-change", entity="Drop X (zorvanol)", status="taking", date="2026-10-01", body="- dose: 1 drop").id
     tablet = add_(kind="med-change", entity="Tablet Y", status="stopped", date="2026-10-10",
                   body="- dose: 5mg\n- reason: made him dizzy").id
     zinc = next(e.id for e in Store(quiet["repo"]).events(kind="med-change") if e.fm["entity"] == "Zinc picolinate")
     text = now_mod.text(quiet["repo"], date(2026, 10, 20))
-    # "Drop X" and "Drop X (olopatadine)" are one chain: the name splits at its bracket
+    # "Drop X" and "Drop X (zorvanol)" are one chain: the name splits at its bracket
     assert text == MEDICAL_NOW.format(drop=drop, tablet=tablet, zinc=zinc)
 
 

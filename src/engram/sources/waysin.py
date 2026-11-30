@@ -50,7 +50,7 @@ def _phrases(cut, *names: str) -> list[str]:  # `cut`: the pack's `phrases`
 
 def entity_phrases(entity: str, cut, whole: bool = False) -> list[str]:
     """What names a thing in text: its name, its second name (the bracket's first part), and the first word of a long
-    name ("olopatadine" of a long name). A name kept whole (the pack's `whole_names`) is named by itself alone, at any
+    name ("zorvanol" of a long name). A name kept whole (the pack's `whole_names`) is named by itself alone, at any
     length: a practice is said by its whole name, and four words of it name something else."""
     if whole:
         n = " ".join(entity.lower().split())

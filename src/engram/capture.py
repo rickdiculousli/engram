@@ -885,7 +885,7 @@ def _file(domain: str, root: Path, path: Path, p: pack.Pack, s: sessions.Session
                 fm["about"] = (ids + [a for a in fm["about"] if a not in ids])[:3]
                 threaded_writes += writes
                 res["dropped"] += [{"session": path.stem[:8], "line": line, "why": w, "text": str(f.get("text") or "")[:120]} for w in whys]
-            if thing and fm["kind"] == cur.entity_kind:  # an existing chain: "Pataday" joins "Pataday 0.7%"
+            if thing and fm["kind"] == cur.entity_kind:  # an existing chain: "Zorvane" joins "Zorvane 0.7%"
                 fm["thing"] = thing
             if bel and fm["kind"] == bel.kind:  # his words as he typed them, the guide's message before, the chat
                 fm |= {"said": verbatim.span(" ".join(str(f["quote"]).split()), later[line]), "context": context, "chat": path.stem}

@@ -86,8 +86,8 @@ def chain_id(e, cur: pack.Current) -> str:
 
 def name_forms(name: str, cur: pack.Current) -> list[set[str]]:
     """An entity name's forms, strictest first: as written (whole, the part before a bracket, each bracketed part);
-    with the pack's pattern cut out ("Pataday 0.7%" -> "pataday"); with its words dropped too ("ketotifen eye drops" ->
-    "ketotifen"). A pack that names no forms: the name as written, at every step."""
+    with the pack's pattern cut out ("Zorvane 0.7%" -> "zorvane"); with its words dropped too ("zorvanol eye drops" ->
+    "zorvanol"). A pack that names no forms: the name as written, at every step."""
     if not (f := cur.name_forms):
         n = " ".join(name.lower().split())
         return [{n}, {n}, {n}]

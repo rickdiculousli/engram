@@ -20,19 +20,23 @@ prefixes = ["series", "story"]
 """ + REWIRE
 
 
-def turn(kind, content, ts="2026-10-18T20:00:00Z", meta=False):
-    e = {"type": kind, "timestamp": ts, "message": {"role": kind, "content": content}}
+CWD = "/Users/x/repos/health_notes"  # where a test's session started: the record's folder by its name, gone since
+
+
+def turn(kind, content, ts="2026-10-18T20:00:00Z", meta=False, cwd=CWD):
+    """A line of a session, as Claude Code writes it: with the folder it started in."""
+    e = {"type": kind, "timestamp": ts, "cwd": cwd, "message": {"role": kind, "content": content}}
     if meta:
         e["isMeta"] = True
     return json.dumps(e)
 
 
-def said(text, ts="2026-10-18T20:00:00Z"):
-    return turn("user", text, ts)
+def said(text, ts="2026-10-18T20:00:00Z", cwd=CWD):
+    return turn("user", text, ts, cwd=cwd)
 
 
-def reply(text, ts="2026-10-18T20:00:00Z"):
-    return turn("assistant", [{"type": "text", "text": text}], ts)
+def reply(text, ts="2026-10-18T20:00:00Z", cwd=CWD):
+    return turn("assistant", [{"type": "text", "text": text}], ts, cwd=cwd)
 
 
 @pytest.fixture
@@ -763,7 +767,7 @@ def node(id_, kind, short):
 def graph(env, monkeypatch):
     """A record with a theory graph, and a session where Claude proposes things and Sam agrees to some."""
     tmp = env["tmp"]
-    repo = make_repo(tmp / "repos/med", {".engram/engram.toml": THEORY_TOML, ".engram/README.md": PAGE_MD, "theory/node-A.md": node("node/A", "node", "stiffness"),
+    repo = make_repo(tmp / "repos/health_notes", {".engram/engram.toml": THEORY_TOML, ".engram/README.md": PAGE_MD, "theory/node-A.md": node("node/A", "node", "stiffness"),
                                          "theory/node-B.md": node("node/B", "node", "knee"),
                                          "theory/loop-1.md": node("loop/1", "loop", "Loop 1"),
                                          "evidence/staging/P-01.md": "# P-01 Cold and the knee\n"})
@@ -775,7 +779,7 @@ def graph(env, monkeypatch):
                 "recorded": "2026-02-01T10:00:00-07:00"}, "")
     root = tmp / "projects"
     monkeypatch.setattr("engram.sources.sessions.ROOT", root)
-    path = root / "-Users-x-repos-med" / "s2.jsonl"
+    path = root / "-Users-x-repos-health-notes" / "s2.jsonl"
     path.parent.mkdir(parents=True)
     path.write_text("\n".join([
         said("the cold days line up with the achy knee again"),
@@ -1641,7 +1645,7 @@ def test_a_usage_limit_stops_the_run_for_every_area_and_the_next_starts_from_the
     env["set_repo"]("garden", garden)
     chat = tmp / "projects/-Users-x-repos-garden-notes/g1.jsonl"
     chat.parent.mkdir(parents=True)
-    chat.write_text("\n".join([said("the tomatoes went in today"), reply("Good.")]) + "\n")
+    chat.write_text("\n".join([said("the tomatoes went in today", cwd=str(garden)), reply("Good.", cwd=str(garden))]) + "\n")
     setup.setup(garden, tmp / "LaunchAgents", load=False)
     asked = []
 
@@ -1714,7 +1718,8 @@ def test_one_areas_unreadable_summary_leaves_every_other_areas_summarized_indexe
     env["set_repo"]("garden", make_repo(env["tmp"] / "repos/garden", {"beds.md": "# Beds\n"}), summaries=True)
     beds = world["path"].parent.parent / "-Users-x-repos-garden" / "g1.jsonl"
     beds.parent.mkdir()
-    beds.write_text("\n".join([said("my knee is 6/10 since Tuesday, worse than 2026-10-01"), reply("Ice tonight.")]) + "\n")
+    garden = str(env["tmp"] / "repos/garden")
+    beds.write_text("\n".join([said("my knee is 6/10 since Tuesday, worse than 2026-10-01", cwd=garden), reply("Ice tonight.", cwd=garden)]) + "\n")
     for p in (world["path"], beds):
         os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
     summarize.store_dir("medical").mkdir(parents=True)

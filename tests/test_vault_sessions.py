@@ -35,10 +35,10 @@ def summary_fake(prompt, model):
 
 def hold(stem: str, *lines: str, project: str = "-home-sam-garden") -> Path:
     """A session held in a folder, its owner's lines answered, idle two hours."""
-    p = sessions.ROOT / project / f"{stem}.jsonl"
+    p, cwd = sessions.ROOT / project / f"{stem}.jsonl", "/" + project.strip("-").replace("-", "/")  # a folder gone, by its name
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(x for i, t in enumerate(lines) for x in (said(t, f"2026-11-03T1{i}:00:00Z"),
-                                                                      reply("Noted.", f"2026-11-03T1{i}:01:00Z"))) + "\n")
+    p.write_text("\n".join(x for i, t in enumerate(lines) for x in (said(t, f"2026-11-03T1{i}:00:00Z", cwd),
+                                                                      reply("Noted.", f"2026-11-03T1{i}:01:00Z", cwd))) + "\n")
     os.utime(p, (time.time() - 2 * 3600,) * 2)
     return p
 

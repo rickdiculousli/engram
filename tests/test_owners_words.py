@@ -7,8 +7,14 @@ import pytest
 
 from engram import capture, summarize
 from engram.sources import sessions
-from test_sessions import turn, world, write_session  # noqa: F401  (world is a fixture)
+from test_sessions import MED, world, write_session  # noqa: F401  (world is a fixture)
+from test_sessions import turn as _turn
 from test_zone import server  # noqa: F401  (a fixture)
+
+
+def turn(kind, content, ts="2026-10-18T20:00:00Z", cwd=MED):  # a session started in the medical record
+    return _turn(kind, content, ts, cwd)
+
 
 LEAD = ("You are the lead of spec 12, which the operator picked in `garden` (`/home/x/repos/garden`), dispatched 2026-11-01. "
         "You are in a fresh worktree on your own branch. Follow the `lead` skill.\n\n## This repo\n\n"

@@ -9,7 +9,12 @@ from engram import config, llm, parking, search, summarize
 from engram.paths import data_path
 from engram.sources import sessions
 from conftest import make_repo
-from test_sessions import turn, world, write_session  # noqa: F401  (world is a fixture)
+from test_sessions import MED, world, write_session  # noqa: F401  (world is a fixture)
+from test_sessions import turn as _turn
+
+
+def turn(kind, content, ts="2026-10-18T20:00:00Z", cwd=MED):  # a session started in the medical record
+    return _turn(kind, content, ts, cwd)
 
 
 def reply(text):
@@ -239,7 +244,9 @@ def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summar
     monkeypatch.setattr(sessions, "ROOT", root)
     env["set_repo"]("desk", make_repo(env["tmp"] / "repos/desk", {"a.md": "a"}), pack=None, summaries=True)  # no pack
     for project, stem in (("-Users-x-repos-health-notes", "m1"), ("-Users-x-repos-portfolio", "i1"), ("-Users-x-repos-desk", "d1")):
-        p = write_session(root, project, stem, [turn("user", "my knee is 6/10 since Tuesday, worse than 2026-10-01"), reply("Ice tonight.")])
+        cwd = MED if stem == "m1" else "/Users/x/repos/" + project.rsplit("-", 1)[1]
+        p = write_session(root, project, stem, [turn("user", "my knee is 6/10 since Tuesday, worse than 2026-10-01", cwd=cwd),
+                                                turn("assistant", [{"type": "text", "text": "Ice tonight."}], cwd=cwd)])
         os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
     sessions.ingest(config.load(), root)
     for area in ("investments", "desk"):  # one with a pack, one engram only reads

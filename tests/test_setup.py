@@ -166,7 +166,6 @@ def test_a_job_file_being_written_is_never_half(tmp_path, monkeypatch):
 
 def test_the_hourly_job_failing_is_said_only_once_three_runs_in_a_row_have_failed(world, monkeypatch):
     plist = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist"
-    os.utime(plist, (LATER.timestamp() - 3600,) * 2)  # installed an hour before
     monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "out of quota"})
     for _ in range(hourly.FAILS - 1):
         assert "out of quota" in hourly.run(ask=fake([], []), now=LATER)["error"]
@@ -235,7 +234,6 @@ def another_area(world, env, **more):
 
 def test_runs_failing_in_an_area_never_opened_are_said_at_a_session_start_in_another(world, env, monkeypatch):
     another_area(world, env)
-    os.utime(world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist", (LATER.timestamp() - 3600,) * 2)
     monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "out of quota" if d == "inner" else None})
     for _ in range(hourly.FAILS - 1):
         assert "summaries inner stopped" in hourly.run(ask=fake([], []), now=LATER)["error"]
@@ -313,7 +311,6 @@ def owners_settings() -> Path:
 def test_a_failing_hourly_job_is_one_line_at_the_start_of_a_session_in_any_folder_and_one_in_a_set_up_repo(world, env, monkeypatch, capsys):
     elsewhere = world["tmp"] / "code/some-app"  # no record, not set up
     elsewhere.mkdir(parents=True)
-    os.utime(world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist", (LATER.timestamp() - 3600,) * 2)
     monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "out of quota"})
     for _ in range(hourly.FAILS - 1):
         hourly.run(ask=fake([], []), now=LATER)

@@ -5,7 +5,6 @@ import os
 import shlex
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -75,7 +74,6 @@ def spare_runs(home: Path, error: str | None):
     try:
         if not setup.jobs_at():
             setup.install(home / "agents", load=False)  # its hourly job, an hour ago
-            os.utime(setup.jobs.path(home / "agents", setup.LABEL), (time.time() - 3600,) * 2)
         if error:
             m.setattr(hourly.sessions, "ingest", lambda *a: (_ for _ in ()).throw(OSError(error)))
         for _ in range(hourly.FAILS if error else 1):
@@ -99,7 +97,6 @@ def spare_session(home: Path) -> str:
 def test_a_failing_job_on_either_box_is_one_line_at_a_session_start_on_the_other_once_the_daily_copy_has_run(world, env, spare, monkeypatch):
     import socket
     another_area(world, env)  # this box's area no session here opens
-    os.utime(world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist", (LATER.timestamp() - 3600,) * 2)
     monkeypatch.setattr(hourly.summarize, "run", lambda d, **_: {"summarized": 0, "stopped": "out of quota" if d == "inner" else None})
     for _ in range(hourly.FAILS):
         hourly.run(ask=fake([], []), now=LATER)

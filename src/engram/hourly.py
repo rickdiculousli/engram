@@ -364,7 +364,7 @@ def failing() -> list[str]:
     set-up repo, one of the box's timed jobs, or the check in the owner's own settings, that a repair (made here first)
     couldn't put back; a set-up repo's
     engram.toml that can't be used, or its pack that doesn't load, either of which leaves its area's hourly work undone
-    (with no run error, for a pack); the hourly job's last FAILS runs since its file was last written all failed, with
+    (with no run error, for a pack); the hourly job's last FAILS runs all failed, with
     what of the last one's error no part before says (a push that keeps failing is one), and unsaid when they say all
     of it; the hourly job with no run at all for STALE since its file was written or the box last came up, and none
     going; a plugin's own (`failing`, the daily copy's); and a plugin that didn't load. Empty when all is well."""
@@ -389,9 +389,8 @@ def failing() -> list[str]:
             out.append(f"{what} repair stopped at {type(e).__name__}: {e}"[:300])
     if written := setup.job_written():
         ended = [(datetime.fromisoformat(at), ok, error) for at, ok, error in runs]
-        mine = [r for r in ended if r[0] >= written]  # a rewritten job's runs start afresh
-        if len(mine) == FAILS and not any(ok for _, ok, _ in mine):  # its last error, less what another part says
-            if why := [e for e in mine[0][2].split("; ") if not any(e in b for b in out)]:
+        if len(ended) == FAILS and not any(ok for _, ok, _ in ended):  # its last error, less what another part says
+            if why := [e for e in ended[0][2].split("; ") if not any(e in b for b in out)]:
                 out.append(f"the hourly job's last {FAILS} runs failed ({'; '.join(why)[:200]})")
         elif capture._now() - max([written, jobs.up_since(), *(r[0] for r in ended[:1])]) > STALE and not running():
             out.append(f"the hourly job hasn't run since {max([written, *(r[0] for r in ended[:1])]):%Y-%m-%d %H:%M}")

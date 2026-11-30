@@ -370,10 +370,9 @@ def jobs_at() -> tuple[Path, bool] | None:
 
 
 def job_written() -> datetime | None:
-    """When the hourly job's file was last written (by setup, `install` or a repair), to the second as a run's row has
-    its time, or None when there's none."""
+    """When the hourly job's file was last written (by setup, `install` or a repair), or None when there's none."""
     p = jobs.path(at[0], LABEL) if (at := jobs_at()) else None
-    return datetime.fromtimestamp(int(p.stat().st_mtime)).astimezone() if p and p.exists() else None
+    return datetime.fromtimestamp(p.stat().st_mtime).astimezone() if p and p.exists() else None
 
 
 def timed_job(agents: Path | None, label: str, load: bool) -> Path:

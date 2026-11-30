@@ -227,13 +227,6 @@ def last_session(root: Path, current: str) -> list[str]:
     return out
 
 
-def area_health(d: str, dom) -> list[tuple[str, bool]]:
-    if dom.repo and (odd := notes.untaken(dom.repo)):
-        return [(f"{d}: notes no session takes as its own (no id, or its chat or start edited), so their chats wait: "
-                 f"{', '.join(odd[:5])}", True)]
-    return []
-
-
 def trail(a, d: str, repo: Path):
     from engram.cli import _room
     if not a.target:
@@ -246,6 +239,6 @@ def regroup(a, d: str, repo: Path):
 
 
 PLUGIN = plugin.Plugin("inner work", {"file_chat": file_chat, "filing": filing, "links": links, "records": records,
-                                      "held": held, "start": last_session, "area_health": area_health,
+                                      "held": held, "start": last_session,
                                       "theory": lambda: {"trail": trail, "regroup": regroup}},
                        prompts=frozenset({"note", "stated", "regroup"}))

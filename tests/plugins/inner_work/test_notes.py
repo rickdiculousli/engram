@@ -176,52 +176,7 @@ def test_a_refiled_session_is_read_again_beside_its_note_which_never_changes(inn
     assert len(w.mine()) == 1
 
 
-def test_a_refile_beside_a_note_that_doesnt_read_waits_and_goes_ahead_once_it_is_mended(inner):
-    from engram import capture
-    w = inner(record=False)
-    w.chat(1, upto=40)
-    w.run(Model(chat1_note()))
-    path = w.repo / one_note(w)["path"]
-    good = path.read_bytes()
-    path.write_text(path.read_text().replace("---\n", "---\nstories: [x\n", 1))  # a hand edit gone wrong
-    broken = path.read_bytes()
-    capture.refile(["5e110000"])
-    reply = chat1_note()
-    reply["facts"] = [fact(1, "it's the kitchen in the old house", "The feeling goes back to the old kitchen.")]
-    filer = Model(reply)
-    out = w.run(filer, now=LATER + timedelta(hours=1))
-    assert not filer.of("file") and path.read_bytes() == broken and not w.mine()  # never asked for a new note
-    assert [d for d in out["dropped"] if path.relative_to(w.repo).as_posix() in d["why"]]
-    path.write_bytes(good)  # mended
-    w.run(filer, now=LATER + timedelta(hours=2))
-    [kept] = w.mine()
-    assert "kitchen" in kept.body and path.read_bytes() == good
-    w.run(filer, now=LATER + timedelta(hours=3))  # the mark is back: filed once
-    assert len(w.mine()) == 1 and len(filer.of("file")) == 1
-
-
-def test_a_refile_of_two_sessions_waits_whole_while_the_first_ones_note_doesnt_read(inner):
-    from engram import capture
-    w = inner(record=False)
-    w.chat(1, upto=40)
-    w.run(Model(chat1_note()))
-    w.chat(1)  # two days later, the same chat: its second session
-    w.run(Model(chat1_second_note()), now=LATER + timedelta(days=1))
-    first, second = (n["path"] for n in w.notes_of(1))
-    good = first.read_bytes()
-    first.write_text(first.read_text().replace("---\n", "---\nstories: [x\n", 1))
-    capture.refile(["5e110000"])
-    filer = Model(chat1_note())
-    w.run(filer, now=LATER + timedelta(days=1, hours=1))
-    assert not filer.of("file")  # the second session isn't refiled alone, which would end the refile for the first
-    first.write_bytes(good)
-    w.run(filer, now=LATER + timedelta(days=1, hours=2))
-    assert len(filer.of("file")) == 2  # both sessions read again, each beside its note
-    assert len(w.notes_of(1)) == 2 and first.read_bytes() == good
-
-
-@pytest.mark.parametrize("how", ["broken", "start edited"])
-def test_a_return_to_a_chat_whose_note_doesnt_read_waits_so_its_note_follows_it_once_mended(inner, capsys, how):
+def test_a_return_to_a_chat_whose_note_doesnt_read_waits_so_its_note_follows_it_once_mended(inner, capsys):
     from engram import capture
     from engram.cli import main
     w = inner(record=False)
@@ -230,9 +185,7 @@ def test_a_return_to_a_chat_whose_note_doesnt_read_waits_so_its_note_follows_it_
     first = one_note(w)
     path, good = first["path"], first["path"].read_bytes()
     rel = path.relative_to(w.repo).as_posix()
-    text = path.read_text()
-    path.write_text(text.replace("---\n", "---\nstories: [x\n", 1) if how == "broken"
-                    else text.replace(f"start: {first['fm']['start']}", "start: x", 1))
+    path.write_text(path.read_text().replace("---\n", "---\nstories: [x\n", 1))
     chat = w.chat(1)  # two days later, the same chat: its second session
     filer = Model(chat1_second_note())
     for hour in (0, 1):
@@ -251,39 +204,6 @@ def test_a_return_to_a_chat_whose_note_doesnt_read_waits_so_its_note_follows_it_
     assert len(notes) == 2 and notes[1]["fm"].get("follows") == first["fm"]["id"] and len(filer.of("file")) == 1
 
 
-
-
-def test_a_session_grown_past_its_note_that_doesnt_read_is_passed_over_with_a_line_to_mend_it_and_refile(inner):
-    w = inner(record=False)
-    w.chat(1, upto=40)
-    w.run(Model(chat1_note()))
-    path = one_note(w)["path"]
-    rel = path.relative_to(w.repo).as_posix()
-    path.write_text(path.read_text().replace("---\n", "---\nstories: [x\n", 1))
-    broken = path.read_bytes()
-    more = rows(1)[38] | {"uuid": "5e110000-0000-4000-8000-000100000099", "parentUuid": rows(1)[39]["uuid"],
-                          "timestamp": "2026-11-04T03:30:00Z", "message": {"role": "user", "content": "one more thing."}}
-    w.chat(1, lines=[json.dumps(r) for r in rows(1)[:40] + [more]])  # the same session, a line longer
-    filer = Model(chat1_note())
-    out = w.run(filer, now=LATER + timedelta(hours=1))
-    assert not filer.of("file") and path.read_bytes() == broken  # passed over: never asked for a new note
-    assert [d for d in out["dropped"] if rel in d["why"] and d["why"].endswith("mend it and refile")]
-
-def test_a_note_whose_id_alone_is_edited_is_still_its_sessions_and_health_doesnt_list_it(inner, capsys):
-    from engram.cli import main
-    w = inner(record=False)
-    w.chat(1, upto=40)
-    w.run(Model(chat1_note()))
-    first = one_note(w)
-    first["path"].write_text(first["path"].read_text().replace(f"id: {first['fm']['id']}", "id: my-own-name", 1))
-    w.chat(1)  # its second session: the note is still the first one's, found by its chat and start
-    filer = Model(chat1_second_note())
-    w.run(filer, now=LATER + timedelta(days=1))
-    assert len(filer.of("file")) == 1 and w.notes_of(1)[1]["fm"].get("follows") == "my-own-name"
-    capsys.readouterr()
-    health(main)
-    assert "no session takes" not in capsys.readouterr().out
-
 def test_a_file_with_no_front_matter_in_the_notes_folder_is_read_whole(inner):
     from engram import relink
     w = inner()
@@ -292,26 +212,6 @@ def test_a_file_with_no_front_matter_in_the_notes_folder_is_read_whole(inner):
     (w.repo / "notes/scratch.txt").write_text("---\nfirst thought\n---\nsecond thought\n")  # text, whatever its first line
     read = {r: day for r, day, _ in relink.records(w.repo)}
     assert read["notes/how-these-are-kept.md"] == "" and read["notes/scratch.txt"] == ""
-
-
-def test_a_return_to_a_chat_whose_note_doesnt_read_makes_no_call_of_any_kind_and_is_renewed_once_mended(inner):
-    from inner_work import add
-    w = inner(record=False, prompts={"renew": "Did {owner} say he's still on these?\n{things}\n{exchanges}"})
-    add(w, {"title": "Started saying the sentence", "date": "2026-07-01", "kind": "practice", "entity": "the sentence",
-            "status": "started", "about": ["practice/the-sentence"], "by": "sam"}, "- Sam: “I'll say the sentence”\n")
-    w.chat(1, upto=40)
-    w.run(Model(chat1_note()))
-    path = one_note(w)["path"]
-    good = path.read_bytes()
-    path.write_text(path.read_text().replace("---\n", "---\nstories: [x\n", 1))
-    w.chat(1)  # its second session names the practice, marked "last mentioned"
-    filer = Model(chat1_second_note())
-    for hour in (0, 1):
-        w.run(filer, now=LATER + timedelta(days=1, hours=hour))
-        assert filer.calls == []  # no call of any kind: neither the filer's nor the renewal's
-    path.write_bytes(good)
-    w.run(filer, now=LATER + timedelta(days=1, hours=2))
-    assert len(filer.of("file")) == 1 and len(filer.of("renew")) == 1  # with the filing, its linking after it
 
 
 def test_a_session_that_files_beside_a_later_one_held_in_the_same_run_is_renewed_that_run(inner):

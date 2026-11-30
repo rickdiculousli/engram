@@ -122,18 +122,6 @@ def unread(root: Path, stem: str, parts: list[Part]) -> dict[int, str]:
             and (Path(root) / (rel := note_path(f, note_id(stem, part)))).exists()}
 
 
-def untaken(root: Path | None) -> list[str]:
-    """The notes whose front matter reads but that no session takes as its own: no id, or a chat or start edited by
-    hand, which no longer make its file's name. One that doesn't read is named under `front matter`."""
-    base = Path(root) / folder(root) if root and folder(root) else None
-    out = []
-    for p in sorted(base.rglob("*-note-*.md")) if base and base.exists() else []:
-        fm, _, bad = frontmatter.page(p.read_text())
-        if not bad and (not (fm or {}).get("id") or not p.stem.endswith(_tag(str(fm.get("chat", "")), str(fm.get("start", ""))))):
-            out.append(p.relative_to(root).as_posix())
-    return out
-
-
 def refs(root: Path | None) -> dict[str, str]:
     """note id -> the ref its note is indexed as (a whole note is one record)."""
     return {n["fm"]["id"]: f"{n['path']}#" for n in read(root)}

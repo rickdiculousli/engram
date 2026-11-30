@@ -58,26 +58,13 @@ def page_text(markup: str) -> tuple[str, str]:
     return " ".join(p.title.split()), "\n\n".join(x for x in paras if x)
 
 
-def _web(url: str) -> None:
+def fetch(url: str) -> tuple[str, str]:
+    """A page's title and text, fetched with the standard library: over http(s) only, so a `file://` link never copies a
+    local file into the record, and refused past MAX_PAGE bytes or TIMEOUT seconds without an answer."""
     if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
         raise ValueError(f"a page is fetched over http or https only: {url}")
-
-
-class _Redirect(urllib.request.HTTPRedirectHandler):
-    """Follows a redirect to http(s) only, leaving its own body unread: urllib reads it whole, past any cap."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _web(newurl)
-        fp.close()
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def fetch(url: str) -> tuple[str, str]:
-    """A page's title and text, fetched with the standard library: over http(s) only, redirects included, so a `file://`
-    link never copies a local file into the record, and refused past MAX_PAGE bytes or TIMEOUT seconds without an answer."""
-    _web(url)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (engram)"})
-    with urllib.request.build_opener(_Redirect).open(req, timeout=TIMEOUT) as r:
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
         data = r.read(MAX_PAGE + 1)
         if len(data) > MAX_PAGE:
             raise ValueError(f"the page is over {MAX_PAGE:,} bytes: {url}")

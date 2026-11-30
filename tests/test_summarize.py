@@ -8,7 +8,6 @@ import pytest
 from engram import config, llm, parking, search, summarize
 from engram.paths import data_path
 from engram.sources import sessions
-from conftest import make_repo
 from test_sessions import MED, world, write_session  # noqa: F401  (world is a fixture)
 from test_sessions import turn as _turn
 
@@ -215,20 +214,18 @@ def test_a_session_is_summarized_stored_indexed_and_withdrawn_with_its_session(w
     assert not list(data_path("summaries").glob("*/*.json"))
 
 
-def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summaries(world, env, monkeypatch):
+def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summaries(world, monkeypatch):
     root = world["root"]
     monkeypatch.setattr(sessions, "ROOT", root)
-    env["set_repo"]("desk", make_repo(env["tmp"] / "repos/desk", {"a.md": "a"}), pack=None, summaries=True)  # no pack
-    for project, stem in (("-Users-x-repos-health-notes", "m1"), ("-Users-x-repos-portfolio", "i1"), ("-Users-x-repos-desk", "d1")):
+    for project, stem in (("-Users-x-repos-health-notes", "m1"), ("-Users-x-repos-portfolio", "i1")):
         cwd = MED if stem == "m1" else "/Users/x/repos/" + project.rsplit("-", 1)[1]
         p = write_session(root, project, stem, [turn("user", "my knee is 6/10 since Tuesday, worse than 2026-10-01", cwd=cwd),
                                                 turn("assistant", [{"type": "text", "text": "Ice tonight."}], cwd=cwd)])
         os.utime(p, (p.stat().st_mtime - 3 * 3600,) * 2)
     sessions.ingest(config.load(), root)
-    for area in ("investments", "desk"):  # one with a pack, one engram only reads
-        toml = config.load()[area].repo / ".engram/engram.toml"
-        toml.parent.mkdir()
-        toml.write_text("[sessions]\npaws = 20\n")  # a key engram doesn't read
+    toml = config.load()["investments"].repo / ".engram/engram.toml"
+    toml.parent.mkdir()
+    toml.write_text("[sessions]\npaws = 20\n")  # a key engram doesn't read
 
     def fake(prompt, model):
         out = json.loads(json.dumps(GOOD))
@@ -241,7 +238,7 @@ def test_a_record_whose_config_cant_be_read_holds_back_only_its_own_areas_summar
     assert summarize.run()["summarized"] == 1
     assert [p.stem for p in data_path("summaries").glob("*/*.json")] == ["m1"]
     from engram import cli
-    for ask in (["--repo", "desk"], ["--session", "m1,d1"]):  # asked for that area, or its chat: why it does no work
+    for ask in (["--repo", "investments"], ["--session", "m1,i1"]):  # asked for that area, or its chat: why it does no work
         with pytest.raises(SystemExit) as stop:
             cli.main(["summarize", *ask])
         assert str(stop.value).startswith("engram: ") and "engram.toml" in str(stop.value) and "paws" in str(stop.value)

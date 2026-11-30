@@ -489,41 +489,18 @@ def mark(repo: Path, commit: str) -> str:
     return change(repo, f"{commit}^", commit)[2]
 
 
-def _landings(repo: Path) -> tuple[dict[str, str], list[dict[str, str]]]:
+def _landings(repo: Path) -> dict[str, str]:
     """Each commit on the repo's tips that is a reviewed landing, mapped to the commit `land` logged: itself, or, for a
-    landing a rebase rewrote (the owner's, or the hourly push's), the one it would count as if it stood alone: a landing
-    in this repo whose mark the commit carries, that isn't after it, and that no tip holding it has unless its own
-    history does (a rewrite replaces the landing on its line), so long as the commit's own history holds no more commits
-    with that mark than such landings, each counted once. Only ancestry orders the commits carrying one landing's mark:
-    two that would each count so, where neither holds the other, are a tie, since git can't tell a rewrite from a copy
-    once both are on the tips, and a tie vouches for neither. With the ties, each one's commits mapped to the landing
-    each would count as. A rebase that leaves the change and its context alone keeps a landing; the same change applied
-    again after a revert, or in another repo, is a new one."""
-    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, errors="surrogateescape")
-    has = lambda tip, c: git("merge-base", "--is-ancestor", c, tip).returncode == 0
+    landing a rebase rewrote (the owner's, or the hourly push's), the first landing logged in this repo whose mark the
+    commit carries. A rebase that leaves the change and its context alone keeps a landing."""
     rows = [r for r in reviews() if "landed" in r and Path(r["repo"]).resolve() == repo.resolve()]
-    tips = _tips(repo)
     out, marked = {c: c for r in rows for c in r["landed"]}, {}
     for r in rows:
-        if r.get("patch"):  # by mark, landings oldest first, a landing logged twice (`land` run again) once
-            marked.setdefault(r["patch"], {}).update(dict.fromkeys(r["landed"]))
-    every = git("log", f"--grep=^{TRAILER}: ", "--format=%H", *tips).stdout.split() if marked else []
-    found = {c: ch for c in every if c not in out and (ch := change(repo, f"{c}^", c))[2] in marked}
-
-    def landing(c: str) -> str:  # the one c counts as if it stood alone, or ""
-        _, told, m = found[c]
-        before = [x for x in marked[m] if not has(x, c)
-                  and (has(c, x) or not any(has(t, c) and has(t, x) for t in tips))]  # a rewrite replaced it there
-        log = git("log", f"--grep=^{TRAILER}: ", "--format=%H%n%B%x00", c).stdout.split("\0") if before else []
-        applied = [h for h, _, body in (e.strip().partition("\n") for e in log)
-                   if h and _told(body) == told and (h == c or mark(repo, h) == m)]  # its own included
-        return before[len(applied) - 1] if 0 < len(applied) <= len(before) else ""
-    could = {c: x for c in found if (x := landing(c))}
-    ties = [{c: could[c] for c in tied} for m in dict.fromkeys(ch[2] for ch in found.values())
-            if (tied := [c for c in could if found[c][2] == m and any(found[d][2] == m and not has(c, d)
-                                                                     and not has(d, c) for d in could if d != c)])]
-    tied = {c for t in ties for c in t}  # neither vouches: both unreviewed, as a copy beside a kept landing is
-    return out | {c: x for c, x in could.items() if c not in tied}, ties
+        if r.get("patch"):
+            marked.setdefault(r["patch"], r["landed"][0])
+    every = subprocess.run(["git", "-C", str(repo), "log", f"--grep=^{TRAILER}: ", "--format=%H", *_tips(repo)],
+                           capture_output=True, text=True).stdout.split() if marked else []
+    return out | {c: marked[m] for c in every if c not in out and (m := mark(repo, c)) in marked}
 
 
 def _tips(repo: Path) -> list[str]:
@@ -560,7 +537,7 @@ def _unfinished(repo: Path, approved: list[Path], head: list[str]) -> list[str]:
     still = set(_approved(repo))
     out = [f"approved and not built: {_title(p)}" for p in approved if p in still]
     out += [f"work left unlanded on {b}" for b in _branches(repo)]
-    known = _landings(repo)[0]
+    known = _landings(repo)
     new = git("log", f"--grep=^{TRAILER}: ", "--format=%H", *_tips(repo), "--not", *head)
     if unreviewed := [c for c in new if c not in known]:
         out.append("landed with no review: " + ", ".join(c[:8] for c in unreviewed))
@@ -570,9 +547,8 @@ def _unfinished(repo: Path, approved: list[Path], head: list[str]) -> list[str]:
 def _landed(repo: Path) -> list[tuple[str, str, str]]:
     """(commit, day, line) for each change on the repo's tips whose message has a `Refinement:` line and that no later
     commit reverts, oldest first, once: a landing a rebase rewrote is the commit `land` logged, under either id
-    (`_landings`), and a revert of either undoes it; a commit tied with another for a landing is undone by a revert of
-    the landing only where that revert holds it, so a copy standing beside it keeps its line. The line is read wherever
-    it sits in the message: a blank line before Claude's co-author line takes it out of git's trailer block."""
+    (`_landings`), and a revert of either undoes it. The line is read wherever it sits in the message: a blank line
+    before Claude's co-author line takes it out of git's trailer block."""
     log = subprocess.run(["git", "-C", str(repo), "log", "--reverse", f"--grep=^{TRAILER}: ", f"--grep={REVERTS}",
                           "--format=%H %as%n%B%x00", *_tips(repo)], capture_output=True, text=True).stdout
     out, reverters = [], {}
@@ -584,12 +560,10 @@ def _landed(repo: Path) -> list[tuple[str, str, str]]:
         if head and line:
             out.append((*head.split(" ", 1), line))
 
-    (known, ties), once = _landings(repo), {}
-    holds = lambda r, c: subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", c, r],
-                                        capture_output=True).returncode == 0
-    for sha, landed in [*known.items(), *(i for t in ties for i in t.items())]:  # a rebase that rewrote a revert with its
-        if landed != sha:  # landing left it naming the old id; a tied commit is undone by it only on its own line
-            reverters.setdefault(sha, []).extend(r for r in reverters.get(landed, []) if sha in known or holds(r, sha))
+    known, once = _landings(repo), {}
+    for sha, landed in known.items():  # a rebase that rewrote a revert with its landing left it naming the old id
+        if landed != sha:
+            reverters.setdefault(sha, []).extend(reverters.get(landed, []))
     standing: dict[str, bool] = {}  # a commit stands unless a standing commit reverts it
 
     def stands(sha: str) -> bool:
@@ -603,8 +577,6 @@ def _landed(repo: Path) -> list[tuple[str, str, str]]:
                 stack.pop()
         return standing[sha]
     out = [c for c in out if stands(c[0])]
-    up = {c[0] for c in out}
-    known = known | {min(t): t[min(t)] for t in ties if up >= t.keys()}  # the smallest id may be the rewrite: once
     for sha, day, line in out:
         once.setdefault(known.get(sha, sha), (day, line))
     return [(sha, day, line) for sha, (day, line) in once.items()]

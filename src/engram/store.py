@@ -271,18 +271,11 @@ class Store:
     def push(self) -> bool:
         """Push to the upstream; the outcome is recorded either way, so a failure shows until a later push succeeds. A
         push the upstream rejects, having moved on, is rebased onto it once and pushed again (never forced); a rebase
-        that can't apply is aborted, and uncommitted changes or a git operation under way stop it before it starts. A
-        git call that hasn't answered in PUSH_TIMEOUT seconds (a dead link) is killed and is a failed push, so it can't
-        hold the hourly job or the filer's lock. A push during a rebase (HEAD detached) says so, not git's advice on
-        pushing a detached HEAD."""
+        that can't apply is aborted, and uncommitted changes stop it before it starts. A git call that hasn't answered in
+        PUSH_TIMEOUT seconds (a dead link) is killed and is a failed push, so it can't hold the hourly job or the filer's
+        lock."""
         err = self._push()
-        try:
-            rebasing = bool(err) and self._detached() and self._underway() == "rebase"
-        except subprocess.TimeoutExpired:
-            rebasing = False
-        if rebasing:
-            err = "a rebase is under way here, so the branch can't be pushed; finish or abort it"
-        elif err and "[rejected]" in err:
+        if err and "[rejected]" in err:
             with locked(self.root):  # a rebase moves HEAD and the files: never under another engram write
                 err = self._rebase() or self._push()
         record_push(self.root, err is None, err)
@@ -307,8 +300,6 @@ class Store:
         every hour or at every filing."""
         started = False
         try:
-            if busy := self._underway():
-                return f"push rejected, the upstream moved on: {'an' if busy == 'am' else 'a'} {busy} is under way here, so no rebase onto it; finish it"
             if self._git("status", "--porcelain", "--untracked-files=no").stdout.strip():
                 return "push rejected, the upstream moved on: uncommitted changes stop the rebase onto it; commit them"
             if (r := self._git("fetch", "-q")).returncode:
@@ -354,20 +345,13 @@ class Store:
         cause); False when git leaves it under way."""
         try:
             with held():
-                return not _waiting(lambda: self._git("rebase", "--abort")).returncode or self._underway() != "rebase"
+                return not _waiting(lambda: self._git("rebase", "--abort")).returncode or not self._rebasing()
         except subprocess.TimeoutExpired:
             return False
 
-    def _underway(self) -> str | None:
-        """The git operation stopped part way in this repo, if any: a rebase, an am (git's rebase-apply with HEAD on its
-        branch, where a rebase's is detached), a merge, a cherry-pick or a revert. None too when git can't read the
-        repo, so its own error stands."""
-        r = self._git("rev-parse", *(a for name, _ in UNDERWAY for a in ("--git-path", name)))
-        paths = r.stdout.splitlines() if r.returncode == 0 else []
-        what = next((w for (name, w), p in zip(UNDERWAY, paths) if p and (self.root / p).exists()), None)
-        if what == "rebase or am":
-            return "rebase" if self._detached() else "am"
-        return what
+    def _rebasing(self) -> bool:
+        paths = self._git("rev-parse", "--git-path", "rebase-merge", "--git-path", "rebase-apply").stdout.splitlines()
+        return any((self.root / p).exists() for p in paths)
 
     def off_branch(self) -> str | None:
         """Why nothing can be committed now, while HEAD is on no branch (a rebase under way, say): the commit would sit on
@@ -375,18 +359,15 @@ class Store:
         doesn't commit to."""
         if self.config.domain.commit == "none" or not self._detached():
             return None
-        why = "a rebase is under way here" if self._underway() == "rebase" else "HEAD is on no branch here"
+        why = "a rebase is under way here" if self._rebasing() else "HEAD is on no branch here"
         return f"{why}, so nothing is filed until HEAD is back on a branch"
 
     def _detached(self) -> bool:
         return self._git("symbolic-ref", "-q", "HEAD").returncode == 1  # 1: not a branch; 128: git can't read HEAD
 
     def _failed(self, out: str) -> tuple[str, bool]:
-        """Why the rebase stopped, its files first, and whether both sides changed them: the files that conflict, an
-        untracked one in the upstream's way, or git's own first error."""
-        if "untracked working tree files would be overwritten" in out:
-            names = [l.strip() for l in out.splitlines() if l.startswith("\t")]
-            return f"untracked {', '.join(names) or 'files'} in the way of the upstream's", False
+        """Why the rebase stopped, its files first, and whether both sides changed them: the files that conflict, or
+        git's own first error."""
         if names := [n for n in self._git("diff", "--name-only", "-z", "--diff-filter=U").stdout.split("\0") if n]:
             return f"{', '.join(names)} conflict{'s' if len(names) == 1 else ''} with the upstream's", True
         line = next((l.strip() for l in out.splitlines() if l.strip().startswith(("error:", "fatal:"))), out.strip())
@@ -395,8 +376,6 @@ class Store:
 
 PUSH_TIMEOUT = 120  # seconds; a push to a reachable hub takes a few
 INDEX_WAIT = 5  # seconds a git call on the index waits for another git's hold on it
-UNDERWAY = (("rebase-merge", "rebase"), ("rebase-apply", "rebase or am"), ("MERGE_HEAD", "merge"),
-            ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"))  # what git leaves in its dir, and whose
 PUSH = "CREATE TABLE IF NOT EXISTS push (root TEXT PRIMARY KEY, at TEXT, ok INTEGER, error TEXT, failed_since TEXT)"
 REBASE_TRIED = "CREATE TABLE IF NOT EXISTS rebase_tried (root TEXT PRIMARY KEY, sides TEXT, error TEXT)"
 

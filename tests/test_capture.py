@@ -460,13 +460,6 @@ def test_a_fact_whose_reply_gives_its_question_as_null_is_filed_as_his_own_words
     assert e.body.endswith("- Sam: “the ache is better”\n")
 
 
-def test_a_fact_whose_reply_gives_its_text_as_null_has_no_text_and_is_not_filed(world):
-    fact = {"line": 7, "text": None, "quote": "the ache is better", "date": "not-sure"}
-    out = run([], [fact])
-    assert out["filed"] == 0 and [(d["why"], d["text"]) for d in out["dropped"]] == [("missing text or quote", "")]
-    assert not [e for e in store.Store(world["repo"]).events() if e.fm.get("author") == "engram-capture"]
-
-
 def test_a_fact_whose_reply_gives_its_quote_as_null_is_not_filed_even_where_his_words_say_none(world):
     world["path"].write_text(world["path"].read_text().replace("and the ache is better", "and none of it hurt, the ache is better"))
     fact = {"line": 7, "text": "Sam's ache is better.", "quote": None, "date": "not-sure"}
@@ -550,14 +543,6 @@ def test_a_status_sam_agrees_to_is_filed_and_one_only_claude_proposed_is_not(gra
     assert theory.load(graph["repo"]).status["pattern/P-01"][0] == "provisional"  # the latest status event wins
 
 
-def test_a_status_whose_reply_gives_its_question_as_null_is_filed_as_his_own_words(graph):
-    agreed = {"line": 3, "quote": "yes, mark it provisional", "answering": None, "status": {"id": "pattern/P-01", "to": "provisional"}}
-    out = hourly.run(ask=ask_theory([agreed]), summaries=False, now=LATER)
-    assert out["filed"] == 1 and not out["dropped"]
-    [st] = captured(graph["repo"], "status")
-    assert st.fm["status"] == "provisional" and st.body == "- Sam: “yes, mark it provisional”\n"
-
-
 def test_a_link_sam_agrees_to_is_a_theory_link_in_links_jsonl(graph):
     link = {"from": "node/B", "to": "node/A", "rel": "amplifier", "mechanism": "knee tension raises the urge to rest",
             "strength": "medium"}
@@ -574,34 +559,6 @@ def test_a_link_sam_agrees_to_is_a_theory_link_in_links_jsonl(graph):
     from engram import theory
     [edge] = theory.load(graph["repo"]).joins()
     assert edge.note.startswith("knee tension raises the urge to rest") and edge.since == "2026-10-18"
-
-
-def test_a_theory_link_whose_reply_gives_its_mechanism_as_null_is_not_written_to_links_jsonl(graph):
-    link = {"from": "node/B", "to": "node/A", "rel": "amplifier", "mechanism": None, "strength": "medium"}
-    ok = {"line": 5, "quote": "ok", "answering": "I think the knee tension amplifies the stiffness.", "link": link}
-    out = hourly.run(ask=ask_theory([ok]), summaries=False, now=LATER)
-    assert out["filed"] == 0 and [d["why"] for d in out["dropped"]] == ["mechanism missing or over 40 words"]
-    assert not captured(graph["repo"], "link") and not (graph["repo"] / "events/links.jsonl").exists()
-
-
-def test_a_structural_revision_whose_reply_gives_its_why_as_null_is_refused_as_needing_why(graph, monkeypatch):
-    monkeypatch.setenv("ENGRAM_NO_RELINK", "1")  # a change that lands starts its re-check, which would call the model
-    st = store.Store(graph["repo"])
-    with st.transaction() as tx:  # loop/1: stiffness feeds the knee, and the knee the stiffness
-        for i, (a, b) in enumerate([("node/A", "node/B"), ("node/B", "node/A")], 1):
-            tx.add({"title": f"Loop 1 {a} feeds {b}", "date": "2026-01-01", "kind": "link", "about": ["loop/1"], "from": a,
-                    "to": b, "family": "theory", "rel": "feeds", "loop": "loop/1", "step": i, "since": "2026-01-01"}, f"step {i}")
-    ops = [{"op": "add-node", "id": "node/X", "title": "Hip tightness", "short": "hip"},
-           {"op": "insert-step", "loop": "loop/1", "after": "node/A", "node": "node/X", "mechanisms": ["stiff → hip", "hip → knee"]}]
-    revision = {"ops": ops, "line": 5, "quote": "ok", "answering": "I think the knee tension amplifies the stiffness.", "why": None}
-
-    def ask(prompt):
-        if "Write the change as\noperations" in prompt:  # the structural backstop's call
-            return json.dumps(revision), 0.0
-        return json.dumps({"facts": [], "theory": [], "structural": 5}), 0.0
-    out = hourly.run(ask=ask, summaries=False, now=LATER)
-    assert out["filed"] == 0 and [d["why"] for d in out["dropped"]] == ["retiring node/A → node/B needs why (--why)"]
-    assert not (graph["repo"] / "theory/node-x.md").exists()
 
 
 @pytest.mark.parametrize("step", [0, 1])

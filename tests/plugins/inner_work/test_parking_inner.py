@@ -3,7 +3,7 @@ import json
 import os
 import subprocess
 
-from engram import capture, cli, hourly, llm, parking, relink, store, summarize
+from engram import hourly, llm, parking, relink, store, summarize
 from engram.plugins.inner_work import notes
 from inner_work import D, LATER as INNER_LATER, chat1_note, inner, zone  # noqa: F401  (fixtures)
 from test_parking import PROSE, model, runs, status, words  # noqa: F401  (model is a fixture)
@@ -22,31 +22,6 @@ def test_a_session_whose_filing_is_set_aside_in_a_repo_with_notes_is_summarized_
     assert not llm.calls(stage="summary")  # its filing failed: the summary waits for its note
     out = hourly.run(now=INNER_LATER)
     assert "set aside" in out["error"] and llm.calls(stage="summary")  # no note is coming: its summary is how it's found
-
-
-def test_a_refiling_set_aside_of_a_cleaned_up_chat_its_note_covers_whole_is_read_again_after_engram_capture_retry(
-        inner, model, request, monkeypatch):
-    w = inner()
-    second_box = request.getfixturevalue("second_box")  # once the record's config is written
-    path = w.chat(1, upto=40)
-    os.utime(path, (path.stat().st_mtime - 3 * 3600,) * 2)  # idle long enough to be summarized
-    model(lambda prompt, system: "{}" if system == summarize.SYSTEM else json.dumps(chat1_note()))
-    hourly.run(now=INNER_LATER)  # noted whole
-    copy = second_box / path.relative_to(path.parents[1])
-    copy.parent.mkdir(parents=True)
-    copy.write_bytes(path.read_bytes())
-    path.unlink()
-    capture.refile([path.stem])
-    real = capture.turn_before
-    monkeypatch.setattr(capture, "turn_before", lambda *a, **k: 1 / 0)  # the filer breaks after its call
-    out = runs(2, now=INNER_LATER)
-    assert "set aside" in out[1]["error"] and f"filing {path.stem}" in status() and len(llm.calls(stage="file")) == 3
-    cli.main(["capture", "retry"])
-    monkeypatch.setattr(capture, "turn_before", real)  # fixed
-    runs(1, now=INNER_LATER)
-    assert len(llm.calls(stage="file")) == 4 and path.stem not in status()  # nor is its summary's memory shown
-    with capture.db() as c:
-        assert c.execute("SELECT bytes FROM filed WHERE session = ?", (path.stem,)).fetchone()[0] > 0
 
 
 def test_a_sweep_batch_whose_reply_holds_no_json_is_read_twice_then_set_aside_and_blocks_no_later_batch(inner, model, monkeypatch):

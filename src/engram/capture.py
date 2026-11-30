@@ -1123,8 +1123,7 @@ def refile(prefixes: list[str]) -> dict[str, list[str]]:
             hits = [r for (r,) in c.execute("SELECT session FROM filed WHERE session GLOB ? ORDER BY session", (glob(pre) + "*",))]
             c.executemany("UPDATE filed SET upto = 0, bytes = 0 WHERE session = ?", [(h,) for h in hits])
             out[pre] = sorted({*hits, *(i for i in aside if i.startswith(pre))})
-    for job in (FILING, *parking.KEPT):
-        parking.clear(job, [h for hits in out.values() for h in hits])
+    parking.clear(FILING, [h for hits in out.values() for h in hits])
     return out
 
 

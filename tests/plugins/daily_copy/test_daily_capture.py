@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import health
-from engram import capture, cli, hourly, llm, pack, parking, setup, store, summarize
+from engram import cli, hourly, parking, setup, store, summarize
 from engram.plugins.daily_copy import daily
 from test_capture import LATER, fake, loaded, repair_all, run, world  # noqa: F401  (loaded and world are fixtures)
 
@@ -63,52 +63,9 @@ def test_a_session_cleaned_up_whose_copy_the_second_box_lacks_is_said_once_and_n
     calls = []
     out = [hourly.run(ask=fake([], calls), now=LATER) for _ in range(3)]
     assert out[0]["error"] == "s1: NoCopy: s1.jsonl is gone from this box, and the second box has no copy of it; not read again"
-    assert [o["error"] for o in out[1:]] == [None, None] and not calls and not summaries
-    assert fetched(world) == 1  # neither the filer nor its summary fetches it again
+    assert [o["error"] for o in out[1:]] == [None, None] and not calls and not summaries  # the filer doesn't read it again
     health(cli.main)
     assert "set aside" not in capsys.readouterr().out  # nothing to try again: the box's answer would be the same
-
-
-def test_a_dry_run_says_a_copy_is_missing_and_remembers_nothing(world, second_box):
-    run([], dry_run=True)
-    second_box.mkdir(parents=True)
-    world["path"].unlink()
-    assert run([], dry_run=True)["error"] == "s1: NoCopy: s1.jsonl is gone from this box, and the second box has no copy of it"
-    assert "NoCopy" in run([])["error"] and fetched(world) == 2  # the real run reads it
-
-
-def gone_before_setup(world, stems):
-    """Sessions Claude Code cleaned up in 2020, before the repo was set up, the filer never read."""
-    from engram.sources import sessions
-    with contextlib.closing(sessions._state()) as st, st:
-        st.executemany("INSERT INTO file (path, bytes, domain, gone) VALUES (?, 500, 'medical', '2020-01-01T00:00:00+00:00')",
-                       [(str(world["path"].with_name(f"{s}.jsonl")),) for s in stems])
-
-
-def test_old_sessions_the_second_box_lacks_are_fetched_once_and_never_shown_as_set_aside(world, second_box, summaries,
-                                                                                         capsys):
-    gone_before_setup(world, ["old0", "old1", "old2", "old3"])
-    second_box.mkdir(parents=True)  # the second box answers, without them
-    for _ in range(2):
-        assert hourly.run(ask=fake([], []), now=LATER)["error"] is None  # nothing the owner could do about them
-    cli.main(["capture", "retry"])
-    assert capsys.readouterr().out.startswith("0 set aside")
-    hourly.run(ask=fake([], []), now=LATER)
-    assert fetched(world) == 4 and not summaries  # each once, retry or not
-    parking.failed(capture.FILING, {"s1": "100"}, "ValueError: a check that breaks", tries=parking.TRIES)
-    assert "set aside after failing twice: 1 (filing s1: ValueError: a check that breaks)" in "\n".join(setup.status())
-
-
-def test_many_sessions_cleaned_up_whose_copies_the_second_box_lacks_are_one_clause_of_the_runs_error(world, second_box):
-    from engram.sources import sessions
-    run([], dry_run=True)
-    with contextlib.closing(sessions._state()) as st, st:  # cleaned up after setup, never filed
-        st.executemany("INSERT INTO file (path, bytes, domain, gone) VALUES (?, 500, 'medical', ?)",
-                       [(str(world["path"].with_name(f"gone{i}.jsonl")), datetime.now().astimezone().isoformat()) for i in range(4)])
-    second_box.mkdir(parents=True)
-    world["path"].unlink()
-    assert run([])["error"] == ("5 sessions gone from this box have no copy on the second box (s1, gone0, gone1, …); "
-                                "not read again")
 
 
 def test_a_session_cleaned_up_while_the_second_box_doesnt_answer_fails_each_run_until_it_does(world, second_box, monkeypatch):

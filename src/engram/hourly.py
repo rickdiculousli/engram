@@ -51,8 +51,7 @@ def due(domain: str, now: datetime | None = None, root: Path | None = None) -> d
     """The domain's main sessions that grew since they were last filed and have been idle an hour, or for a repo that
     splits chats into sessions, its pause (`[sessions] pause`), each with its size: a session is saved once it has
     ended. With a second box, so too one Claude Code cleaned up from this box after the repo was set up, at its size
-    when last seen: the filer reads the daily copy's mirror of it, unless the second box said it has none. One gone
-    before then was never this filer's to read."""
+    when last seen: the filer reads the daily copy's mirror of it. One gone before then was never this filer's to read."""
     now, wait = now or capture._now(), sessions.pause(root) or IDLE
     with contextlib.closing(sqlite3.connect(data_path("sessions-state.sqlite"), timeout=30)) as st:
         has = st.execute("SELECT 1 FROM sqlite_master WHERE name = 'file'").fetchone()
@@ -62,13 +61,12 @@ def due(domain: str, now: datetime | None = None, root: Path | None = None) -> d
         done = dict(c.execute("SELECT session, bytes FROM filed WHERE domain = ?", (domain,)).fetchall())
         setup_at = (c.execute("SELECT at FROM repo WHERE domain = ?", (domain,)).fetchone() or (None,))[0]
     copied = bool(summarize.copies()) and setup_at
-    out, none = {}, parking.aside(parking.MIRROR)
+    out = {}
     for path, size, gone in rows:
         p = Path(path)
         if gone is None and p.exists() and (n := p.stat().st_size) > done.get(p.stem, 0) and now - capture.last_message(p) >= wait:
             out[p] = n
-        elif gone and copied and datetime.fromisoformat(gone) >= datetime.fromisoformat(setup_at) and size > done.get(p.stem, 0) \
-                and p.stem not in none:
+        elif gone and copied and datetime.fromisoformat(gone) >= datetime.fromisoformat(setup_at) and size > done.get(p.stem, 0):
             out[p] = size
     return out
 
@@ -232,7 +230,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         _error(out, f"filing {d}: {why}")
         return
     idle, held = due(d, now, root), set()
-    aside, none = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()}), []
+    aside = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()})
     for p, size in idle.items():
         if p.stem in aside:
             continue
@@ -248,10 +246,10 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
                 r = capture.file_session(d, root, p, ask, dry_run)
         except llm.Outage:
             raise
-        except summarize.NoCopy as e:  # the second box answered: said once, and not fetched again, since it can't come back
+        except summarize.NoCopy as e:  # the second box answered: said once, and marked filed at the size last seen here
+            _error(out, f"{p.stem[:8]}: NoCopy: {e}; not read again")
             if not dry_run:
-                parking.no_copy(p.stem, f"NoCopy: {e}")
-            none.append((p.stem, e))
+                capture.mark(d, p, upto, size)
             continue
         except FAILED as e:
             failed("", e, spent)
@@ -276,10 +274,6 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         out["dropped"] += r["dropped"]
         out["kept"] += r["kept"]
         out["would_file"] += r["would_file"]
-    if none:  # one clause each, however many: a catch-up can meet many at once
-        said = f"{none[0][0][:8]}: NoCopy: {none[0][1]}" if len(none) == 1 else \
-            f"{len(none)} sessions gone from this box have no copy on the second box ({_some(none)})"
-        _error(out, said + ("" if dry_run else "; not read again"))
     if dry_run:
         return
     out["filed"] += _step(out, f"app rows {d}", "app rows", lambda: capture.app_rows(d, root)) or 0  # before the linking job reads it
@@ -297,11 +291,6 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         _step(out, f"record summaries {d}", "record summaries", lambda: recsum.run(d))  # it, what's done before it kept
     if review.on(root):  # the value review, behind its switch; off leaves the job as it was
         _step(out, f"review {d}", "review", lambda: review.hourly(d, root, [p for p in idle if p not in held and p.exists()], now))
-
-
-def _some(found: list[tuple[str, BaseException]]) -> str:
-    """The first few sessions of a clause that stands for many, by their short ids."""
-    return ", ".join(x[:8] for x, _ in found[:3]) + (", …" if len(found) > 3 else "")
 
 
 def _error(out: dict, msg: str):

@@ -764,10 +764,9 @@ def known_sessions(domain: str | None = None, stems: list[str] | None = None, sk
                       "AND path NOT LIKE '%/subagents/%' ORDER BY path", list(doms)).fetchall()
     st.close()
     out, wait = [], {}
-    aside = parking.aside(*parking.KEPT, SUMMARY)  # a gone one set aside isn't fetched again: it can't change
     for path, dom, gone in rows:
         p = Path(path)
-        if dom in skip or domain and dom != domain or stems and p.stem not in stems or not stems and gone and p.stem in aside:
+        if dom in skip or domain and dom != domain or stems and p.stem not in stems:
             continue
         if dom not in wait:
             wait[dom] = max(IDLE, sessions.pause(doms[dom].repo) or IDLE)
@@ -781,12 +780,12 @@ def known_sessions(domain: str | None = None, stems: list[str] | None = None, sk
 
 def plan(path: Path, domain: str) -> dict | None:
     """What summarizing a session would take, and whether its stored summary is current. None when the session can't
-    be read or a note of its chat on disk doesn't read, NoCopy when the second box has no copy of it; `empty` when it
-    has no turn of the owner's."""
+    be read (the second box has no copy of it, or didn't answer: read the next run) or a note of its chat on disk
+    doesn't read; `empty` when it has no turn of the owner's."""
     try:
         if (s := load_session(path)) is None:
             return None
-    except Unreachable:  # read the next run
+    except (NoCopy, Unreachable):
         return None
     s = sessions.from_start(s, repo := (d := config.load().get(domain)) and d.repo)
     for holds in plugin.each("held") if repo else []:  # a working session's note stands for it: no summary beside it
@@ -909,17 +908,11 @@ def run(domain: str | None = None, stems: list[str] | None = None, limit: int | 
         nonlocal picked
         if stop.is_set() or (cap and picked >= cap):
             return
-        try:
-            pl = plan(*item)
-        except NoCopy as e:  # remembered, so it isn't fetched again
-            parking.no_copy(item[0].stem, f"NoCopy: {e}")
-            return
+        pl = plan(*item)
         if pl is None:
             return
         if pl.get("empty"):  # a summary made before its session was known to be a program's run
             (store_dir(pl["domain"]) / f"{pl['path'].stem}.json").unlink(missing_ok=True)
-            if not pl["path"].exists():  # it can't grow: kept for its summary alone, as the filer may still owe it a read
-                parking.failed(parking.EMPTY, {pl["path"].stem: "gone"}, "nothing of the owner's", tries=parking.TRIES)
             return
         mine = {pl["path"].stem: pl["sha"]}
         if not stems and not pl["current"] and parking.held(SUMMARY, mine):  # one named is read whatever its state
@@ -965,10 +958,7 @@ def estimate(domain: str | None = None) -> dict:
     per = sum(paid) / len(paid) * sum(tries) / len(tries) if paid and tries else None
     out: dict = {}
     for path, dom in known_sessions(domain):
-        try:
-            pl = plan(path, dom)
-        except NoCopy:
-            continue
+        pl = plan(path, dom)
         if pl is None or pl.get("empty"):
             continue
         o = out.setdefault(dom, {"sessions": 0, "current": 0, "chars": 0, "usd_list": 0.0})

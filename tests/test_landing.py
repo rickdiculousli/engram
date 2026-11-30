@@ -743,48 +743,6 @@ def test_a_push_whose_answer_is_lost_after_the_remote_took_it_lands(repo, route,
     assert [r["landed"] for r in refine.reviews() if "landed" in r] == [[reviewed]] and not w.exists()
 
 
-def test_a_repo_on_github_with_no_gh_here_is_refused_in_one_line_with_nothing_pushed(hosted, monkeypatch):
-    repo, remote = hosted["repo"], hosted["remote"]
-    w = change(repo)
-    assert landing.review(w, runner=reviewer(PASS)[0])[0]
-    bin_ = repo.parent / "git-only"
-    bin_.mkdir()
-    (bin_ / "git").symlink_to(shutil.which("git"))
-    monkeypatch.setenv("PATH", str(bin_))
-    with pytest.raises(SystemExit, match="^engram refine: gh isn't installed on this box.*nothing landed$"):
-        landing.land(w)
-    assert git(remote, "rev-parse", "main") == git(repo, "rev-parse", "main") and not git(remote, "branch", "--list", "refinement/*")
-
-
-def test_a_repo_with_no_remote_lands_on_its_own_default_branch_and_says_so(env):
-    r = make_repo(env["tmp"] / "local", {".engram/README.md": "## Jobs\n", "a.txt": "one\n"})
-    (env["tmp"] / "config.toml").write_text(f'[refine]\nrepo = "{r}"\nweekly_cap = 50\n')
-    git(r, "checkout", "-q", "-b", "drafts")  # the owner has another branch open
-    head = refine._head(r)
-    w = change(r)
-    assert landing.review(w, runner=reviewer(PASS)[0])[0]
-    assert landing.land(w) == f"landed {HEAD} on main, this repo's own branch: it has no remote"
-    assert git(r, "show", "main:a.txt") == "two\n" and (r / "a.txt").read_text() == "one\n"  # drafts, open, stays as it was
-    assert refine._unfinished(r, [], head) == [] and [l for _, _, l in refine._landed(r)] == ["the line the owner reads"]
-    git(r, "checkout", "-q", "main")  # with main open, it lands there in the checkout, beside the owner's edits
-    (r / "notes.txt").write_text("being written\n")
-    w = change(r, "more", {"c.txt": "c\n"})
-    assert landing.review(w, runner=reviewer(PASS)[0])[0] and landing.land(w).startswith("landed")
-    assert (r / "c.txt").read_text() == "c\n" and (r / "notes.txt").read_text() == "being written\n"
-
-
-def test_a_pass_on_a_repo_pushed_but_never_cloned_holds_none_of_its_default_branchs_past_against_it(repo):
-    git(repo, "config", "remote.origin.followRemoteHEAD", "never")  # as a git before 2.48 fetches: no origin/HEAD made
-    git(repo, "branch", "drafts")  # the owner's branch, from before the change below
-    git(repo, "commit", "-q", "--allow-empty", "-m", "an old pass's\n\nRefinement: none: logged on another box")
-    git(repo, "push", "-q", "origin", "main")
-    git(repo, "checkout", "-q", "drafts")
-    head = refine._head(repo)
-    w = change(repo)
-    assert landing.review(w, runner=reviewer(PASS)[0])[0] and "landed" in landing.land(w)
-    assert refine._unfinished(repo, [], head) == []
-
-
 def test_with_no_host_the_reviewed_branch_lands_on_the_remotes_default_branch_not_the_open_one(repo):
     remote = repo.parent / "origin.git"
     git(repo, "push", "-q", "origin", "main:trunk")

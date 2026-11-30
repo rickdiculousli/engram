@@ -42,7 +42,7 @@ ALLOW = ("The weekly refinement pass: editing files in the repo it was given and
          "what `engram refine base` prints, running that repo's checks, committing on a refinement branch, running "
          "`engram refine review` and `engram refine land` on it, which lands it on the repo's default branch when a review "
          "passed it: through a pull request where the repo is on GitHub, pushed to any other remote, and in the checkout "
-         "alone where it has no remote or its default branch is strictly ahead of the remote's; and pushing its specs, when "
+         "alone where its default branch is strictly ahead of the remote's; and pushing its specs, when "
          "the rules section of the repo's .engram/README.md allows it.")
 # what the pass may not change in engram's own repo: denied to its edits here, refused at commit by engram's pre-commit
 # and at landing
@@ -444,17 +444,14 @@ def default(repo: Path) -> tuple[str, str]:
     """(the repo's default branch, the ref that holds it), where a pass branches from and `engram refine land` lands: its
     remote's HEAD as last fetched, or the checkout's own branch of that name where it's ahead of the remote's, holding
     the owner's unpushed commits and missing none of the remote's, so a pass works from those and leaves their push to
-    them; with no remote, its own main or master; ("", "") when it has neither. Diverged, it's the remote's, so the
-    owner's reconcile replays only their own commits and the landed one stays as reviewed."""
+    them; ("", "") with no remote HEAD. Diverged, it's the remote's, so the owner's reconcile replays only their own
+    commits and the landed one stays as reviewed."""
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True)
-    if git("config", "--get", "remote.origin.url").returncode == 0:
-        if not (name := git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout.strip().removeprefix("origin/")):
-            return "", ""
-        mine, theirs = (git("rev-list", "--left-right", "--count", f"refs/heads/{name}...refs/remotes/origin/{name}")
-                        .stdout.split() or ["0", "0"])
-        return name, f"refs/{'heads' if mine != '0' and theirs == '0' else 'remotes/origin'}/{name}"
-    name = next((b for b in ("main", "master") if git("rev-parse", "-q", "--verify", f"refs/heads/{b}").returncode == 0), "")
-    return name, f"refs/heads/{name}" if name else ""
+    if not (name := git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout.strip().removeprefix("origin/")):
+        return "", ""
+    mine, theirs = (git("rev-list", "--left-right", "--count", f"refs/heads/{name}...refs/remotes/origin/{name}")
+                    .stdout.split() or ["0", "0"])
+    return name, f"refs/{'heads' if mine != '0' and theirs == '0' else 'remotes/origin'}/{name}"
 
 
 def change(at: Path, base: str, head: str) -> tuple[str, list[str], str]:

@@ -1,7 +1,7 @@
 """How a change the weekly pass makes lands (docs/technical.md, "The weekly refinement"): `review` has a fresh reviewer
 read it, up to twice a branch, and `land` takes only a diff a review passed, as one commit fast-forwarded onto the
 repo's default branch: through a pull request where the remote is GitHub, otherwise pushed to the remote straight, or
-onto the checkout's own branch where it has no remote or that branch is strictly ahead of the remote's."""
+onto the checkout's own branch where that branch is strictly ahead of the remote's."""
 import contextlib
 import json
 import os
@@ -84,12 +84,9 @@ def _remote(repo: Path) -> str:
 def target(repo: Path) -> tuple[str, str]:
     """(the repo's default branch, the ref a pass branches from and lands on), as `refine.default` has it once the remote's
     branches are fetched and its HEAD asked of it now, kept as origin/HEAD. Never the branch the checkout has open."""
-    if _remote(repo):
-        _git(repo, "fetch", "-q", "origin")
-        _git(repo, "remote", "set-head", "origin", "--auto")
-    if not (at := refine.default(repo))[0]:
-        sys.exit(f"engram refine: {repo} has no remote and no main or master branch to land on")
-    return at
+    _git(repo, "fetch", "-q", "origin")
+    _git(repo, "remote", "set-head", "origin", "--auto")
+    return refine.default(repo)
 
 
 def _change(worktree: Path) -> dict:
@@ -200,11 +197,7 @@ def tests(checkout: Path) -> subprocess.CompletedProcess | None:
 
 
 def _gh(*args: str) -> str:
-    try:
-        r = subprocess.run(["gh", *args], capture_output=True, text=True)
-    except FileNotFoundError:
-        sys.exit("engram refine: gh isn't installed on this box, and a change to a repo on GitHub lands through it; "
-                 "nothing landed")
+    r = subprocess.run(["gh", *args], capture_output=True, text=True)
     if r.returncode:
         sys.exit(f"engram refine: gh {' '.join(args[:2])}: {(r.stderr or r.stdout).strip()}")
     return r.stdout.strip()
@@ -289,11 +282,11 @@ def land(worktree: Path) -> str:
     """Land a worktree's one commit on the repo's default branch, only as a review passed that very diff (a rebase that
     leaves the diff alone needs no second look; a branch that only adds open specs needs none), and after the repo's full
     test set passes in the worktree, as a fast-forward of that very commit: through a pull request where the remote is
-    GitHub, otherwise pushed to the remote's default branch, or with no remote, onto the repo's own. Nothing lands until
-    the default branch has it, so a test or push that fails leaves the worktree to land again. The landed commit is
-    logged as reviewed for the check at the pass's end, and the worktree and branch are cleared. Where the checkout's
-    default branch is strictly ahead of the remote's (the owner's commits, unpushed), it lands there alone, with no pull
-    request and no push: pushing theirs is the owner's call."""
+    GitHub, otherwise pushed to the remote's default branch. Nothing lands until the default branch has it, so a test or
+    push that fails leaves the worktree to land again. The landed commit is logged as reviewed for the check at the
+    pass's end, and the worktree and branch are cleared. Where the checkout's default branch is strictly ahead of the
+    remote's (the owner's commits, unpushed), it lands there alone, with no pull request and no push: pushing theirs is
+    the owner's call."""
     ch = _change(worktree)
     repo, branch = ch["repo"], ch["branch"]
     slug = (m := HOSTED.search(ch["remote"])) and m[1]
@@ -320,8 +313,6 @@ def _finish(ch: dict, landed: str, url: str) -> str:
     _record({"repo": str(repo), "branch": branch, "landed": [landed], "patch": refine.mark(repo, landed)})
     _git(repo, "worktree", "remove", "--force", str(ch["worktree"]))
     _git(repo, "branch", "-D", branch)
-    if not ch["remote"]:
-        return f"landed {branch} on {target}, this repo's own branch: it has no remote"
     if not ch["push"]:
         return f"landed {branch} on {target} in this checkout only, beside the owner's unpushed commits: it waits for their push"
     return f"landed {branch} on {target}" + (f" through {url}" if url else "") + _catch_up(repo, target)

@@ -295,19 +295,13 @@ class Store:
 
     def _rebase(self) -> str | None:
         """After a rejected push, this repo's commits, merges kept, rebased onto the upstream's: None once done, else why
-        not; never over a merge made by hand. A rebase that conflicted is tried again only once the upstream moves or
-        the HEAD it ran from leaves the branch, so a conflict left for the owner doesn't reset their working tree
-        every hour or at every filing."""
+        not; never over a merge made by hand."""
         started = False
         try:
             if self._git("status", "--porcelain", "--untracked-files=no").stdout.strip():
                 return "push rejected, the upstream moved on: uncommitted changes stop the rebase onto it; commit them"
             if (r := self._git("fetch", "-q")).returncode:
                 return f"push rejected, then the fetch failed: {(r.stderr or r.stdout).strip()[:200]}"
-            sides = self._git("rev-parse", "HEAD", "@{u}").stdout.split()
-            if (last := rebase_tried(self.root)) and (was := last[0].split())[1:] == sides[1:] \
-                    and self._git("merge-base", "--is-ancestor", was[0], "HEAD").returncode == 0:
-                return last[1]  # the same commits onto the same upstream stop the same way
             if merge := self._by_hand():
                 return f"push rejected, the upstream moved on: merge {merge[:10]} is one a rebase can't make again as it stands; merge the upstream in (git pull --no-rebase) and push"
             started = True
@@ -315,13 +309,10 @@ class Store:
                 r = self._git("rebase", "-q", "--rebase-merges", "@{u}")
             if r.returncode == 0:
                 return None
-            why, conflict = self._failed(f"{r.stdout}\n{r.stderr}")
+            why = self._failed(f"{r.stdout}\n{r.stderr}")
             if not self._abort():
                 return f"push rejected: {why}; the repo is mid-rebase, the rebase couldn't be aborted; finish or abort it"
-            err = f"push rejected: {why}; the rebase was aborted, the repo left as it was"
-            if conflict:
-                record_rebase_tried(self.root, " ".join(sides), err)
-            return err
+            return f"push rejected: {why}; the rebase was aborted, the repo left as it was"
         except subprocess.TimeoutExpired:
             if started and not self._abort():
                 return f"push rejected, then rebasing timed out after {PUSH_TIMEOUT}s and couldn't be aborted: the repo is mid-rebase"
@@ -365,19 +356,17 @@ class Store:
     def _detached(self) -> bool:
         return self._git("symbolic-ref", "-q", "HEAD").returncode == 1  # 1: not a branch; 128: git can't read HEAD
 
-    def _failed(self, out: str) -> tuple[str, bool]:
-        """Why the rebase stopped, its files first, and whether both sides changed them: the files that conflict, or
-        git's own first error."""
+    def _failed(self, out: str) -> str:
+        """Why the rebase stopped, its files first: the files that conflict, or git's own first error."""
         if names := [n for n in self._git("diff", "--name-only", "-z", "--diff-filter=U").stdout.split("\0") if n]:
-            return f"{', '.join(names)} conflict{'s' if len(names) == 1 else ''} with the upstream's", True
+            return f"{', '.join(names)} conflict{'s' if len(names) == 1 else ''} with the upstream's"
         line = next((l.strip() for l in out.splitlines() if l.strip().startswith(("error:", "fatal:"))), out.strip())
-        return f"the rebase onto the upstream failed ({line[:160]})", False
+        return f"the rebase onto the upstream failed ({line[:160]})"
 
 
 PUSH_TIMEOUT = 120  # seconds; a push to a reachable hub takes a few
 INDEX_WAIT = 5  # seconds a git call on the index waits for another git's hold on it
 PUSH = "CREATE TABLE IF NOT EXISTS push (root TEXT PRIMARY KEY, at TEXT, ok INTEGER, error TEXT, failed_since TEXT)"
-REBASE_TRIED = "CREATE TABLE IF NOT EXISTS rebase_tried (root TEXT PRIMARY KEY, sides TEXT, error TEXT)"
 
 
 def _waiting(call) -> subprocess.CompletedProcess:
@@ -393,7 +382,6 @@ def _push_db():
     import sqlite3
     c = sqlite3.connect(data_path("capture.sqlite"), timeout=30)
     c.execute(PUSH)
-    c.execute(REBASE_TRIED)
     return c
 
 
@@ -403,17 +391,6 @@ def record_push(root: Path, ok: bool, error: str | None = None):
         prev = c.execute("SELECT ok, failed_since FROM push WHERE root = ?", (str(root),)).fetchone()
         since = None if ok else (prev[1] if prev and not prev[0] and prev[1] else now)
         c.execute("INSERT OR REPLACE INTO push VALUES (?, ?, ?, ?, ?)", (str(root), now, int(ok), error, since))
-
-
-def rebase_tried(root: Path) -> tuple[str, str] | None:
-    """(the two sides, HEAD's commit and the upstream's, and the error) of the repo's last rebase that conflicted."""
-    with contextlib.closing(_push_db()) as c:
-        return c.execute("SELECT sides, error FROM rebase_tried WHERE root = ?", (str(root),)).fetchone()
-
-
-def record_rebase_tried(root: Path, sides: str, error: str):
-    with contextlib.closing(_push_db()) as c, c:
-        c.execute("INSERT OR REPLACE INTO rebase_tried VALUES (?, ?, ?)", (str(root), sides, error))
 
 
 def push_failure(root: Path) -> tuple[str, str] | None:

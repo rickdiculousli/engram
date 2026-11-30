@@ -1310,39 +1310,6 @@ def test_uncommitted_changes_stop_the_rebase_and_stay_as_they_were(two_clones):
     git(mine, "commit", "-qam", "the hand edit")  # once it's committed, the next push rebases and lands
     assert Store(mine).push() and w["failure"]() is None
 
-def test_two_sides_that_conflicted_are_rebased_again_only_once_one_moves(two_clones, monkeypatch):
-    w, mine = two_clones, two_clones["mine"]
-    first = conflicting(w)
-    calls = spy_git(monkeypatch)
-    assert not Store(mine).push() and w["failure"]()[1] == first  # the hourly retry: nothing moved
-    assert not [a for a in calls if a[0] == "rebase"]
-    w["theirs_commit"]("notes.md", "# Notes\ntheirs, again\n")
-    assert not Store(mine).push()
-    assert [a for a in calls if a[0] == "rebase"]  # the upstream moved: tried again
-
-
-def test_a_conflict_already_recorded_isnt_redone_by_the_next_filing(two_clones, monkeypatch):
-    w, mine = two_clones, two_clones["mine"]
-    first = conflicting(w)
-    calls = spy_git(monkeypatch)
-    with Store(mine).transaction() as tx:  # HEAD moves; the HEAD the rebase ran from stays and the upstream hasn't moved
-        tx.add({"title": "y", "date": "2026-10-19", "kind": "observation", "about": ["story/knee"]}, "- y\n")
-    assert w["failure"]()[1] == first and not [a for a in calls if a[0] == "rebase"]
-
-
-def test_a_recorded_conflict_is_tried_again_once_the_head_it_ran_from_leaves_the_branch(two_clones, monkeypatch):
-    w, mine = two_clones, two_clones["mine"]
-    conflicting(w)
-    git(mine, "reset", "-q", "--hard", "HEAD~2")  # the owner drops their conflicting commit and the filing on it
-    (mine / "other.md").write_text("unrelated\n")
-    git(mine, "add", "other.md")
-    git(mine, "commit", "-qm", "unrelated")
-    calls = spy_git(monkeypatch)
-    assert Store(mine).push() and w["failure"]() is None  # the upstream hasn't moved, but HEAD left it: rebased, landed
-    assert [a for a in calls if a[0] == "rebase"]
-    assert git(w["hub"], "log", "--format=%s", "main").split("\n")[:2] == ["unrelated", "theirs"]
-
-
 def test_a_file_whose_name_isnt_utf8_is_named_when_it_conflicts(two_clones):
     w, mine = two_clones, two_clones["mine"]
     name = os.fsdecode(b"caf\xe9.md")

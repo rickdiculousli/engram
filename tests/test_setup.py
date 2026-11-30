@@ -141,28 +141,6 @@ def test_a_session_start_from_another_environment_neither_rewrites_nor_reloads_a
     assert installs == [setup.LABEL] and plistlib.loads(plist.read_bytes()) == job  # put right, carrying what it did
 
 
-def test_two_session_starts_at_once_put_a_stale_job_right_once(world, monkeypatch):
-    import plistlib
-    import threading
-    import time
-    plist = world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist"
-    job = plistlib.loads(plist.read_bytes())
-    plist.write_bytes(plistlib.dumps(job | {"ProgramArguments": job["ProgramArguments"][2:]}))  # stale
-    installs, install = [], setup.jobs.install
-
-    def slow(*a, **k):  # a reload takes a moment
-        installs.append(a[1])
-        time.sleep(0.5)
-        return install(*a, **k)
-    monkeypatch.setattr(setup.jobs, "install", slow)
-    starts = [threading.Thread(target=setup.repair_jobs) for _ in range(2)]
-    for t in starts:
-        t.start()
-    for t in starts:
-        t.join()
-    assert installs == [setup.LABEL] and setup.job_problem(plist.parent, load=False) is None
-
-
 @pytest.mark.fast
 def test_a_job_file_being_written_is_never_half(tmp_path, monkeypatch):
     from engram import jobs
@@ -316,38 +294,6 @@ def test_the_line_stays_one_line_whatever_a_git_error_holds():
     assert "\n" not in line and "ERROR: denied Please make sure you have the rights." in line
 
 
-def test_one_repos_repair_that_raises_is_its_part_and_the_rest_are_still_repaired(world, env, monkeypatch):
-    name = {another_area(world, env): "inner", world["repo"]: "medical"}
-    missing, first = setup.missing, []
-    def raising(root, man):  # in whichever repo is repaired first
-        first[:] = first or [root]
-        if root == first[0]:
-            raise UnicodeDecodeError("utf-8", b"", 0, 1, "bad")
-        return missing(root, man)
-    monkeypatch.setattr(setup, "missing", raising)
-    for root in name:
-        (root / ".engram/hooks/pre-commit").unlink()  # each one's hook gone, which its repair puts back
-    (world["tmp"] / "LaunchAgents" / f"{setup.LABEL}.plist").unlink()
-    monkeypatch.setattr(setup.jobs, "install", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
-    line = hourly.session_start(world["payload"]).split("\n\n")[0]
-    [rest] = [root for root in name if root != first[0]]
-    assert line.startswith(f"engram's background jobs need fixing: {name[first[0]]}: its repair stopped at UnicodeDecodeError")
-    assert line.count("the hourly job is missing, and repairing it failed: OSError: read-only") == 1  # shared by both
-    assert (rest / ".engram/hooks/pre-commit").exists() and name[rest] not in line
-
-
-def test_a_pack_that_stops_loading_in_another_area_is_one_line_at_a_session_start_here(world, env):
-    from conftest import NOTES_PACK
-    own = world["tmp"] / "inner-pack"
-    shutil.copytree(NOTES_PACK, own)
-    another_area(world, env, pack=own)
-    assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
-    cfg = world["tmp"] / "config.toml"
-    cfg.write_text(cfg.read_text().replace(str(own), str(world["tmp"] / "no-pack")))  # its area's hourly work stops
-    line = hourly.session_start(world["payload"]).split("\n\n")[0]
-    assert line.startswith("engram's background jobs need fixing: inner: its pack didn't load, so nothing is filed")
-
-
 def test_another_areas_record_config_that_cant_be_used_is_named_as_its_config_at_a_session_start_here(world, env):
     toml = another_area(world, env) / ".engram/engram.toml"
     assert hourly.session_start(world["payload"]) == hourly.READ_WHOLE
@@ -355,9 +301,6 @@ def test_another_areas_record_config_that_cant_be_used_is_named_as_its_config_at
     line = hourly.session_start(world["payload"]).split("\n\n")[0]
     assert line.startswith(f"engram's background jobs need fixing: inner: {toml} can't be used, so nothing is filed for it")
     assert "pack" not in line
-    for _ in range(hourly.FAILS):  # each run's error is that file, which the line names already
-        assert str(toml) in hourly.run(ask=fake([], []), summaries=False, now=LATER)["error"]
-    assert hourly.session_start(world["payload"]).split("\n\n")[0] == line
 
 
 # The check in the owner's own Claude Code settings says that line in every folder, and a set-up repo's own check

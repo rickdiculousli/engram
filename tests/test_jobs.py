@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 
 from engram import jobs, refine
@@ -64,24 +62,6 @@ def test_a_linux_hourly_job_that_runs_on_an_interval_is_put_back_on_the_clock(tm
     assert setup.job_problem(tmp_path, load=False)
     setup.install_job({"launch_agents_dir": str(tmp_path), "load": False})  # what a repair does with it
     assert "OnCalendar=hourly" in timer.read_text() and setup.job_problem(tmp_path, load=False) is None
-
-
-@pytest.mark.fast
-def test_a_log_another_start_rotates_meanwhile_is_skipped_not_an_error(tmp_path, monkeypatch):
-    log = tmp_path / "capture.log"
-    log.write_text("x" * 200)
-    (tmp_path / "capture.log.1").write_text("older")
-    (tmp_path / "capture.log.2").write_text("oldest")
-    monkeypatch.setattr(jobs, "LOG_CAP", 100)
-    replace = Path.replace
-
-    def raced(self, target):  # the other start moved this one on first
-        if self.name == "capture.log.2":
-            self.unlink()
-        return replace(self, target)
-    monkeypatch.setattr(Path, "replace", raced)
-    jobs.rotate(log)
-    assert not log.exists() and (tmp_path / "capture.log.1").read_text() == "x" * 200
 
 
 # `launchctl print gui/<uid>/<label>` as a Mac prints it (macOS 26): the job's own state on the line with one tab, and

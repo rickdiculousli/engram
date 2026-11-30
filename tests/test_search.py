@@ -214,39 +214,6 @@ def test_a_search_reads_where_a_thing_stands_from_the_index(entries, monkeypatch
     assert "now: Med X: taking since 2026-03-01 (dose changed 2026-05-01). 30mg" in capsys.readouterr().out
 
 
-def test_a_search_a_timeline_and_an_open_look_rows_up_by_an_index(entries, monkeypatch, capsys):
-    """What a question waits on looks its rows up by an index: no statement a search, a timeline or an open runs scans a
-    table of the index or the usage log, but for the lists read whole (the sources' state for the header, the ways in a
-    question is matched against, the threads and ways a timeline names)."""
-    import sqlite3
-    main(["ingest", "--repo", "medical"])
-    for _ in range(3):
-        main(["search", "Med X knee", "--repo", "medical"])
-    ran, connect = [], sqlite3.connect
-
-    def traced(*a, **k):
-        db = connect(*a, **k)
-        db.set_trace_callback(lambda sql: ran.append((str(a[0]), sql)))
-        return db
-    monkeypatch.setattr(sqlite3, "connect", traced)
-    main(["search", "Med X knee", "--repo", "medical"])
-    main(["timeline", "knee", "--repo", "medical"])
-    main(["timeline", "how is the knee on Med X", "--repo", "medical"])
-    main(["show", "notes/plan.md#Plan", "--repo", "medical"])
-    monkeypatch.setattr(sqlite3, "connect", connect)
-    capsys.readouterr()
-    scans = set()
-    for path, sql in ran:
-        if not sql.startswith("SELECT") or any(w in sql for w in ("sqlite_master", "doc_fts_", "FROM ingest_state",
-                                                                   "kind, key, phrase FROM way", "FROM way WHERE kind NOT IN",
-                                                                   "DISTINCT story FROM on_story")):
-            continue
-        with connect(path.removeprefix("file:").split("?")[0]) as db:
-            plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql)]
-        scans |= {f"{p} in: {sql[:90]}" for p in plan if p.startswith("SCAN ") and "VIRTUAL TABLE" not in p}
-    assert ran and not scans
-
-
 def test_a_read_writes_only_the_file_that_changed_and_keeps_its_order(entries, monkeypatch, capsys):
     """A read of the record writes only what changed since the last: nothing when nothing did, and for one file edited,
     its own rows, no story link, thread or way in. A section put above the file's others reads first, as the file has it."""

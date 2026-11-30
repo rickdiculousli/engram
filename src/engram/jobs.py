@@ -14,7 +14,6 @@ import subprocess
 import sys
 import time
 from datetime import datetime
-from xml.parsers.expat import ExpatError
 from pathlib import Path
 
 KIND = "launchd" if sys.platform == "darwin" else "systemd"
@@ -131,26 +130,23 @@ def install(d: Path, label: str, args: list[str], log: Path, load: bool, hourly:
 
 def written(d: Path, label: str) -> tuple[list[str], dict[str, str]] | None:
     """The command the job's file runs, less the wrapper that keeps a Mac awake, and the environment it gives it; None
-    when there's no file, and nothing of either from a file that doesn't read as a job."""
+    when there's no file."""
     p = path(d, label)
     if not p.exists():
         return None
-    try:
-        if KIND == "launchd":
-            job = plistlib.loads(p.read_bytes())
-            args = job.get("ProgramArguments", [])
-            return args[len(AWAKE):] if args[:len(AWAKE)] == AWAKE else args, job.get("EnvironmentVariables", {})
-        lines = p.read_text().splitlines()
-        key = lambda k: next((l.removeprefix(k) for l in lines if l.startswith(k)), "")
-        return shlex.split(key("ExecStart=")), dict(kv.split("=", 1) for kv in shlex.split(key("Environment=")))
-    except (ValueError, plistlib.InvalidFileException, ExpatError):  # a file cut off partway is a job to put right
-        return [], {}
+    if KIND == "launchd":
+        job = plistlib.loads(p.read_bytes())
+        args = job.get("ProgramArguments", [])
+        return args[len(AWAKE):] if args[:len(AWAKE)] == AWAKE else args, job.get("EnvironmentVariables", {})
+    lines = p.read_text().splitlines()
+    key = lambda k: next((l.removeprefix(k) for l in lines if l.startswith(k)), "")
+    return shlex.split(key("ExecStart=")), dict(kv.split("=", 1) for kv in shlex.split(key("Environment=")))
 
 
 def current(d: Path, label: str, args: list[str], log: Path, hourly: bool = False, at: list[dict] | None = None) -> bool:
     """Whether the job's files are what `install` writes, with the environment the job already carries: on a Mac kept
     awake, on Linux with its timer on the clock. What it carries is never compared: it's set when the job is installed."""
-    if not (had := written(d, label)) or not had[0]:
+    if not (had := written(d, label)):
         return False
     return all(f.exists() and f.read_bytes() == text for f, text in _files(d, label, args, log, hourly, at, had[1]).items())
 

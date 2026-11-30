@@ -172,16 +172,12 @@ def test_two_session_starts_at_once_put_a_stale_job_right_once(world, monkeypatc
 
 
 @pytest.mark.fast
-def test_a_job_file_cut_off_partway_reads_as_stale_and_one_being_written_is_never_half(tmp_path, monkeypatch):
-    from pathlib import Path
+def test_a_job_file_being_written_is_never_half(tmp_path, monkeypatch):
     from engram import jobs
     tmp_path = tmp_path / "agents"
     setup.install_job({"launch_agents_dir": str(tmp_path), "load": False})
     plist = tmp_path / f"{setup.LABEL}.plist"
     whole = plist.read_bytes()
-    plist.write_bytes(whole[:len(whole) // 2])  # as a crash mid-write left it
-    assert setup.job_problem(tmp_path, load=False)
-    plist.write_bytes(whole)
     write = Path.write_bytes
 
     def cut(self, data):  # the box stops partway through the write

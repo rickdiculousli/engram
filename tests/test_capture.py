@@ -1276,6 +1276,19 @@ def test_an_area_whose_head_is_on_no_branch_waits_with_no_call_and_files_once_it
     assert run(calls, ACHE)["filed"] == 1 and len(calls) == 1
 
 
+def test_commits_not_pushed_are_a_problem_only_where_engram_pushes(world):
+    repo, bare = world["repo"], world["tmp"] / "hub.git"
+    git(repo, "init", "-q", "--bare", str(bare))
+    git(repo, "remote", "add", "origin", str(bare))
+    git(repo, "push", "-q", "-u", "origin", "main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "the owner's own")
+    line = lambda: next(l for l in setup.checked(repo) if "aren't pushed" in l[0])
+    assert line() == ("  record: 1 commits aren't pushed (0 entry files)", False)  # push is off: the push is the owner's
+    (repo / ".engram/engram.toml").write_text(TOML.replace('events_dir = "events"', 'events_dir = "events"\npush = true'))
+    git(repo, "commit", "-qam", "push")
+    assert line() == ("  record: 2 commits aren't pushed (0 entry files)", True)
+
+
 def test_a_failed_push_is_recorded_shown_and_retried(world):
     repo, bare = world["repo"], world["tmp"] / "hub.git"
     (repo / ".engram/engram.toml").write_text(TOML.replace('events_dir = "events"', 'events_dir = "events"\npush = true'))

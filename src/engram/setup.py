@@ -620,8 +620,8 @@ def status(root: Path | None = None) -> list[str]:
 
 def checked(root: Path | None = None) -> list[tuple[str, bool]]:
     """`engram capture status`, each line with whether it's a problem (`engram health --problems`): a piece missing or
-    stale, a repair that failed, a record left uncommitted, unpushed or unusable, a job that isn't as this engram writes
-    it, the last hourly run failed, or anything set aside."""
+    stale, a repair that failed, a record left uncommitted, unusable or, where engram pushes, unpushed, a job that
+    isn't as this engram writes it, the last hourly run failed, or anything set aside."""
     from engram import capture, hourly, store
     c = capture.db()
     c.execute(REPAIR)
@@ -647,10 +647,8 @@ def checked(root: Path | None = None) -> list[tuple[str, bool]]:
         except config.ConfigError:
             say(f"  record: {config.unusable(Path(r))}", True)
             continue
-        state = hourly.record_state(Path(r))
-        say("  record: " + ("all committed and pushed" if not state else state[0]), state)
-        for x in state[1:]:
-            say(f"  record: {x}", True)
+        for text, problem in hourly.record_state(Path(r)) or [("all committed and pushed", False)]:
+            say(f"  record: {text}", problem)
         filed = c.execute("SELECT session, at FROM filed WHERE domain = ? ORDER BY at DESC", (domain,)).fetchall()
         st = store.Store(Path(r))
         n = {sess: len(capture.filed_from(st, sess)) for sess, _ in filed}

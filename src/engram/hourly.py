@@ -321,20 +321,21 @@ def retry_push(root: Path, out: dict):
             _error(out, f"push {root.name}: {(store.push_failure(root) or ('', ''))[1]}")
 
 
-def record_state(root: Path) -> list[str]:
-    """What's off in the repo: entry files written but not committed (a failed transaction's leftovers), commits not
-    pushed, and a failing push. Empty when all is committed and pushed."""
+def record_state(root: Path) -> list[tuple[str, bool]]:
+    """What's off in the repo, each line with whether it's a problem: entry files written but not committed (a failed
+    transaction's leftovers), commits not pushed (a problem only where engram pushes; elsewhere the push is the
+    owner's), and a failing push. Empty when all is committed and pushed."""
     st = store.Store(root)
     out = []
     loose = [l[3:] for l in _git(root, "status", "--porcelain", "--untracked-files=all", "--", st.events_dir).splitlines() if l.strip()]
     if loose:
-        out.append(f"{len(loose)} entry files aren't committed: " + ", ".join(loose[:5]) + (" …" if len(loose) > 5 else ""))
+        out.append((f"{len(loose)} entry files aren't committed: " + ", ".join(loose[:5]) + (" …" if len(loose) > 5 else ""), True))
     n, files = unpushed(root)
     if n:
-        out.append(f"{n} commits aren't pushed ({len(files)} entry files)")
+        out.append((f"{n} commits aren't pushed ({len(files)} entry files)", st.config.domain.push))
     failed = store.push_failure(root)
     if failed:
-        out.append(f"the last push failed (since {failed[0]}): {failed[1]}")
+        out.append((f"the last push failed (since {failed[0]}): {failed[1]}", True))
     return out
 
 

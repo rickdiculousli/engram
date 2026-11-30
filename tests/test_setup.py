@@ -74,35 +74,6 @@ def test_session_starts_repairing_the_same_settings_at_once_never_see_or_leave_i
     assert [p.name for p in sp.parent.iterdir()] == ["settings.json"]  # nothing left beside it
 
 
-@pytest.mark.fast
-def test_a_linked_settings_file_stays_a_link_and_keeps_its_mode(tmp_path):
-    real = tmp_path / "dotfiles/settings.json"
-    real.parent.mkdir()
-    real.write_text("{}\n")
-    real.chmod(0o600)
-    sp = tmp_path / "repo/.claude/settings.json"
-    sp.parent.mkdir(parents=True)
-    sp.symlink_to(real)
-    setup.install_settings(tmp_path / "repo", {})
-    assert sp.is_symlink() and setup.ALLOW in real.read_text() and real.stat().st_mode & 0o777 == 0o600
-
-
-@pytest.mark.fast
-def test_a_settings_write_that_stops_partway_leaves_no_copy_readable_wider_than_the_file(tmp_path):
-    sp = tmp_path / "claude/settings.json"
-    sp.parent.mkdir()
-    sp.write_text("{}\n")
-    sp.chmod(0o600)
-    old = os.umask(0o022)
-    try:
-        with pytest.raises(UnicodeEncodeError):
-            setup._write(sp, '{"a": "\ud800"}\n')  # stops after the new file is made, before it's whole
-    finally:
-        os.umask(old)
-    assert sp.read_text() == "{}\n"
-    assert all(p.stat().st_mode & 0o077 == 0 for p in sp.parent.iterdir()), [(p.name, oct(p.stat().st_mode)) for p in sp.parent.iterdir()]
-
-
 REPAIR = "import sys\nfrom pathlib import Path\nfrom engram import setup\nsetup.install_settings(Path(sys.argv[1]), {})\n"
 
 
@@ -123,27 +94,6 @@ def test_a_repair_waits_for_a_settings_file_another_process_is_editing(tmp_path)
     sp.parent.mkdir(parents=True)
     sp.write_text("{}\n")
     _repairs_once_released(sp, tmp_path / "repo", sp)
-
-
-def test_two_repos_linking_one_settings_file_wait_for_each_other(tmp_path):
-    real = tmp_path / "dotfiles/settings.json"
-    real.parent.mkdir()
-    real.write_text("{}\n")
-    for r in ("a", "b"):
-        (tmp_path / r / ".claude").mkdir(parents=True)
-        (tmp_path / r / ".claude/settings.json").symlink_to(real)
-    _repairs_once_released(tmp_path / "a/.claude/settings.json", tmp_path / "b", real)
-
-
-@pytest.mark.fast
-def test_a_settings_file_the_owner_made_read_only_is_left_as_it_is(tmp_path):
-    sp = tmp_path / "repo/.claude/settings.json"
-    sp.parent.mkdir(parents=True)
-    sp.write_text("{}\n")
-    sp.chmod(0o444)
-    with pytest.raises(PermissionError):
-        setup.install_settings(tmp_path / "repo", {})
-    assert sp.read_text() == "{}\n" and sp.stat().st_mode & 0o777 == 0o444
 
 
 # The box's timed jobs are put right at a session start and by `engram capture repair`, never by a job's own run

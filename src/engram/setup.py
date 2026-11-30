@@ -18,7 +18,6 @@ What setup found before it changed anything is kept in the data folder, so teard
 start, in any folder, checks the pieces, the box's jobs and the owner's check and re-installs a missing or stale one,
 and every hourly run all but the jobs; each repair of a repo's piece or a job is recorded."""
 import contextlib
-import errno
 import fcntl
 import functools
 import json
@@ -121,9 +120,9 @@ def _hook_cmd(sub: str) -> str:
 def _editing(p: Path):
     """One writer of a settings file, or of the box's jobs, at a time on the box, from its read to its write: session
     starts that open at once each repair the same file, and one's write mustn't drop another's, nor two reload the
-    same job. The lock is its real folder's."""
+    same job. The lock is its folder's."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(p.resolve().parent, os.O_RDONLY)
+    fd = os.open(p.parent, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
@@ -131,21 +130,11 @@ def _editing(p: Path):
         os.close(fd)
 
 
-def _write(p: Path, text: str, mode: int | None = None):
-    """The file written whole or not at all: a session starting meanwhile reads the old one or the new, never half.
-    A link stays a link, the file it points at written, and the file keeps its mode (or takes `mode`), which the new
-    text has from its first byte: a 0600 file's contents never sit beside it readable by others. One the owner made read-only is left
-    as it is, as a write in place would: the rename needs only the folder writable."""
-    p = p.resolve()
-    if p.exists() and not os.access(p, os.W_OK):
-        raise PermissionError(errno.EACCES, "read-only", str(p))
+def _write(p: Path, text: str, mode: int = 0o666):
+    """The file written whole or not at all: a session starting meanwhile reads the old one or the new, never half."""
     tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
-    mode = mode if mode is not None else p.stat().st_mode & 0o7777 if p.exists() else None
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if mode is None else mode)
-        with open(fd, "w") as f:
-            if mode is not None:  # past the umask, and on a temp file an earlier write left
-                os.fchmod(fd, mode)
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
             f.write(text)
         tmp.replace(p)
     except BaseException:

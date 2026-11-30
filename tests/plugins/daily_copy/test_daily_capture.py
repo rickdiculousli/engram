@@ -55,38 +55,6 @@ def summaries(monkeypatch):
     return made
 
 
-def test_a_session_cleaned_up_is_fetched_from_the_daily_copy_once_a_run_to_file_renew_and_summarize_it(world, second_box,
-                                                                                                       summaries, monkeypatch):
-    run([], dry_run=True)
-    copy = second_box / world["path"].relative_to(world["path"].parents[1])
-    copy.parent.mkdir(parents=True)
-    copy.write_bytes(world["path"].read_bytes())
-    world["path"].unlink()
-    os.utime(copy, (copy.stat().st_mtime - 3 * 3600,) * 2)
-    monkeypatch.setitem(pack.load("medical").prompts, "renew", "{domain} {things} {exchanges}")  # renewal reads it too
-    calls = []
-    out = hourly.run(ask=fake([], calls), now=LATER)
-    assert out["error"] is None and out["sessions"] == 1 and len(calls) == 1 and len(summaries) == 1
-    assert fetched(world) == 1
-
-
-def test_a_session_cleaned_up_whose_summary_is_set_aside_is_not_fetched_again(world, second_box, monkeypatch):
-    run([], dry_run=True)
-    copy = second_box / world["path"].relative_to(world["path"].parents[1])
-    copy.parent.mkdir(parents=True)
-    copy.write_bytes(world["path"].read_bytes())
-    world["path"].unlink()
-
-    def unreadable(pl, vocab):
-        llm.record(None, model="m", ok=True, began=0, unknown=0.01)  # its read, paid for
-        raise llm.Unreadable("neither the reply nor its retry held JSON")
-    monkeypatch.setattr(summarize, "summarize_session", unreadable)
-    calls = []
-    for _ in range(2):
-        hourly.run(ask=fake([], calls), now=LATER)
-    assert "summary s1: Unreadable" in "\n".join(setup.status()) and fetched(world) == 1
-
-
 def test_a_session_cleaned_up_whose_copy_the_second_box_lacks_is_said_once_and_not_fetched_again(world, second_box,
                                                                                                   summaries, capsys):
     run([], dry_run=True)
@@ -141,73 +109,6 @@ def test_many_sessions_cleaned_up_whose_copies_the_second_box_lacks_are_one_clau
     world["path"].unlink()
     assert run([])["error"] == ("5 sessions gone from this box have no copy on the second box (s1, gone0, gone1, …); "
                                 "not read again")
-
-
-def test_many_sessions_cleaned_up_while_the_second_box_doesnt_answer_are_one_clause_of_the_runs_error(world, second_box,
-                                                                                                 monkeypatch):
-    from engram.sources import sessions
-    run([], dry_run=True)
-    with contextlib.closing(sessions._state()) as st, st:  # cleaned up after setup, never filed
-        st.executemany("INSERT INTO file (path, bytes, domain, gone) VALUES (?, 500, 'medical', ?)",
-                       [(str(world["path"].with_name(f"gone{i}.jsonl")), datetime.now().astimezone().isoformat()) for i in range(4)])
-    world["path"].unlink()
-    monkeypatch.setenv("SSH_DOWN", "1")
-    assert run([])["error"] == ("5 sessions gone from this box weren't read (s1, gone0, gone1, …): Unreachable: the second box "
-                                "(spare) didn't answer: ssh: connect to host spare: No route to host")
-    assert fetched(world) == 1
-
-
-def test_a_copy_the_second_box_holds_but_cant_read_is_read_again_the_next_run(world, second_box):
-    run([], dry_run=True)
-    copy = second_box / world["path"].relative_to(world["path"].parents[1])
-    copy.parent.mkdir(parents=True)
-    copy.write_bytes(world["path"].read_bytes())
-    world["path"].unlink()
-    copy.chmod(0)  # there, but `cat` can't read it
-    out = run([])
-    assert "s1: Unread: the second box (spare) couldn't read its copy of s1.jsonl" in out["error"] and out["sessions"] == 0
-    copy.chmod(0o644)
-    assert run([])["sessions"] == 1  # never remembered as missing
-
-
-def test_a_session_fetched_before_the_second_box_stopped_answering_is_still_summarized_that_run(world, second_box, summaries,
-                                                                                              monkeypatch):
-    other = world["path"].with_name("s2.jsonl")
-    other.write_bytes(world["path"].read_bytes())
-    run([], dry_run=True)
-    for p in (world["path"], other):
-        copy = second_box / p.relative_to(world["path"].parents[1])
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(p.read_bytes())
-        p.unlink()
-    ssh = world["tmp"] / "bin/ssh"  # s2's fetch finds the box down
-    ssh.write_text(ssh.read_text().replace('[ -n "$SSH_DOWN" ]', 'case "$1" in *s2.jsonl*) SSH_DOWN=1;; esac\n[ -n "$SSH_DOWN" ]'))
-    out = hourly.run(ask=fake([], []), now=LATER)
-    assert "s2: Unreachable" in out["error"] and [s.stem for s in summaries] == ["s1"]
-
-
-def test_a_run_holds_a_fetched_session_only_while_a_later_step_reads_it(world, second_box, monkeypatch):
-    run([], dry_run=True)
-    gone_before_setup(world, ["old0", "old1"])
-    for stem in ("s1", "old0", "old1"):  # the daily copy has them all
-        copy = second_box / world["path"].with_name(f"{stem}.jsonl").relative_to(world["path"].parents[1])
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(world["path"].read_bytes())
-    world["path"].unlink()
-    held = []
-    monkeypatch.setattr(summarize, "summarize_session", lambda pl, vocab: held.append(len(summarize._FETCHED.get())) or
-                        {"flagged": []})
-    assert hourly.run(ask=fake([], []), now=LATER)["sessions"] == 1
-    assert held == [0, 0, 0] and fetched(world) == 3  # s1 filed and summarized from one fetch; none kept past its summary
-
-
-def test_a_second_box_that_doesnt_answer_is_tried_once_a_run(world, second_box, monkeypatch):
-    run([], dry_run=True)
-    gone_before_setup(world, ["old0"])
-    world["path"].unlink()
-    monkeypatch.setenv("SSH_DOWN", "1")
-    out = hourly.run(ask=fake([], []), now=LATER)
-    assert "s1: Unreachable: the second box (spare) didn't answer" in out["error"] and fetched(world) == 1
 
 
 def test_a_session_cleaned_up_while_the_second_box_doesnt_answer_fails_each_run_until_it_does(world, second_box, monkeypatch):

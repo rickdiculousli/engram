@@ -134,7 +134,7 @@ def run(ask=None, dry_run: bool = False, summaries: bool = True, now: datetime |
                     c.execute("INSERT INTO run (at, ok, sessions, filed, dropped, error) VALUES (?, ?, ?, ?, ?, ?)",
                               (capture._now().isoformat(timespec="seconds"), 1, 0, 0, 0, None))
             return out
-        with llm.on(job="hourly") as at, summarize.once():  # its run id in the spend ledger, kept in its row
+        with llm.on(job="hourly") as at:  # its run id in the spend ledger, kept in its row
             _run(out, ask, dry_run, summaries, now)
         out["usd"] = llm.spent(job="hourly", run=at["run"])
         if not dry_run:  # its row's time is when it ended, which the stalled-job check reads
@@ -232,7 +232,7 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         _error(out, f"filing {d}: {why}")
         return
     idle, held = due(d, now, root), set()
-    aside, none, down = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()}), [], []
+    aside, none = parking.held(capture.FILING, {p.stem: str(n) for p, n in idle.items()}), []
     for p, size in idle.items():
         if p.stem in aside:
             continue
@@ -252,12 +252,6 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
             if not dry_run:
                 parking.no_copy(p.stem, f"NoCopy: {e}")
             none.append((p.stem, e))
-            continue
-        except summarize.Unreachable as e:
-            if isinstance(e, summarize.Unread):  # this copy alone, read again the next run
-                failed("", e, spent)
-            else:  # the box, asked once a run: the session is read the next run
-                down.append((p.stem, e))
             continue
         except FAILED as e:
             failed("", e, spent)
@@ -286,9 +280,6 @@ def _area(out: dict, d: str, root: Path, ask, dry_run: bool, now: datetime | Non
         said = f"{none[0][0][:8]}: NoCopy: {none[0][1]}" if len(none) == 1 else \
             f"{len(none)} sessions gone from this box have no copy on the second box ({_some(none)})"
         _error(out, said + ("" if dry_run else "; not read again"))
-    if down:
-        who = f"{down[0][0][:8]}" if len(down) == 1 else f"{len(down)} sessions gone from this box weren't read ({_some(down)})"
-        _error(out, f"{who}: Unreachable: {down[0][1]}")
     if dry_run:
         return
     out["filed"] += _step(out, f"app rows {d}", "app rows", lambda: capture.app_rows(d, root)) or 0  # before the linking job reads it

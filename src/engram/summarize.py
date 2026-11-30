@@ -4,8 +4,6 @@ code, stored as JSON per session and indexed as class summary.
 A turn is one exchange: the owner's words, any messages he sent while Claude worked, and Claude's replies, cited by the
 line of his turn in the session file.
 """
-import contextlib
-import contextvars
 import hashlib
 import json
 import re
@@ -715,27 +713,7 @@ class NoCopy(FileNotFoundError):
 
 
 class Unreachable(OSError):
-    """The second box didn't answer, so its copy of a session can't be read until it does."""
-
-
-class Unread(Unreachable):
-    """The second box answered and holds the copy, but couldn't read it: it's read again the next run."""
-
-
-_FETCHED = contextvars.ContextVar("engram_fetched", default=None)  # inside `once`: what the mirror gave, by path, and
-# under "down" why the second box didn't answer
-
-
-@contextlib.contextmanager
-def once():
-    """Inside, a session is fetched from the mirror at most once, and held until its summary's plan, the run's last
-    read of it, or the run's end: a run reads a due one to file, renew and summarize it. A second box that didn't
-    answer isn't asked again."""
-    token = _FETCHED.set({})
-    try:
-        yield
-    finally:
-        _FETCHED.reset(token)
+    """The second box didn't answer, or couldn't read its copy, so the session can't be read until it does."""
 
 
 def copies():
@@ -745,31 +723,17 @@ def copies():
     return plugin.first("copies")
 
 
-def load_session(path: Path, last: bool = False) -> sessions.Session | None:
+def load_session(path: Path) -> sessions.Session | None:
     """The session file, or the daily copy's mirror of one Claude Code has since cleaned up from this box, fetched from
     the second box; None when there's no second box. NoCopy when the box has none, Unreachable when it didn't answer
-    (Unread when it couldn't read its copy).
-    `last`: the run's last read of it (`once`)."""
+    or couldn't read its copy."""
     root = sessions.ROOT if sessions.ROOT in path.parents else path.parent.parent
     if path.exists():
         return sessions.parse(path, root)
     if not (fetch := copies()):
         return None
-    rel, run = path.relative_to(root), _FETCHED.get()
-    if run is not None and path in run:  # fetched already this run, the box answering or not since
-        got = run.pop(path) if last else run[path]
-    elif run is not None and "down" in run:
-        raise Unreachable(run["down"])
-    else:
-        try:
-            got = fetch(rel)
-        except Unreachable as e:
-            if run is not None and not isinstance(e, Unread):
-                run["down"] = str(e)
-            raise
-        if run is not None and not last:
-            run[path] = got
-    if got is None:
+    rel = path.relative_to(root)
+    if (got := fetch(rel)) is None:
         raise NoCopy(f"{path.name} is gone from this box, and the second box has no copy of it")
     with tempfile.TemporaryDirectory() as tmp:
         local = Path(tmp) / rel
@@ -820,7 +784,7 @@ def plan(path: Path, domain: str) -> dict | None:
     be read or a note of its chat on disk doesn't read, NoCopy when the second box has no copy of it; `empty` when it
     has no turn of the owner's."""
     try:
-        if (s := load_session(path, last=True)) is None:
+        if (s := load_session(path)) is None:
             return None
     except Unreachable:  # read the next run
         return None

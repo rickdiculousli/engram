@@ -9,7 +9,7 @@ from pathlib import Path
 from engram import config, plugin
 from engram.paths import data_path
 from engram.plugins.daily_copy import archive, daily
-from engram.summarize import Unread, Unreachable
+from engram.summarize import Unreachable
 
 DAILY_PROBLEM = "FAILED"
 
@@ -71,7 +71,7 @@ def _fetch(host: str, rel: Path) -> bytes | None:
     if r.returncode == 255:  # ssh's own failure
         raise Unreachable(f"the second box ({host}) didn't answer: {said}")
     if r.returncode not in (0, NONE):  # there, but `cat` failed: never remembered as missing
-        raise Unread(f"the second box ({host}) couldn't read its copy of {rel.name}: {said or f'exit {r.returncode}'}")
+        raise Unreachable(f"the second box ({host}) couldn't read its copy of {rel.name}: {said or f'exit {r.returncode}'}")
     return None if r.returncode else r.stdout
 
 

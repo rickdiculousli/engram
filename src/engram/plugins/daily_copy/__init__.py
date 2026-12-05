@@ -4,6 +4,7 @@ word on what fails, at session start and in health."""
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 from engram import config, plugin
@@ -79,19 +80,37 @@ def copies():
     return (lambda rel: _fetch(host, rel)) if (host := daily.box()) else None
 
 
-def _ssh(host: str, command: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", host, command], capture_output=True, text=True)
+def _ssh(host: str, command: str, text: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", host, command], input=text, capture_output=True, text=True)
+
+
+BOX_CONFIG = 'f="${XDG_CONFIG_HOME:-$HOME/.config}/engram/config.toml"'  # the box's own config, in its shell
+WRITE_CONFIG = f'{BOX_CONFIG}; cat > "$f.tmp" && mv "$f.tmp" "$f"'  # written whole from stdin
 
 
 def follow(tag: str) -> str:
-    """The second box moved to the tag the gated box runs, through its own `engram release <tag>` in its release clone.
-    If it can't be reached, this box's release stands and the same command here finishes the second's."""
+    """The second box moved to the tag the gated box runs, through its own `engram release <tag>` in its release clone,
+    once each pack commit both boxes' configs pin is set in the box's to this box's pin, the one the gate measured
+    (`release.repinned`). If it can't be reached, this box's release stands, the box's config as it was, and the same
+    command here finishes the second's."""
+    from engram import release
     if not (host := daily.box()):
         return tag
+    stays = f"engram release: {tag} runs here, but {host} stays on its last release; `engram release {tag}` finishes it"
+    was = _ssh(host, f'{BOX_CONFIG}; cat "$f"')
+    if was.returncode:
+        raise SystemExit(f"{stays}\n{(was.stderr or was.stdout).strip()}")
+    try:
+        new = release.repinned(was.stdout, release.pins())
+    except (ValueError, tomllib.TOMLDecodeError) as e:
+        raise SystemExit(f"{stays}; its config's pins can't be set: {e}") from None
+    if new != was.stdout and (r := _ssh(host, WRITE_CONFIG, new)).returncode:
+        raise SystemExit(f"{stays}; its pins weren't written\n{r.stderr.strip()}")
     r = _ssh(host, f"export PATH=$HOME/.local/bin:$PATH; cd {daily.REMOTE}release && engram release {tag}")
     if r.returncode:
-        raise SystemExit(f"engram release: {tag} runs here, but {host} stays on its last release; `engram release {tag}` "
-                         f"finishes it\n{(r.stderr or r.stdout).strip()}")
+        if new != was.stdout:  # its pins go back with its code
+            _ssh(host, WRITE_CONFIG, was.stdout)
+        raise SystemExit(f"{stays}\n{(r.stderr or r.stdout).strip()}")
     return tag
 
 

@@ -2,11 +2,14 @@
 the tag, moves the release clone the hourly job runs to it and logs the tag with the pins, then makes the gate's run
 the new baseline. `engram release <tag>` moves the clone to a tag already made: the second box's release, or a
 rollback. On the gated box, either ends with the plugins' steps after a release (`_moved`). Every step reads what's there first, so a rerun after a stop finishes the same release under the same tag."""
+import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from datetime import date, datetime
 from pathlib import Path
 
@@ -27,6 +30,27 @@ def pins() -> dict[str, str]:
     """The pack commit each domain's config pins."""
     from engram import pack
     return {n: d.pack for n, d in config_mod.load().items() if pack.SHA.match(d.pack)}
+
+
+def repinned(text: str, to: dict[str, str]) -> str:
+    """Another box's config text with each domain it pins a commit for that `to` also pins set to `to`'s pin, every
+    other byte as it was, comments included. ValueError when the text doesn't read back as just that change."""
+    from engram import pack
+    was = tomllib.loads(text)
+    want = {n: to[n] for n, d in was.get("domains", {}).items() if n in to and pack.SHA.match(str(d.get("pack", "")))}
+    out, table = [], ""
+    for line in text.splitlines(keepends=True):
+        if m := re.match(r"\s*\[([^\[\]]+)\]\s*(#.*)?$", line):
+            table = m[1].strip()
+        elif table.startswith("domains.") and (n := table[8:]) in want and (m := re.match(r"""(\s*pack\s*=\s*)(["'])[0-9a-f]{40}\2""", line)):
+            line = f"{m[1]}{m[2]}{want[n]}{m[2]}{line[m.end():]}"
+        out.append(line)
+    expect = copy.deepcopy(was)
+    for n, pin in want.items():
+        expect["domains"][n]["pack"] = pin
+    if tomllib.loads(new := "".join(out)) != expect:
+        raise ValueError(f"its pins of {', '.join(want)} aren't each a `pack = \"<commit>\"` line under [domains.<name>]")
+    return new
 
 
 def _git(repo: Path, *a: str) -> str:

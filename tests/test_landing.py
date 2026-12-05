@@ -554,7 +554,7 @@ def page_lines(targets):
 
 
 def test_a_landing_the_owners_rebase_rewrites_reads_as_reviewed_and_is_on_the_weeks_page_once(repo, monkeypatch):
-    monkeypatch.setattr(refine.sys, "platform", "linux")  # no opener: a page counts as seen once written
+    monkeypatch.setattr(refine, "opens", lambda path, opener=None: True)  # each page opens, and counts as seen
     head, reviewed = ahead_and_landed(repo)
     assert Path(refine.page({"notes": repo})).read_text().count("the line the owner reads") == 1
     git(repo, "branch", "drafts")  # the owner's next branch, holding the landing as it was
@@ -575,7 +575,7 @@ def test_a_landing_the_owners_rebase_rewrites_reads_as_reviewed_and_is_on_the_we
 
 
 def test_a_landing_and_its_revert_both_rewritten_by_the_owners_rebase_stay_off_the_page(repo, monkeypatch):
-    monkeypatch.setattr(refine.sys, "platform", "linux")
+    monkeypatch.setattr(refine, "opens", lambda path, opener=None: True)
     ahead_and_landed(repo)  # in the checkout, beside the owner's unpushed commit
     git(repo, "revert", "--no-edit", "main")  # the owner undoes it in the same week
     push_theirs(repo.parent / "origin.git")
@@ -584,7 +584,7 @@ def test_a_landing_and_its_revert_both_rewritten_by_the_owners_rebase_stay_off_t
 
 
 def test_the_same_change_in_two_repos_is_on_the_page_for_each_and_unreviewed_in_the_one_it_skipped(repo, env, monkeypatch):
-    monkeypatch.setattr(refine.sys, "platform", "linux")
+    monkeypatch.setattr(refine, "opens", lambda path, opener=None: True)
     assert landing.review(w := change(repo), runner=reviewer(PASS)[0])[0] and "landed" in landing.land(w)
     other = env["tmp"] / "books"  # another repo, with its own history
     make_repo(other, {".engram/README.md": "## Jobs\n", "a.txt": "one\n", "shelf.txt": "s\n"})

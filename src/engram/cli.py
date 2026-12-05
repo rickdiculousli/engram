@@ -664,7 +664,7 @@ def _vault_map(a):
 
 def cmd_refine(a):
     from engram import refine
-    if a.action in ("surface", "conversations", "base", "review", "land") and not a.repo:
+    if a.action in ("surface", "conversations", "base", "review", "land", "shown") and not a.repo:
         sys.exit(f"engram refine {a.action}: name the repo")
     if a.action in ("run", "install") and a.repo:
         sys.exit(f"engram refine {a.action}: takes no repo; run one with `engram refine run --repo NAME`")
@@ -692,6 +692,10 @@ def cmd_refine(a):
         passed, told = landing.review(Path(a.repo).expanduser().resolve(), Path(a.spec).expanduser().resolve() if a.spec else None)
         print(told)
         sys.exit(0 if passed else 1)
+    elif a.action == "waiting":
+        print(json.dumps(refine.waiting()))
+    elif a.action == "shown":
+        print("marked shown here" if refine.shown(a.repo) else "a later page waits here in its place")
     elif a.action in ("base", "land"):
         from engram import landing
         at = _folder(a.repo).resolve()
@@ -1027,10 +1031,11 @@ def parser() -> argparse.ArgumentParser:
                        "start), install (its timed job), "
                        "conversations (a repo's week of the owner's messages, for the pass), base (the ref its worktree "
                        "branches from), review and land (a fresh reviewer's verdict on a pass's worktree, and landing what it "
-                       "passed)")
-    s.add_argument("action", choices=["run", "surface", "install", "conversations", "base", "review", "land"])
+                       "passed), waiting and shown (the page this box couldn't open, for a Mac's daily copy to show)")
+    s.add_argument("action", choices=["run", "surface", "install", "conversations", "base", "review", "land", "waiting",
+                                      "shown"])
     s.add_argument("repo", nargs="?", help="surface, base: the repo's folder; conversations: its folder or its name; review, "
-                   "land: the pass's worktree")
+                   "land: the pass's worktree; shown: the waiting page's key")
     s.add_argument("--spec", help="review: the approved spec this builds")
     s.add_argument("--repo", dest="only", metavar="NAME", help="run: only this repo (its name in the config or its folder), even if it passed this week")
     s.add_argument("--dry-run", metavar="DIR", help="run: each pass lands nothing and writes its plan to DIR/<repo>.md")

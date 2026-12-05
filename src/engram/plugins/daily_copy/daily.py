@@ -54,8 +54,31 @@ def steps() -> list[tuple[str, list[str]]]:
     if (own := refine.own()) and (own / "local").is_dir():
         out.append(("copy instance notes", [*copy, f"{own / 'local'}/", f"{host}:{REMOTE}local-copy/"]))
     out += [("archive on the box", [*SSH, host, f"{ON_BOX} archive ingest --backup"]),
-            ("pull backups", [*copy, f"{host}:{REMOTE}backups/", f"{data_path('backups')}/"])]
+            ("pull backups", [*copy, f"{host}:{REMOTE}backups/", f"{data_path('backups')}/"]),
+            ("show the box's weekly page", [*setup.engram_cmd(), "daily", "page"])]
     return out
+
+
+def show_page() -> bool:
+    """`engram daily page`: the box's weekly page that waits there (a box with no browser keeps it), brought here into
+    `refine/pages/<box>/`, opened as this box opens its own, and marked shown on the box. False when the box doesn't
+    answer or the page doesn't open, so it waits for the next run."""
+    r = subprocess.run([*SSH, box(), f"{ON_BOX} refine waiting"], capture_output=True, text=True, timeout=WORD)
+    if r.returncode:
+        print(f"the box's page: no answer: exit {r.returncode} {r.stderr.strip()[-300:]}", flush=True)
+        return False
+    if not (w := _word(r.stdout)):
+        print("no page waits on the box", flush=True)
+        return True
+    at = data_path("refine") / "pages" / box() / f"{w['week']}.html"
+    at.parent.mkdir(parents=True, exist_ok=True)
+    at.write_text(w["text"])
+    if not refine.opens(at):
+        print(f"the box's page didn't open; it's at {at}", flush=True)
+        return False
+    r = subprocess.run([*SSH, box(), f"{ON_BOX} refine shown {w['key']}"], capture_output=True, text=True, timeout=WORD)
+    print(f"opened {at}; " + (r.stdout.strip() or f"not marked shown there: {r.stderr.strip()[-300:]}"), flush=True)
+    return r.returncode == 0
 
 
 def run() -> dict:

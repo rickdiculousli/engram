@@ -318,16 +318,23 @@ def test_the_portrait_of_proposed_jobs_is_on_every_page_until_the_owner_confirms
     assert refine.page({"med": med}, run) == "" and len(calls) == 2
 
 
-def test_a_box_with_no_opener_counts_its_page_seen_and_health_never_says_it_couldnt_open(served, monkeypatch):
+def test_a_box_with_no_opener_keeps_its_page_waiting_until_a_macs_daily_copy_marks_it_shown(served, monkeypatch):
     monkeypatch.setattr(refine.sys, "platform", "linux")
     med = served["med"]
     git(med, "commit", "-q", "--allow-empty", "-m", "Fold\n\nRefinement: two docs are one")
     run, calls = opener()
     path = refine.page({"med": med}, run)
     assert "two docs are one" in Path(path).read_text() and calls == []
+    assert f"the weekly page waits for a Mac's daily copy to show it; it's at {path}" in refine.status()
+    first = refine.waiting()
+    assert first["week"] == refine.week() and first["text"] == Path(path).read_text()
+    git(med, "commit", "-q", "--allow-empty", "-m", "Trim\n\nRefinement: the log is shorter")  # a catch-up rewrites it
+    assert refine.page({"med": med}, run) == path and refine.waiting()["key"] != first["key"]
+    assert not refine.shown(first["key"]) and refine.waiting()  # the page the Mac opened is no longer the one waiting
+    assert refine.shown(refine.waiting()["key"]) and refine.waiting() is None
     assert not any("page" in line for line in refine.status())
     monkeypatch.setattr(refine, "week", lambda now=None: "2099-01-03")
-    assert refine.page({"med": med}, run) == ""  # shown by its own rule: the next week doesn't repeat it
+    assert refine.page({"med": med}, run) == ""  # shown: the next week doesn't repeat it
 
 
 def test_a_page_a_mac_couldnt_open_is_told_in_health_and_opened_on_the_next_run(served, monkeypatch):

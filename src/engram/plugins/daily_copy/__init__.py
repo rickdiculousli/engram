@@ -38,6 +38,8 @@ def cmd_daily(a):
         print(daily.install())
     elif a.action == "word":
         print(json.dumps(daily.answer(sys.stdin.read())))
+    elif a.action == "page":
+        sys.exit(0 if daily.show_page() else 1)
     elif not daily.run()["ok"]:
         sys.exit(1)
 
@@ -52,8 +54,9 @@ def commands(sub) -> dict[str, str]:
     s.set_defaults(fn=cmd_archive)
 
     s = sub.add_parser("daily", help="copy what can't be fetched again to the second box (`[daily]` in engram's config); "
-                                     "word, on the second box: keep the other box's word on its jobs, from stdin, and print this one's")
-    s.add_argument("action", choices=["run", "install", "word"])
+                                     "word, on the second box: keep the other box's word on its jobs, from stdin, and print this one's; "
+                                     "page: show the second box's weekly page that waits there")
+    s.add_argument("action", choices=["run", "install", "word", "page"])
     s.set_defaults(fn=cmd_daily, unchecked=("word",))  # its word says the config is broken
     return {"daily": "set up and run", "archive": "set up and run"}
 

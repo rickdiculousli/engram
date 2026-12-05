@@ -118,8 +118,9 @@ def _held() -> bool:
 
 def status() -> list[str]:
     """This week's pass on each repo, for `engram health`: where a failure is told, never at session start. Then a page
-    for the owner that couldn't be opened here, and where it is."""
-    held = [f"the weekly page couldn't be opened on this box; it's at {p}"] if (p := _page_state().get("unseen")) else []
+    for the owner not yet shown, and where it is."""
+    held = [(f"the weekly page couldn't be opened on this box; it's at {p}" if sys.platform == "darwin" else
+             f"the weekly page waits for a Mac's daily copy to show it; it's at {p}")] if (p := _page_state().get("unseen")) else []
     try:
         rows = [r for r in ledger() if r["week"] == week() and not r["dry_run"]]
     except ValueError as e:
@@ -677,20 +678,66 @@ def _spec_item(spec: Path) -> str:
 
 def _page_state() -> dict:
     """What the pages have shown: each landed change by the week whose page showed it, the last page seen, and one
-    written that couldn't be opened; {} before the first page, or when half written."""
+    written that hasn't been shown (`unseen`, its path, and `waiting`, its key, week and changes); {} before the first
+    page, or when half written."""
     try:
         return json.loads((_dir() / "page.json").read_text())
     except (OSError, ValueError):
         return {}
 
 
+@contextlib.contextmanager
+def _page_lock():
+    """Held while page.json is read and written: the other box's daily copy marks a page shown while a run may write one."""
+    with open(_dir() / "page.lock", "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def _keep_page(st: dict):
+    tmp = _dir() / "page.json.tmp"  # written whole
+    tmp.write_text(json.dumps(st))
+    tmp.replace(_dir() / "page.json")
+
+
+def opens(path: Path, opener=subprocess.run) -> bool:
+    """Whether a page opened in the browser: only a Mac opens one (`open`)."""
+    return sys.platform == "darwin" and opener(["open", str(path)]).returncode == 0
+
+
+def waiting() -> dict | None:
+    """The page written here that hasn't been shown, with its key, week and text, for the daily copy of a box that can
+    open it; None when none waits."""
+    st = _page_state()
+    if not (w := st.get("waiting")) or not Path(st.get("unseen", "")).is_file():
+        return None
+    return {"key": w["key"], "week": w["week"], "text": Path(st["unseen"]).read_text()}
+
+
+def shown(key: str) -> bool:
+    """The waiting page counted seen, its changes shown, as when it opens here; False when the page waiting isn't the
+    one with that key (a later run rewrote it, and it waits in its turn)."""
+    with _page_lock():
+        st = _page_state()
+        if (w := st.get("waiting") or {}).get("key") != key:
+            return False
+        _keep_page({k: v for k, v in st.items() if k not in ("unseen", "waiting")}
+                   | {"seen": key, "shown": st.get("shown", {}) | {sha: w["week"] for sha in w["new"]}})
+    return True
+
+
 def page(targets: dict[str, Path], opener=subprocess.run) -> str:
     """The week's one page for the owner across the repos, from a template with no model call, when something there
     needs them or changes what they see: their jobs while still proposed, each spec waiting on them, and each change
     landed since the last page (a first page, only this week's). A later run that week rewrites it, the week's changes
-    kept. It opens in the browser on a Mac, and its changes count as shown once it opens; a box with no opener counts
-    them shown once it's written, so its health never waits on a page no one there can open. Returns the page's path,
-    or "" when there's nothing new to show."""
+    kept. It opens in the browser on a Mac, and its changes count as shown once it opens; one that doesn't waits, for
+    the next run here, or, on a box with no browser, for the daily copy of a Mac that names this box, which shows it
+    and marks it shown here (`waiting`, `shown`). Returns the page's path, or "" when there's nothing new to show."""
+    with _page_lock():
+        return _page(targets, opener)
+
+
+def _page(targets: dict[str, Path], opener) -> str:
     st, wk = _page_state(), week()
     shown, parts, new = dict(st.get("shown", {})), [], []
     for name, repo in targets.items():
@@ -719,13 +766,11 @@ def page(targets: dict[str, Path], opener=subprocess.run) -> str:
             out = _dir() / "pages" / f"{wk}.html"
             out.parent.mkdir(exist_ok=True)
             out.write_text(text)
-            if sys.platform != "darwin" or opener(["open", str(out)]).returncode == 0:
+            if opens(out, opener):
                 st |= {"seen": key, "shown": shown | {sha: wk for sha in new}}
             else:  # its changes wait, and `engram health` says where it is
-                st["unseen"] = str(out)
-    tmp = _dir() / "page.json.tmp"  # written whole
-    tmp.write_text(json.dumps(st))
-    tmp.replace(_dir() / "page.json")
+                st |= {"unseen": str(out), "waiting": {"key": key, "week": wk, "new": new}}
+    _keep_page(st)
     return str(out)
 
 

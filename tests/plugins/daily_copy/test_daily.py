@@ -108,3 +108,23 @@ def test_the_box_keeps_the_other_boxs_word_and_gives_its_own_back(env, monkeypat
     assert daily.heard() == [f"on the-mac, as it said on {at:%Y-%m-%d %H:%M}: the hourly job hasn't run since 2026-11-27 22:00"]
     daily.answer(json.dumps(said | {"bad": []}))
     assert daily.heard() == [] and daily.heard_status() == f"on the-mac, as it said on {at:%Y-%m-%d %H:%M}: all well"
+
+
+@pytest.mark.fast
+def test_the_boxs_waiting_weekly_page_is_opened_here_then_marked_shown_there(env, monkeypatch):
+    from engram import refine
+    (env["tmp"] / "config.toml").write_text('[daily]\nbox = "spare"\n')
+    page, sent, opened = {"key": "k1", "week": "2026-11-28", "text": "<p>the week</p>"}, [], []
+
+    def box(cmd, **kw):
+        sent.append(cmd[-1])
+        out = json.dumps(page) if cmd[-1].endswith("refine waiting") else "marked shown here"
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    monkeypatch.setattr(daily.subprocess, "run", box)
+    monkeypatch.setattr(refine, "opens", lambda p: opened.append(p) or len(opened) > 1)
+    assert dict(daily.steps())["show the box's weekly page"][-2:] == ["daily", "page"]
+    assert not daily.show_page() and not any("refine shown" in c for c in sent)  # it didn't open: it waits there
+    assert daily.show_page() and sent[-1].endswith("; engram refine shown k1")
+    assert opened[-1] == env["data"] / "refine/pages/spare/2026-11-28.html" and opened[-1].read_text() == "<p>the week</p>"
+    page = None
+    assert daily.show_page() and len(opened) == 2  # none waits

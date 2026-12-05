@@ -2,6 +2,7 @@
 notes pack and a release clone. The frozen gate is faked by what its run writes; its compare is the real one."""
 import importlib.util
 import json
+import shutil
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -46,13 +47,13 @@ def box(env, tmp_path, monkeypatch):
     cfg = env["tmp"] / "config.toml"
     cfg.write_text(cfg.read_text() + f'[review]\nrelease = "{rel}"\ngate = "notes"\ngate_base = "{base}"\n')
     measured = {"index": {"rows": 3}}
-    ran = []
+    ran, held = [], {"in": repo}  # the repo the pin is read from
 
     def fake_gate(where, *args):
         ran.append(args[0])
         if args[0] == "run":
-            assert args[2] == "--pack" and args[3] == f"{repo}@{sha}"  # the box's pinned pack
-            Path(args[1]).write_text(json.dumps({"pack_tree": pack.tree(repo, sha), **measured, "meta": {"at": "now"}}))
+            assert args[2] == "--pack" and args[3] == f"{held['in']}@{sha}"  # the box's pinned pack
+            Path(args[1]).write_text(json.dumps({"pack_tree": pack.tree(held["in"], sha), **measured, "meta": {"at": "now"}}))
             return subprocess.CompletedProcess(args, 0, "", "")
         diff = bench.compare(*(json.loads(Path(p).read_text()) for p in args[1:]))
         return subprocess.CompletedProcess(args, 1 if diff else 0, "same\n" if not diff else "\n".join(diff) + "\n", "")
@@ -69,7 +70,7 @@ def box(env, tmp_path, monkeypatch):
     monkeypatch.setattr(release, "_repair_jobs", lambda: repaired.append(git(rel, "rev-parse", "HEAD").strip())
                         or subprocess.CompletedProcess([], 0, "", ""))
     return {"code": code, "origin": origin, "rel": rel, "base": base, "cfg": cfg, "measured": measured, "ran": ran,
-            "tested": tested, "repo": repo, "pin": sha, "repaired": repaired}
+            "tested": tested, "repo": repo, "pin": sha, "repaired": repaired, "held": held}
 
 
 def land(code: Path, text: str) -> str:
@@ -130,6 +131,17 @@ def test_a_passing_release_leaves_what_the_manual_steps_did(env, box):
     assert box["repaired"] == [sha]  # the box's jobs, by the code it moved to
     sha2 = land(box["code"], "three\n")
     assert release.release(box["code"]) == TODAY + "b" and remote_tags(box)[TODAY + "b"] == sha2  # a letter after the first
+
+
+def test_a_record_on_the_other_box_is_gated_and_released_from_the_clone_its_pack_is_read_from(env, box):
+    mirror = env["tmp"] / "notes-mirror.git"
+    git(env["tmp"], "clone", "-q", "--mirror", str(box["repo"]), str(mirror))
+    box["cfg"].write_text(box["cfg"].read_text().replace(f'repo = "{box["repo"]}"', f'pack_repo = "{mirror}"'))
+    shutil.rmtree(box["repo"])  # no checkout of the record here
+    box["held"]["in"] = mirror
+    sha = land(box["code"], "two\n")
+    assert release.release(box["code"]) == TODAY and at(box["rel"]) == sha
+    assert bench.check_pin(json.loads(box["base"].read_text())) is None  # the gate's check of the pin reads it there too
 
 
 def test_main_not_yet_pushed_isnt_released(env, box):

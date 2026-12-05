@@ -62,6 +62,20 @@ def test_a_folder_configured_only_for_search_is_never_served(served):
     assert not any("notes" in line for line in refine.status())
 
 
+def test_a_box_that_lists_what_it_serves_passes_and_sweeps_only_those(served):
+    _sweeps_med(served)
+    cfg = served["tmp"] / "config.toml"
+    cfg.write_text(cfg.read_text().replace("pass_cap = 30\n", 'pass_cap = 30\nserves = ["books"]\n'))
+    assert list(refine.repos()) == ["books"]  # engram's own left out, though its repo holds the pass's instructions
+    assert refine.run(dry_run=served["tmp"] / "plans", show=True) == ["books: paused in its rules; skipped"]  # no sweep of med
+    assert [line.split(":")[0] for line in refine.status()] == ["weekly pass on books"]
+    with pytest.raises(SystemExit, match="med is none of books"):
+        refine.start("med")
+    cfg.write_text(cfg.read_text().replace('serves = ["books"]', 'serves = ["engram", "med"]'))
+    assert refine.run(dry_run=served["tmp"] / "plans", show=True)[0] == "med: would sweep the evidence, up to $10.00"
+    assert list(refine.repos()) == ["engram", "med"]
+
+
 def test_a_run_keeps_the_ledger_under_the_weekly_cap_and_skips_a_repo_passed_this_week(served):
     costs = iter([25.0, 20.0])
 
@@ -135,6 +149,11 @@ def test_engrams_hooks_read_the_boxs_own_config_under_a_pass_fence(served):
     over.write_text('[domains.packed]\nrepo = ""\n[domains.notes]\nrepo = ""\n')  # as a pass on engram's own repo sets it
     r = _hook("packs.py", tmp, box, over, tmp / "hook-data")
     assert r.returncode == 1 and f"packed's pack tests fail at {pin[:12]}" in r.stderr  # found and run, not "has no repo"
+    (box / "engram/config.toml").write_text(f'[domains.packed]\npack_repo = "{pack}"\npack = "{pin}"\n')  # lives elsewhere
+    r = _hook("packs.py", tmp, box, over, tmp / "hook-data-2")
+    assert r.returncode == 1 and f"packed's pack tests fail at {pin[:12]}" in r.stderr
+    (box / "engram/config.toml").write_text(f'[domains.packed]\nrepo = "{pack}"\npack = "{pin}"\n'
+                                            '[domains.notes]\nrepo = "~/notes-kept-elsewhere"\n')
     tree = make_repo(tmp / "tree", {"docs/a.md": "kept in ~/notes-kept-elsewhere\n"})
     r = _hook("instance.py", tree, box, over, tmp / "hook-data")
     assert r.returncode == 1 and "docs/a.md:1:" in r.stderr

@@ -66,7 +66,7 @@ def advance(tag: str, source: Path, gated: dict | None = None) -> str:
     from engram import pack
     dom, _ = gate()
     if gated is not None and dom in pins():
-        have = pack.tree(config_mod.load()[dom].repo, pins()[dom])
+        have = pack.tree(pack.git(config_mod.load()[dom]), pins()[dom])
         if have != gated.get("pack_tree"):
             raise SystemExit(f"engram: {dom}'s pin {pins()[dom][:12]} isn't the pack the gate measured; the release stays")
     if source.resolve() != clone().resolve():
@@ -115,11 +115,12 @@ def release(source: Path) -> str:
     """The gated release of `main`'s head in `source`, once it's pushed: every test must pass on it and the frozen gate run
     on it with the box's pinned pack must say "same" against the baseline, or nothing moves; then the tag, pushed, the
     clone moved and logged, and the run made the baseline."""
+    from engram import pack
     dom, base = gate()
     if not dom:
         raise SystemExit("engram release: this box has no frozen gate ([review] gate); name the tag the gated box released")
     d = config_mod.load().get(dom)
-    if not d or not d.repo or not pins().get(dom):
+    if not d or not pack.git(d) or not pins().get(dom):
         raise SystemExit(f"engram release: the config pins no {dom} pack commit for the gate to run with")
     _git(source, "fetch", "-q", "origin")
     sha = _git(source, "rev-parse", "main^{commit}")
@@ -137,7 +138,7 @@ def release(source: Path) -> str:
                 said = "\n".join((r.stdout + r.stderr).strip().splitlines()[-20:])
                 raise SystemExit(f"engram release: the tests fail on {sha[:12]}; nothing moved\n{said}".rstrip())
             print(f"engram release: the frozen gate on {sha[:12]} with {dom}'s pack {pins()[dom][:12]}", flush=True)
-            r = _gate(code, "run", str(out), "--pack", f"{d.repo}@{pins()[dom]}")
+            r = _gate(code, "run", str(out), "--pack", f"{pack.git(d)}@{pins()[dom]}")
             if r.returncode or not out.exists():
                 raise SystemExit(f"engram release: the gate didn't finish; nothing moved\n{r.stdout}{r.stderr}".rstrip())
             r = _gate(code, "compare", str(base), str(out))

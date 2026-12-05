@@ -34,12 +34,14 @@ read: never a feature left off without a word.
 | `[domains.<name>] exclude` | paths kept out of its index, beside the record's own `[index] exclude` |
 | `[domains.<name>] sessions_from` | parts of other folders' names its sessions start in |
 | `[domains.<name>] pack` | its pack: a commit of the repo's `.engram/`, or a directory. None: searched, never filed for |
+| `[domains.<name>] pack_repo` | a git repo its pack commits are read from in place of `repo` (a `--mirror` clone serves). A record that lives on another box keeps `pack`, `pack_repo`, `exclude` and `remotes` here and no `repo`: no job serves it here, and the frozen gate and the release still read its pack ([operations](operations.md#a-record-on-the-other-box)). Needs `pack` |
 | `[domains.<name>] summaries` | the hourly job keeps its session summaries current, though engram doesn't file for it |
 | `[domains.<name>] show_in` | a vault's folder for its session pages (the vault pages plugin); needs `summaries = true` |
 | `[archive] mirror` | the folder of session files `engram archive` takes in (the daily copy plugin) |
 | `[daily] box` | the ssh host the daily copy goes to (the daily copy plugin), which keeps the mirror and the archive |
 | `[daily] copy` | pairs of a local folder and where under that box's data folder it lands; needs `box` |
-| `[refine] repo` | engram's own checkout, the first repo the weekly pass serves |
+| `[refine] repo` | engram's own checkout: where the pass's instructions are, and the first repo it serves |
+| `[refine] serves` | the repos this box's weekly passes and evidence sweeps serve, by name: `engram` for engram's own, else a domain's. Every one when unset |
 | `[refine] weekly_cap` | dollars a week for every pass and sweep together (100) |
 | `[refine] pass_cap` | dollars one repo's pass may spend (40) |
 | `[refine] hours` | how long one pass may run (4) |

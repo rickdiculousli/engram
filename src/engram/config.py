@@ -49,6 +49,7 @@ class Domain:  # [domains.<name>]
     exclude: tuple[str, ...] = ()
     sessions_from: tuple[str, ...] = ()
     pack: str = ""
+    pack_repo: Path | None = None  # a git repo holding its pack commits, read for the pack in place of `repo`
     summaries: bool = False
     show_in: str = ""
 
@@ -72,6 +73,7 @@ class Pass:  # [refine], the weekly pass
     hours: float = 4.0
     model: str = "opus"
     permission_mode: str = "auto"
+    serves: tuple[str, ...] | None = None  # the repos this box's passes and sweeps serve, by name; every one when unset
 
 
 @table
@@ -121,6 +123,9 @@ def _check_config(c: Config) -> list[str]:
         out.append("[daily] copy needs box, the host it copies to")
     out += [f"[domains.{n}] show_in needs summaries = true: a vault's pages are its session summaries"
             for n, d in c.domains.items() if d.show_in and not d.summaries]
+    out += [f"[domains.{n}] pack_repo needs pack, a commit it holds" for n, d in c.domains.items() if d.pack_repo and not d.pack]
+    out += [f"[refine] serves names {n}, neither engram nor a domain here" for n in c.refine.serves or ()
+            if n != "engram" and n not in c.domains]
     return out
 
 

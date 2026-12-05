@@ -66,7 +66,9 @@ def report() -> list[Line]:
         if d in broken:
             continue
         if why := pack.problem(d):
-            say(f"{d}: its pack didn't load, so nothing is filed for it: {why}", True)
+            say(f"{d}: its pack didn't load" + (", so nothing is filed for it" if dom.repo else "") + f": {why}", True)
+        elif not dom.repo and dom.pack_repo:  # no job serves it here: its pack is only gated and released
+            say(f"{d}: its record is on another box; its pack is read from {dom.pack_repo}")
         elif (check := pack.load(d).health) and (why := check(dom.repo)):
             say(f"{d}: {why}", True)
     for d, dom in domains.items():

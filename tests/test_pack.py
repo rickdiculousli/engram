@@ -21,6 +21,33 @@ def notes_repo(path, name="notes"):
     return repo, git(repo, "rev-parse", "HEAD").strip()
 
 
+def test_a_record_on_another_box_loads_its_pack_from_a_mirror_and_health_says_where_without_a_problem(env):
+    from engram import health as health_mod
+    repo, sha = notes_repo(env["tmp"] / "faraway", "faraway")  # its own name: packs load once per process
+    mirror = env["tmp"] / "faraway.git"
+    git(env["tmp"], "clone", "-q", "--mirror", str(repo), str(mirror))
+    cfg = env["tmp"] / "config.toml"
+    cfg.write_text(f'[domains.faraway]\npack = "{sha}"\npack_repo = "{mirror}"\nexclude = ["drafts"]\n')
+    env["data"].mkdir(parents=True)
+    (env["data"] / "faraway.lock").write_text("")  # its data from when the record lived here
+    assert pack.load("faraway").prompts["file"] and pack.where("faraway") == env["data"] / "packs/faraway" / sha
+    lines = health_mod.report()
+    assert (f"faraway: its record is on another box; its pack is read from {mirror}", False) in lines
+    assert not [t for t, problem in lines if problem and "faraway" in t]  # no missing repo, no leftover index
+
+
+@pytest.mark.fast
+def test_a_pack_repo_needs_a_pack_and_refine_serves_only_names_it_knows(env):
+    from engram import config
+    cfg = env["tmp"] / "config.toml"
+    cfg.write_text('[domains.notes]\npack_repo = "/x"\n')
+    with pytest.raises(config.ConfigError, match=r"\[domains.notes\] pack_repo needs pack"):
+        config.get()
+    cfg.write_text('[domains.notes]\nrepo = "/x"\n[refine]\nserves = ["engram", "notes", "garden"]\n')
+    with pytest.raises(config.ConfigError, match="serves names garden, neither engram nor a domain here"):
+        config.get()
+
+
 @pytest.mark.fast
 def test_a_pinned_commit_loads_read_only_and_the_working_tree_never_runs(env):
     repo, sha = notes_repo(env["tmp"] / "notes")

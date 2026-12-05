@@ -58,11 +58,16 @@ def own() -> Path | None:
     return config.get().refine.repo
 
 
+def serves(name: str) -> bool:
+    """Whether this box's passes and sweeps serve the repo: every one, unless `[refine] serves` lists them."""
+    return (listed := config.get().refine.serves) is None or name in listed
+
+
 def repos() -> dict[str, Path]:
     """The repos the pass serves, by name: engram's own, then each configured domain's that has the one page the pass
-    answers to; a folder configured only for search has none, and gets no specs."""
-    return ({"engram": own()} if own() else {}) | {n: d.repo for n, d in config.load().items()
-                                                   if d.repo and (d.repo / PAGE).exists()}
+    answers to; a folder configured only for search has none, and gets no specs. `[refine] serves` narrows them."""
+    return {n: r for n, r in (({"engram": own()} if own() else {}) | {
+        n: d.repo for n, d in config.load().items() if d.repo and (d.repo / PAGE).exists()}).items() if serves(n)}
 
 
 def paused(repo: Path) -> bool:
@@ -349,7 +354,7 @@ def _sweeps(rows: list[dict], wk: str, s: config.Pass, only: str | None, dry: bo
     from engram import relink
     out = []
     for name, d in config.load().items():
-        if not d.repo or (only and name != only) or not pack.load(name).prompts.get("sweep"):
+        if not d.repo or not serves(name) or (only and name != only) or not pack.load(name).prompts.get("sweep"):
             continue
         if paused(d.repo):
             out.append(f"{name}: evidence sweep paused with the repo; skipped")

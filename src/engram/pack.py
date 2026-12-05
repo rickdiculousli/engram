@@ -261,6 +261,12 @@ def extract(name: str, repo: Path, commit: str) -> Path:
     return dest
 
 
+def git(d: config.Domain) -> Path | None:
+    """The git repo a domain's pack commits are read from: its `pack_repo` (a clone of a record that lives on another
+    box), else its record."""
+    return d.pack_repo or d.repo
+
+
 def where(domain: str) -> Path | None:
     """The directory the domain's pack loads from: a pinned commit extracted, or the directory named."""
     d = config.load().get(domain)
@@ -268,9 +274,9 @@ def where(domain: str) -> Path | None:
     if not pin:
         return None
     if SHA.match(pin):
-        if not d.repo:
-            raise ImportError(f"{domain} pins a pack but has no repo")
-        return extract(domain, d.repo, pin)
+        if not git(d):
+            raise ImportError(f"{domain} pins a pack but has no repo or pack_repo")
+        return extract(domain, git(d), pin)
     return Path(pin).expanduser()
 
 

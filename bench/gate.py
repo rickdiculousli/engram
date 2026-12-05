@@ -245,6 +245,8 @@ def freeze(pack: str):
     from engram.paths import index_path
     if (_gate() / "manifest.json").exists():
         sys.exit(f"{_gate()} is already frozen")
+    if not config.load()[_area()].repo:
+        sys.exit(f"{_area()} has no repo here: freezing reads the live record and its data on this box")
     if subprocess.run(["pgrep", "-f", "capture run"], capture_output=True).stdout.strip():
         sys.exit("the hourly job is running; freeze when it's done")
     _gate().mkdir(parents=True, exist_ok=True)
@@ -561,11 +563,11 @@ def check_pin(result: dict) -> str | None:
     """Why the box's pin for the area isn't the pack this run measured, or None: its pack's tree must be the gated one."""
     from engram import config, pack
     d = config.load().get(_area())
-    if not d or not d.repo or not pack.SHA.match(d.pack):
+    if not d or not pack.git(d) or not pack.SHA.match(d.pack):
         return f"the box's config pins no {_area() or 'gated'} pack commit"
     if not result.get("pack_tree"):
         return "this run measured no pinned pack (run it with --pack <repo>@<commit>)"
-    have = pack.tree(d.repo, d.pack)
+    have = pack.tree(pack.git(d), d.pack)
     return None if have == result["pack_tree"] else f"the pin's pack tree {have[:12]} isn't the gated {result['pack_tree'][:12]}"
 
 

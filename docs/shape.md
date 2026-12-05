@@ -93,7 +93,7 @@ A kind of knowledge takes its pattern from who writes it. Decide it per kind: an
 
 ## What a repo keeps in `.engram/`
 
-Everything engram and its weekly pass keep in a repo, and nothing else, except the session-start hook and permission `engram setup` adds to the repo's Claude settings; the index never reads it.
+Everything engram and its weekly pass keep in a repo, and nothing else, except the session-start hook, permission and Bash window `engram setup` adds to the repo's Claude settings; the index never reads it.
 
 | File | Holds | Written by | Read by |
 |---|---|---|---|

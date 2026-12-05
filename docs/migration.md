@@ -29,7 +29,7 @@ Two rules hold in every phase:
 
 ## When the command line changes
 
-A record repo's instruction files (`AGENTS.md`, `CLAUDE.md`, its skills) quote engram commands, and a spelling engram no longer takes fails the advisor mid-session. When engram's command line changes, each repo's instruction files are read for the commands it refuses (`engram.cli.refused`), in a scratch clone, and each is rewritten to the new spelling, in one commit; the owner sees the diff before it lands, as any instruction rewrite. `refused` reads a command quoted in backticks; the repo is also searched for each old option by name (`git grep -n -e <the option>`), which finds it quoted on its own, in a fenced block and in a pack's tests. Today's rewrite is one: the option that named a domain is `--repo <name>`, on every command that took it.
+A record repo's instruction files (`AGENTS.md`, `CLAUDE.md`, its skills) quote engram commands, and a spelling engram no longer takes fails the advisor mid-session. When engram's command line changes, each repo's instruction files are read for the commands it refuses (`engram.cli.refused`), in a scratch clone, and each is rewritten to the new spelling, in one commit; the owner sees the diff before it lands, as any instruction rewrite. `refused` reads a command quoted in backticks; the repo is also searched for each old option by name (`git grep -n -e <the option>`), which finds it quoted on its own, in a fenced block and in a pack's tests.
 
 ## A pack in the old form
 

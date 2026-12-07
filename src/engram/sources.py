@@ -225,7 +225,7 @@ def _is_excluded(rel: str, excludes: list[str]) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Entity standing computation (generic; replaces medical-only now.py chains)
+# Entity standing computation (domain-agnostic)
 # ---------------------------------------------------------------------------
 
 

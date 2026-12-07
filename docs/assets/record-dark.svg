@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 336" width="960" height="336" class="dark" role="img" aria-label="On disk, a record is plain files: an entry file per fact (its date, the thread it's about, who said it, and the fact, never edited), one line of events/links.jsonl per link (B revises A), and your own Markdown notes read as-is. From them engram builds a rebuildable SQLite index with FTS5, ONNX vectors, and typed graph links such as revises and led-to.">
-<title>engram: what a record is made of</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 336" width="960" height="336" class="dark" role="img" aria-label="On disk, a record uses plain files: an append-only Markdown entry file per fact (date, thread, author, and body), one line of events/links.jsonl per link (B revises A), and Markdown notes read as-is. From these files engram builds a rebuildable SQLite index with FTS5, ONNX vectors, and typed graph links such as revises and led-to.">
+<title>engram: on-disk files and index</title>
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker><marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
 <style>
 svg{--fg:#e6edf3;--mu:#8b949e;--pf:#161b22;--ps:#30363d;--ed:#4a5260;--or:#ff8a2a;--or2:#ffb35a;--ort:rgba(255,138,42,.13);--ok:#3fb950;--rd:#f85149;--am:#d29922}
@@ -17,23 +17,23 @@ text{fill:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Not
 @media (prefers-reduced-motion: reduce){*{animation:none!important}}
 </style>
 <text x="16" y="34" class="s b">on disk: plain files</text>
-<text x="520" y="34" class="s b">what engram builds from them</text>
+<text x="520" y="34" class="s b">derived SQLite index</text>
 <rect x="16" y="48" width="456" height="132" rx="8" class="pn"/>
 <text x="30" y="70" class="ms mu">events/2026/06/[id].md</text>
 <path d="M16 80 H472" class="ln"/>
 <text x="30" y="104" class="m">date: 2026-06</text>
-<text x="456" y="104" class="s mu" text-anchor="end">when it happened</text>
+<text x="456" y="104" class="s mu" text-anchor="end">event date</text>
 <text x="30" y="125" class="m">about: [thread]</text>
-<text x="456" y="125" class="s mu" text-anchor="end">the story it's on</text>
+<text x="456" y="125" class="s mu" text-anchor="end">topic or thread</text>
 <text x="30" y="146" class="m">by: me</text>
-<text x="456" y="146" class="s mu" text-anchor="end">who said it</text>
+<text x="456" y="146" class="s mu" text-anchor="end">author</text>
 <text x="30" y="167" class="m">[the fact]</text>
-<text x="456" y="167" class="s mu" text-anchor="end">one fact, never edited</text>
+<text x="456" y="167" class="s mu" text-anchor="end">append-only entry</text>
 <rect x="16" y="192" width="456" height="58" rx="8" class="pn"/>
 <text x="30" y="214" class="ms mu">events/links.jsonl</text>
 <path d="M16 224 H472" class="ln"/>
 <text x="30" y="240" class="ms">{"from": B, "to": A, "rel": "revises"}</text>
-<text x="456" y="240" class="s mu" text-anchor="end">one line each</text>
+<text x="456" y="240" class="s mu" text-anchor="end">one JSON line per edge</text>
 <rect x="16" y="262" width="456" height="58" rx="8" class="pn"/>
 <text x="30" y="284" class="ms mu">[page].md</text>
 <path d="M16 294 H472" class="ln"/>

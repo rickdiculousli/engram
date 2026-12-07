@@ -55,7 +55,7 @@ class NullEmbedder:
 
 
 class LocalOnnxEmbedder:
-    """Local CPU ONNX embedder powered by fastembed; 100% private and offline after model cache."""
+    """Local CPU ONNX embedder powered by fastembed; runs offline after the model is cached."""
 
     def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5", dimensions: int = 384) -> None:
         self.model_name = model_name

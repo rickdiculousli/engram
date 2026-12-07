@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 338" width="960" height="338" class="light" role="img" aria-label="Where things live and how engram runs: engramd runs locally on 127.0.0.1:7432 with MCP for Claude Code and Gemini/Antigravity, localhost HTTP JSON for external UIs, a live file watcher, and hourly capture; the CLI also runs standalone. Your repo is plain git or an Obsidian vault with .engram/domain.toml beside your entries, links, and notes. On your machine, ~/.config/engram/config.toml configures domains and models, and ~/.local/share/engram/ holds per-domain SQLite indexes and state.sqlite.">
-<title>engram: where things live</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 338" width="960" height="338" class="light" role="img" aria-label="File layout and runtime: engramd runs locally on 127.0.0.1:7432 with MCP for Claude Code and Gemini/Antigravity, localhost HTTP JSON for external UIs, a file watcher, and hourly capture; the CLI also runs standalone. Each repository is plain git or an Obsidian vault with .engram/domain.toml alongside entries, links, and notes. On disk, ~/.config/engram/config.toml configures domains and models, and ~/.local/share/engram/ stores per-domain SQLite indexes and state.sqlite.">
+<title>engram: file layout and runtime</title>
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker><marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
 <style>
 svg{--fg:#e6edf3;--mu:#8b949e;--pf:#161b22;--ps:#30363d;--ed:#4a5260;--or:#ff8a2a;--or2:#ffb35a;--ort:rgba(255,138,42,.13);--ok:#3fb950;--rd:#f85149;--am:#d29922}
@@ -44,7 +44,7 @@ text{fill:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Not
 <path d="M468 120 H488" class="ln ar"/>
 <rect x="16" y="236" width="928" height="86" rx="10" class="pn"/>
 <text x="32" y="262" class="t">your machine</text>
-<text x="32" y="282" class="ms mu">macOS or Linux · 100% local</text>
+<text x="32" y="282" class="ms mu">macOS or Linux · local only</text>
 <text x="32" y="306" class="ms">~/.config/engram/config.toml</text>
 <text x="272" y="306" class="s mu">domains &amp; models</text>
 <text x="460" y="306" class="ms">~/.local/share/engram/</text>

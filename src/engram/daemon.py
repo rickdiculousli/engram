@@ -43,7 +43,7 @@ from engram.wiki import add_source, add_spark
 
 
 class EngramService:
-    """Holds warm embedder, open per-domain HybridIndex handles, and host configuration."""
+    """Manages the embedder, per-domain HybridIndex instances, and host configuration."""
 
     def __init__(self, host_cfg: HostConfig, *, embedder: Embedder | None = None) -> None:
         self.host_cfg = host_cfg
@@ -628,7 +628,7 @@ def install_service(host_cfg: HostConfig, *, write_only: bool = False) -> Path:
         unit = unit_dir / "engramd.service"
         unit.write_text(
             f"""[Unit]
-Description=Engram v2 local memory daemon (MCP + HTTP JSON + watcher)
+Description=Engram local memory daemon (MCP + HTTP JSON + watcher)
 After=network.target
 
 [Service]

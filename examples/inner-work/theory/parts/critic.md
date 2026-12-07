@@ -7,4 +7,4 @@ since: 2026-10-20
 ---
 # the critic
 
-The part that goes over what Sam should have said, for days after.
+The self-critical habit of replaying what Sam should have said for days afterward.

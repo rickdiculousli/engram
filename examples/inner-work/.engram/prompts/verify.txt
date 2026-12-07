@@ -1,6 +1,0 @@
-These were drawn from what {owner} said in his inner-work sessions. Under each are the records most like it.
-Say which ones a record already states.
-
-Reply with only JSON: {{"repeats": [{{"n": <its number>, "ref": "<the record's ref>", "why": "<a few words>"}}]}}.
-
-{candidates}

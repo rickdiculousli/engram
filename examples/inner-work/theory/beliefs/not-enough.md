@@ -7,4 +7,4 @@ since: 2026-10-20
 ---
 # I'm not enough
 
-The broader belief Sam named, that the narrower ones sit under.
+Broader belief that groups the narrower self-criticism beliefs.

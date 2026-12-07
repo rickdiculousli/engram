@@ -1,6 +1,0 @@
-These facts were drawn from what {owner} said about the {domain}. Under each are the notes most like it.
-Say which ones a note already states.
-
-Reply with only JSON: {{"repeats": [{{"n": <fact number>, "ref": "<the note's ref>", "why": "<a few words>"}}]}}.
-
-{candidates}

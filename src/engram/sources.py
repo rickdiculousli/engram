@@ -330,7 +330,7 @@ def compute_entity_standings(entries: list[Entry], cfg: DomainConfig, *, today: 
 
 
 # ---------------------------------------------------------------------------
-# Obsidian Vault reader (read-as-it-stands, zero mutations)
+# Read-only Obsidian vault reader
 # ---------------------------------------------------------------------------
 
 
@@ -468,7 +468,7 @@ def _short_text(val: Any, max_len: int = 90) -> str:
 
 
 def _format_all_fields(row: dict[str, Any]) -> str:
-    """Serialize EVERY field in a JSON/SQL row so upstream schema additions never drift."""
+    """Serialize every field in a JSON/SQL row so new upstream columns are indexed automatically."""
     lines: list[str] = []
     for k, v in row.items():
         if v in (None, "", [], {}):
@@ -821,7 +821,7 @@ def collect_domain_snapshot(
         *domain_cfg.retrieval.exclude,
     ]
 
-    # Obsidian vault mode: strictly read-only, zero mutations
+    # Read-only Obsidian vault mode
     if domain_cfg.store.mode == "vault":
         v_docs, v_edges, v_ways, v_issues = _read_vault(repo, excludes)
         snap.docs.extend(v_docs)

@@ -8,4 +8,4 @@ since: 2026-10-27
 ---
 # being on the outside (the guide's suggestion)
 
-A broader grouping the guide offered; Sam hasn't taken it up.
+Broader grouping suggested by the assistant; not adopted by Sam.

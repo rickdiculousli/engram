@@ -1,9 +1,9 @@
-"""diagrams.py <dir>: writes the README's diagrams, each as <name>-dark.svg and <name>-light.svg.
+"""diagrams.py <dir>: generates the README diagrams as <name>-dark.svg and <name>-light.svg.
 
-One source per diagram, both palettes as CSS custom properties on the root; the light file differs only in the
-root's class. Every label is true to the README and the docs; a record is a placeholder ([fact], [thing]) or
-the made-up garden in examples/notes. Motion is CSS only (GitHub shows an SVG through <img>: no script, no SMIL),
-and with motion off each picture is complete, in its final state.
+Each diagram is built once with both palettes defined as CSS custom properties on the root element;
+the light variant differs only by adding `class="light"`. Animations use CSS keyframes only because
+GitHub renders README SVGs through `<img>` (no JavaScript or SMIL). Under `prefers-reduced-motion`,
+all diagrams display their completed final state.
 """
 import sys
 from pathlib import Path
@@ -49,7 +49,7 @@ def P(d, cls="ln ar"):
 
 
 def E(x1, y1, x2, y2, r1=6, r2=6, cls="ln"):
-    """An edge between two nodes, stopping at each node's rim rather than running to its centre."""
+    """Edge between two circular nodes, clipped at each node's radius."""
     dx, dy = x2 - x1, y2 - y1
     d = (dx * dx + dy * dy) ** .5 or 1
     a, b = (r1 + .75) / d, (r2 + .75) / d
@@ -70,8 +70,11 @@ def pill(x, y, s, accent=False):
 
 
 class Anim:
-    """Keyframes for one loop of `period` seconds. An element's own style is its shown state; the keyframes only
-    hide it before its moment, so with motion off the picture is whole."""
+    """CSS keyframe helper for a looping animation of `period` seconds.
+
+    Elements default to their visible final state; keyframes hide them before their entry time so
+    `prefers-reduced-motion` renders the complete diagram.
+    """
 
     def __init__(self, period):
         self.T, self.css, self.n = period, [], 0
@@ -84,7 +87,7 @@ class Anim:
         return f"k{self.n}"
 
     def appear(self, t0, dim_at=None):
-        """Hidden until t0, shown until the loop's end; with dim_at, it settles at half from then (a dropped row)."""
+        """Fade in at t0; if dim_at is set, dim to 45% opacity afterward (used for dropped rows)."""
         k, p = self._name(), self.p
         mid = f"{p(t0 + .35)},{p(dim_at)}{{opacity:1}}{p(dim_at + .35)},{p(self.T - .5)}{{opacity:.45}}" if dim_at \
             else f"{p(t0 + .35)},{p(self.T - .5)}{{opacity:1}}"
@@ -93,14 +96,14 @@ class Anim:
         return k
 
     def flash(self, t0, t1):
-        """Shown only from t0 to t1; hidden with motion off, so the still picture holds no passing state."""
+        """Show briefly between t0 and t1; hidden when animations are disabled."""
         k, p = self._name(), self.p
         self.css.append(f".{k}{{opacity:0;animation:{k} {self.T}s linear infinite}}"
                         f"@keyframes {k}{{0%,{p(t0)}{{opacity:0}}{p(t0 + .2)},{p(t1)}{{opacity:1}}{p(t1 + .25)},100%{{opacity:0}}}}")
         return k
 
     def move(self, d, t0, t1):
-        """A dot along the path d from t0 to t1, seen only while it moves."""
+        """Move an indicator dot along SVG path `d` from t0 to t1."""
         k, p = self._name(), self.p
         self.css.append(f".{k}{{offset-path:path('{d}');offset-rotate:0deg;animation:{k} {self.T}s ease-in-out infinite}}"
                         f"@keyframes {k}{{0%,{p(t0)}{{offset-distance:0%;opacity:0}}{p(t0 + .08)}{{opacity:1}}"
@@ -162,7 +165,7 @@ def loop():
              + T(650, 94, "/[latest].md", "m", "middle"))
     b.append(P("M720 89 H756"))
     b.append(T(764, 94, "git commit (+ push)", "s"))
-    b.append(T(366, 134, "most sessions file nothing · waits for idle", "s mu"))
+    b.append(T(366, 134, "runs on idle sessions · skips empty ones", "s mu"))
 
     # the hybrid index: FTS5 + local ONNX vectors + typed graph
     b += card(682, 190, 262, 130, "hybrid index", "FTS5 + ONNX vec + graph")
@@ -197,11 +200,11 @@ def loop():
     b += [a.move(e1, 1.0, 1.8), a.move(e3, 4.3, 4.9), a.move(ask, 6.8, 7.6),
           a.move("M616 255 H682", 7.8, 8.4), a.move(e4, 9.0, 9.6), a.move(ans, 10.2, 10.9)]
     return svg("engram: keep and find", 960, 340,
-               "The loop. Keep: you tell Claude Code or Gemini something in a session; the hourly filer runs a "
-               "schema-constrained frontier model, checks each fact with four code guards, writes the latest entry, "
-               "and commits it to git. The hybrid SQLite index (FTS5, local ONNX vectors, and graph) takes it in. "
-               "Find: you ask a question; one MCP or CLI call lights its match and linked entries, returns them in "
-               "time order, and your agent answers.", b, a)
+               "The loop. Keep: you share information with Claude Code or Gemini in a session; the hourly filer runs "
+               "a schema-constrained frontier model, checks each fact with four code checks, writes the entry, and "
+               "commits it to git. The hybrid SQLite index (FTS5, local ONNX vectors, and graph) indexes it. "
+               "Find: you ask a question; one MCP or CLI call retrieves the match and linked entries in "
+               "chronological order so your agent can answer.", b, a)
 
 
 # --- the filer's guards ------------------------------------------------------------------------------------------------
@@ -213,19 +216,19 @@ def filer():
     b.append(R(30, 78, 198, 66, "po", 10))
     b += [T(42, 99, "picked about 3 kg of", "s"), T(42, 116, "Sungold this week, the", "s"),
           T(42, 133, "Brandywine are slow", "s"), T(30, 162, "said on 2026-09-28", "ms mu")]
-    # a one-hour idle timer: waits for the session to settle before reading it
+    # One-hour idle timer before reading the session
     k = a._name()
     a.css.append(f".{k}{{stroke-dasharray:100;animation:{k} {a.T}s linear infinite}}@keyframes {k}{{0%,{a.p(.2)}"
                  f"{{stroke-dashoffset:100}}{a.p(1.8)},{a.p(a.T - .5)}{{stroke-dashoffset:0}}100%{{stroke-dashoffset:100}}}}")
     b += [R(124, 190, 10, 6, "pn", 2), '<circle cx="129" cy="224" r="26" class="ln"/>',
           f'<circle cx="129" cy="224" r="26" pathLength="100" class="lo {k}" style="stroke-width:3" '
           'transform="rotate(-90 129 224)"/>', T(129, 229, "1 hr", "s b", "middle"),
-          T(129, 278, "waits for session to settle", "s mu", "middle")]
+          T(129, 278, "waits until session is idle", "s mu", "middle")]
 
-    b.append(T(262, 42, "frontier model proposes structured facts", "s mu"))
-    b.append(T(685, 24, "code guards", "s mu", "middle"))
+    b.append(T(262, 42, "frontier model extracts structured facts", "s mu"))
+    b.append(T(685, 24, "code checks", "s mu", "middle"))
     cols = (598, 656, 714, 772)
-    for x, s in zip(cols, ("quote", "numbers", "date", "repeat")):
+    for x, s in zip(cols, ("quote", "numbers", "date", "dedupe")):
         b.append(T(x, 46, s, "s b", "middle"))
     b.append(T(812, 46, "outcome", "s b"))
 
@@ -250,18 +253,18 @@ def filer():
             b.append(T(cols[j], y + 31, m, f"b {cls} {k}", "middle").replace("<text", '<text style="font-size:18px"'))
         k = a.appear(end)
         b.append(f'<g class="{k}">' + T(812, y + 22, out, f"s b {oc}")
-                 + (T(812, y + 40, "repeats eyf525", "ms mu") if out == "dropped:" else
-                    T(812, y + 40, "not in your words", "s mu") if dropped else
-                    T(812, y + 40, "day never said", "s mu") if oc == "am" else T(812, y + 40, "committed to git", "s mu"))
+                 + (T(812, y + 40, "dup of eyf525", "ms mu") if out == "dropped:" else
+                    T(812, y + 40, "not in message", "s mu") if dropped else
+                    T(812, y + 40, "day not mentioned", "s mu") if oc == "am" else T(812, y + 40, "committed to git", "s mu"))
                  + "</g>")
-    return svg("engram: the filer's guards", 960, 320,
-               "The hourly filer waits an hour for a Claude Code or Gemini session to settle, then files from one "
-               "message, 'picked about 3 kg of Sungold this week, the Brandywine are slow', said on 2026-09-28. The "
-               "frontier model proposes four facts with --json-schema and code checks each: the quote is verbatim in "
-               "your words, every number is yours, the date is one you gave, and it isn't a repeat. 'About 3 kg of "
-               "Sungold picked this week' passes and is filed. '5 kg of Sungold picked' is dropped: 5 isn't in your "
-               "words. 'Brandywine slow to ripen' dated 2026-09-21 is filed with its date narrowed to 2026-09. "
-               "'Brandywine and Sungold in the north bed' is dropped as a repeat of eyf525.", b, a)
+    return svg("engram: filer checks", 960, 320,
+               "The hourly filer waits until a Claude Code or Gemini session has been idle for an hour, then checks "
+               "facts extracted from one message, 'picked about 3 kg of Sungold this week, the Brandywine are slow', "
+               "sent on 2026-09-28. The frontier model outputs four structured facts and code validates each: verbatim "
+               "quote, grounded numbers, date precision, and duplicates. 'About 3 kg of Sungold picked this week' "
+               "passes and is committed to git. '5 kg of Sungold picked' is dropped because 5 is not in the message. "
+               "'Brandywine slow to ripen' dated 2026-09-21 is filed with its date narrowed to 2026-09. "
+               "'Brandywine and Sungold in the north bed' is dropped as a duplicate of eyf525.", b, a)
 
 
 # --- a fact and its corrections ----------------------------------------------------------------------------------------
@@ -280,11 +283,11 @@ def versions():
     b.append(G(a.appear(2.5), R(520, 86, 408, 44, "po", 8), T(536, 113, "[correction]", "s b"),
                T(912, 113, "06", "m or", "end")))
     b.append(G(a.appear(2.9), T(536, 158, "earlier version:", "s mu"), T(642, 158, "07", "m mu"), T(668, 158, "[fact]", "m mu")))
-    b.append(G(a.appear(3.3), T(520, 206, "nothing erased · every version kept", "s mu")))
+    b.append(G(a.appear(3.3), T(520, 206, "append-only · earlier versions preserved", "s mu")))
     return svg("engram: a fact and its corrections", 960, 250,
-               "In the record: a fact dated July, and a correction dated June with a revises link to it. One search "
-               "returns them as one result: the correction in full, and the July version on one line underneath as "
-               "earlier version. Nothing is erased; every version is kept.", b, a)
+               "In the record: an entry dated July, and a correction dated June linked to it with revises. A search "
+               "returns them as one result: the correction in full, with the July version on one line underneath as "
+               "an earlier version. Earlier entries are preserved.", b, a)
 
 
 # --- four knowledge patterns -------------------------------------------------------------------------------------------
@@ -358,13 +361,13 @@ def record():
     def file_card(x, y, w, h, path):
         return [R(x, y, w, h, "pn", 8), T(x + 14, y + 22, path, "ms mu"), f'<path d="M{x} {y + 32} H{x + w}" class="ln"/>']
 
-    b = [T(16, 34, "on disk: plain files", "s b"), T(520, 34, "what engram builds from them", "s b")]
+    b = [T(16, 34, "on disk: plain files", "s b"), T(520, 34, "derived SQLite index", "s b")]
     b += file_card(16, 48, 456, 132, "events/2026/06/[id].md")
-    for i, (l, r) in enumerate((("date: 2026-06", "when it happened"), ("about: [thread]", "the story it's on"),
-                                ("by: me", "who said it"), ("[the fact]", "one fact, never edited"))):
+    for i, (l, r) in enumerate((("date: 2026-06", "event date"), ("about: [thread]", "topic or thread"),
+                                ("by: me", "author"), ("[the fact]", "append-only entry"))):
         b += [T(30, 104 + 21 * i, l, "m"), T(456, 104 + 21 * i, r, "s mu", "end")]
     b += file_card(16, 192, 456, 58, "events/links.jsonl")
-    b += [T(30, 240, '{"from": B, "to": A, "rel": "revises"}', "ms"), T(456, 240, "one line each", "s mu", "end")]
+    b += [T(30, 240, '{"from": B, "to": A, "rel": "revises"}', "ms"), T(456, 240, "one JSON line per edge", "s mu", "end")]
     b += file_card(16, 262, 456, 58, "[page].md")
     b += [T(30, 310, "# [your notes or docs]", "m"), T(456, 310, "read as-is", "s mu", "end")]
     b.append(P("M480 186 H514"))
@@ -380,14 +383,14 @@ def record():
     b += [NB(x, y) for x, y in nodes]
     b += [T(680, 206, "A", "ms mu", "middle"), T(780, 206, "B", "ms mu", "middle"),
           T(536, 306, "FTS5 + ONNX vectors + typed graph · rebuildable", "s mu")]
-    return svg("engram: what a record is made of", 960, 336,
-               "On disk, a record is plain files: an entry file per fact (its date, the thread it's about, who said "
-               "it, and the fact, never edited), one line of events/links.jsonl per link (B revises A), and your own "
-               "Markdown notes read as-is. From them engram builds a rebuildable SQLite index with FTS5, ONNX "
-               "vectors, and typed graph links such as revises and led-to.", b)
+    return svg("engram: on-disk files and index", 960, 336,
+               "On disk, a record uses plain files: an append-only Markdown entry file per fact (date, thread, "
+               "author, and body), one line of events/links.jsonl per link (B revises A), and Markdown notes read "
+               "as-is. From these files engram builds a rebuildable SQLite index with FTS5, ONNX vectors, and typed "
+               "graph links such as revises and led-to.", b)
 
 
-# --- where things live & how it runs -----------------------------------------------------------------------------------
+# --- file layout and runtime -------------------------------------------------------------------------------------------
 
 def arch():
     b = card(16, 20, 452, 200, "engramd", "local daemon · 127.0.0.1:7432")
@@ -416,20 +419,19 @@ def arch():
 
     b.append(P("M468 120 H488"))
 
-    b += card(16, 236, 928, 86, "your machine", "macOS or Linux · 100% local")
+    b += card(16, 236, 928, 86, "your machine", "macOS or Linux · local only")
     b += [
         T(32, 306, "~/.config/engram/config.toml", "ms"),
         T(272, 306, "domains & models", "s mu"),
         T(460, 306, "~/.local/share/engram/", "ms"),
         T(928, 306, "indexes/<domain>.sqlite · state.sqlite", "ms mu", "end"),
     ]
-    return svg("engram: where things live", 960, 338,
-               "Where things live and how engram runs: engramd runs locally on 127.0.0.1:7432 with MCP for Claude "
-               "Code and Gemini/Antigravity, localhost HTTP JSON for external UIs, a live file watcher, and hourly "
-               "capture; the CLI also runs standalone. Your repo is plain git or an Obsidian vault with "
-               ".engram/domain.toml beside your entries, links, and notes. On your machine, "
-               "~/.config/engram/config.toml configures domains and models, and ~/.local/share/engram/ holds "
-               "per-domain SQLite indexes and state.sqlite.", b)
+    return svg("engram: file layout and runtime", 960, 338,
+               "File layout and runtime: engramd runs locally on 127.0.0.1:7432 with MCP for Claude Code and "
+               "Gemini/Antigravity, localhost HTTP JSON for external UIs, a file watcher, and hourly capture; the "
+               "CLI also runs standalone. Each repository is plain git or an Obsidian vault with .engram/domain.toml "
+               "alongside entries, links, and notes. On disk, ~/.config/engram/config.toml configures domains and "
+               "models, and ~/.local/share/engram/ stores per-domain SQLite indexes and state.sqlite.", b)
 
 
 if __name__ == "__main__":

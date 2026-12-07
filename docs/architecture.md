@@ -41,7 +41,7 @@ flowchart LR
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/record-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/record-light.svg">
-    <img alt="On disk, a record is plain files: an entry file per fact under events/, one line per typed link in events/links.jsonl, and Markdown notes read as-is. From them engram builds a rebuildable SQLite index with FTS5, ONNX vectors, and typed links such as revises and led-to." src="assets/record-light.svg" width="100%">
+    <img alt="On disk, a record uses plain files: one entry file per fact under events/, one line per typed link in events/links.jsonl, and Markdown notes read as-is. From these files engram builds a rebuildable SQLite index with FTS5, ONNX vectors, and typed links such as revises and led-to." src="assets/record-light.svg" width="100%">
   </picture>
 </p>
 
@@ -54,12 +54,12 @@ flowchart LR
 - **Plain-git truth:** Every SQLite index under `<data_dir>/indexes/` is disposable and rebuildable from the record repos and stored session summaries.
 - **Per-domain isolation:** Each domain keeps its own SQLite file; cross-domain retrieval occurs only when explicitly requested.
 - **Append-only history:** Committed entries under `events/` and rows in `events/links.jsonl` and `events/docs.jsonl` are never edited in place except through `engram fix` for mechanical errors. Corrections are new entries linked via `revises` or `supersedes`.
-- **Code-enforced provenance:** Owner quotes must match verbatim (whole-word normalized) against an owner turn; non-plan numbers must appear in the owner turn or answered question; replies under three words are paired with the question answered and never filed as standalone claims; assistant suggestions always carry `by: assistant-suggestion`.
-- **Pure reads:** Indexing and search never mutate git repositories or external stores.
+- **Code-enforced provenance:** Owner quotes must match verbatim (whole-word normalized) against an owner turn; non-plan numbers must appear in the owner turn or answered question; replies under three words are paired with the question answered and are not filed as standalone claims; assistant suggestions are tagged `by: assistant-suggestion`.
+- **Pure reads:** Indexing and search do not mutate git repositories or external stores.
 - **Frontier structured outputs:** Model calls use configured frontier models with native JSON Schema enforcement; outages pause runs without advancing watermarks, and repeated paid failures park after two attempts until the input changes.
 
 ## Trade-Offs
 
-- **Single SQLite file per domain (`FTS5` + `sqlite-vec`) over external vector/graph servers:** Keeps installation to a single Python package with zero infrastructure and sub-20 ms warm queries, at the cost of loading in-memory graph traversals suited to tens of thousands of records per domain rather than millions.
-- **Local CPU ONNX embeddings over remote embedding APIs by default:** Sensitive records never leave the host during indexing and no API key is required; adds ~67 MB cached model weight and ~150 MB resident RAM inside `engramd` (disable via `[embeddings] mode = "off"`).
-- **Live declarative `domain.toml` over SHA-pinned packs and exact-hash gates:** Eliminates release/pin friction and schema drift across domains; relies on strict Pydantic schema validation, pre-commit append-only lint, and behavioral tests rather than byte-for-byte frozen snapshots.
+- **Single SQLite file per domain (`FTS5` + `sqlite-vec`) over external vector/graph servers:** Keeps installation to a single Python package with no external database services and sub-20 ms warm queries, at the cost of loading in-memory graph traversals suited to tens of thousands of records per domain rather than millions.
+- **Local CPU ONNX embeddings over remote embedding APIs by default:** Sensitive records stay on the host during indexing and no API key is required; adds ~67 MB cached model weights and ~150 MB resident RAM inside `engramd` (disable via `[embeddings] mode = "off"`).
+- **Live declarative `domain.toml` over compiled or pinned plugins:** Schema and reader changes take effect immediately without a rebuild or release step; correctness relies on strict Pydantic validation, pre-commit append-only checks, and behavioral tests.

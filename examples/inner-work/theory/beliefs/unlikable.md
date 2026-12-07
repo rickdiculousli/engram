@@ -7,4 +7,4 @@ since: 2026-10-20
 ---
 # I'm unlikable
 
-What Sam says about being liked, in his own words, said on bad days.
+Statement Sam makes on difficult days about not being liked.

@@ -1,8 +1,8 @@
-"""Frontier-only schema-constrained LLM gateway, spend ledger, and two-strike parking.
+"""Schema-constrained frontier LLM gateway, spend ledger, and two-strike parking.
 
-Every model call uses a frontier model with native JSON Schema enforcement
-(`claude -p --json-schema` or `agy -p --json-schema`) so nuance is never dropped
-and replies never rely on brittle prose scraping.
+Every model call uses a configured frontier model with native JSON Schema enforcement
+(`claude -p --json-schema` or `agy -p --json-schema`) so outputs validate directly against
+Pydantic models without regex parsing.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Thin CLI for Engram v2: talks to engramd when running, else runs embedded locally."""
+"""CLI for Engram: calls engramd when running, else runs embedded locally."""
 
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ def _cmd_init(args: argparse.Namespace, host_cfg: HostConfig) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="engram", description="Engram v2: local-first memory & hybrid search engine")
+    p = argparse.ArgumentParser(prog="engram", description="Local-first memory and hybrid search engine")
     p.add_argument("--version", action="version", version=f"engram {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 

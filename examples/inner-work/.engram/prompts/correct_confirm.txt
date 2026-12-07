@@ -1,7 +1,0 @@
-Does what {owner} said mean this record was wrong, not that things changed since? Reply with one
-word: slip when he misspoke or misremembered, learned when something new showed it wrong, no otherwise.
-
-{entry}
-
-What {owner} said:
-{said}

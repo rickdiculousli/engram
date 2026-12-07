@@ -1,17 +1,9 @@
----
-jobs: proposed
----
 # Sam's inner work
 
-## Jobs
+Fictional example repository demonstrating working-session notes, entity tracking (practices), theory graphs, and belief trails.
 
-1. **Keep each session whole.** What was brought, what was done, what was found and where it stopped, so the next session starts there. "I don't want to start from zero every time"
-2. **Keep my own words.** Nothing the guide guessed is saved as mine. "only what I actually said"
-3. **Pull up a pattern.** Every time an old belief came up, in my words, with what was going on. "show me every time I said something like that"
+## Goals
 
-### Failures
-- **Filing chores.** "don't ask me to name or file anything"
-
-## Decisions
-
-What Sam chose for this record, as it stands. A made-up area: engram's tests run against it.
+1. **Maintain continuity across sessions:** Record what was brought in, what was done, what was noticed, and where the session stopped.
+2. **Preserve speaker attribution:** Keep assistant suggestions clearly separated from statements made by the owner.
+3. **Track recurring beliefs:** Surface every time a belief or related sub-belief came up in chronological order.

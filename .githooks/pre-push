@@ -1,6 +1,6 @@
 #!/bin/sh
-# engram's own pre-push: nothing built on the private history (its root, below) goes to a public remote.
-# The remote named `archived` keeps that history and is the one exception.
+# Prevent pushing commits descended from the archived private history to public remotes.
+# The `archived` remote is the one exception.
 OLD=a3b5c2342c9e47704572a44967e54b409462d430
 [ "$1" = archived ] && exit 0
 while read -r _ sha _ _; do

@@ -28,7 +28,7 @@ SPELLED_NUMS = {"two": "2", "twice": "2", "three": "3", "four": "4", "five": "5"
 
 
 # ---------------------------------------------------------------------------
-# Code-enforced provenance invariants (never delegated to prompt hopes)
+# Code-enforced provenance checks
 # ---------------------------------------------------------------------------
 
 
@@ -55,7 +55,7 @@ def is_short_reply(text: str) -> bool:
 
 
 def ground_date(proposed_date: str | None, turn: Turn, as_said: str | None = None) -> tuple[str, bool]:
-    """Never invent day precision not spoken: keep day if mentioned or same day, else narrow to month/year/not-sure."""
+    """Preserve day precision only when stated or matching the turn date; otherwise narrow to month, year, or not-sure."""
     if not proposed_date or proposed_date == "not-sure":
         return "not-sure", False
     d = proposed_date.strip()
@@ -354,9 +354,9 @@ def _file_session_segment(
 
     prompt = (
         f"Extract only durable facts worth keeping for {host_cfg.owner}'s {domain_cfg.name} record.\n"
-        f"Allowed kinds: {kinds_str}. Most sessions file nothing.\n"
+        f"Allowed kinds: {kinds_str}. Return an empty list when a session contains no durable facts.\n"
         f"RULES: Every fact quote MUST appear verbatim in {host_cfg.owner}'s message at turn_index. "
-        f"Never invent day precision not stated. Never attribute assistant suggestions to {host_cfg.owner}."
+        f"Do not infer a calendar day that was not stated, and do not attribute assistant suggestions to {host_cfg.owner}."
         f"{note_hint}\n"
         + (f"\nDomain guidance:\n{custom_file_prompt}\n" if custom_file_prompt else "")
         + "\nTRANSCRIPT:\n"
@@ -424,7 +424,7 @@ def _file_session_segment(
 
         for fact, turn, grounded_day, is_approx in accepted:
             kind = fact.kind if fact.kind in allowed_kinds else fallback_kind
-            # Short reply invariant: pair question + reply; never state as standalone belief in owner's voice
+            # Short reply check: pair question + reply; do not file as a standalone belief in owner's voice
             title = fact.title
             body = fact.body or f"- {fact.quote}"
             if is_short_reply(fact.quote) and turn.answering:

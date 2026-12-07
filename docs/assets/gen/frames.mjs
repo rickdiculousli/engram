@@ -1,7 +1,7 @@
-// frames.mjs <svg> <outprefix> [dark|light] [times] [reduce]: PNG frames of an animated SVG, to check it by eye.
-// Each frame freezes every CSS animation at t seconds and writes <outprefix>-<t>.png, on GitHub's page colour for
-// the scheme; `reduce` renders the prefers-reduced-motion picture once instead. Needs Playwright with a Chromium
-// (`npx playwright install chromium`); a global install works too.
+// frames.mjs <svg> <outprefix> [dark|light] [times] [reduce]: render PNG frames of an animated SVG.
+// Freezes CSS animations at each timestamp t (seconds) and writes <outprefix>-<t>.png on GitHub's page
+// background; pass `reduce` to render a single frame with prefers-reduced-motion enabled. Requires Playwright
+// with Chromium (`npx playwright install chromium`).
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 const { chromium } = createRequire(import.meta.url)("playwright");

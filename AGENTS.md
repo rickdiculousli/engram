@@ -1,18 +1,16 @@
 # engram
 
-The store and search layer under a person's record repos. `README.md` maps the docs. The owner's decisions about engram live in `.engram/README.md`, under Decisions: when they make or change one, record it there first, in the form its top describes, and commit it in that folder's own repo, then update the doc it touches. An area's own decision goes in that area's record repo, in its `.engram/README.md`. A proposal the owner only agrees to goes in `docs/technical.md`, as the agent's.
+Local-first memory, hybrid search, and knowledgebase engine over plain git Markdown, JSONL, and Obsidian repositories. `README.md` indexes the project documentation (`docs/architecture.md`, `docs/configuration.md`, `skills/engram-onboard/SKILL.md`).
 
-This box's instance (whose record it is, how they're worked with, where things live here) is in `local/AGENTS.md`. Both `.engram/` (its own private repo) and `local/` are gitignored; in a worktree, read them in the main checkout, the first path `git worktree list` prints.
+Host-specific setup (`local/AGENTS.md`) and owner decisions (`.engram/README.md`, its own gitignored repository) are not tracked here. In a git worktree, read them from the main checkout (the first path printed by `git worktree list`).
 
 @local/AGENTS.md
 
 ## Working rules
 
-- **Machinery is yours to decide;** the owner reads outcomes (Decisions in `.engram/README.md`, "How the owner works with it").
-- **The owner's real sessions are the measure.** Question sets are an alarm run by script, never a target, and never reported to the owner as progress. Never reword a question to pass; frozen sets stay frozen.
-- **Every change removes at least as much as it adds,** or says why not.
-- **No personal data in this repo; it's public.** Indexes, logs and question sets live in the data folder (`~/.local/share/engram/`), an agent's notes and spike outputs in its `work/`; docs give counts, never record content, and test fixtures are made up. The owner is never named, and areas appear only generically (a medical record, an investments record), with no repo path or box name.
-- **A record repo changes only through `docs/migration.md`:** in scratch clones first, past its gate, and after the owner has seen their pages before and after.
-- **Read the doc before changing what it covers,** and keep it current: machinery in `docs/technical.md` with its why, onboarding in `docs/shape.md`, search in `docs/search.md`, summaries in `docs/summaries.md`. Docs say only what holds now: git keeps the history and the measurements.
-- **Before landing:** `uv run pytest -q`, and the frozen gate ([evaluation](docs/evaluation.md#the-frozen-gate)) "same" for anything an area could see. A clone turns the pre-commit on once with `git config core.hooksPath .githooks`.
-- **Commit each finished piece of work.**
+- **Record owner decisions first:** When the owner makes or changes a decision about engram, update `.engram/README.md` and commit it in `.engram/` before updating public docs. Domain-specific decisions belong in that domain repository's `.engram/README.md`.
+- **Keep this repository free of personal data:** This repository is public. Do not commit owner names, real paths, hostnames, configured domain names, or real record contents. Indexes, logs, and runtime state belong in `~/.local/share/engram/` (`ENGRAM_DATA`). Use fictional fixtures in `examples/` and `tests/`.
+- **Keep docs accurate to the current code:** Update `docs/architecture.md`, `docs/configuration.md`, `README.md`, or `skills/engram-onboard/SKILL.md` when behavior changes. Describe current behavior only; omit changelogs and historical measurements.
+- **Prefer subtraction:** Remove dead code and obsolete config when replacing behavior rather than layering compatibility shims.
+- **Verify before committing:** Enable the repo hooks once per clone with `git config core.hooksPath .githooks`. Run `uv run pytest -q` and `uv run python .githooks/instance.py` before committing.
+- **Commit each finished unit of work.**

@@ -1,6 +1,6 @@
-"""Host and domain configuration models for Engram v2.
+"""Host and domain configuration models.
 
-Two files govern runtime behavior, both read live from disk (no SHA pinning):
+Two files govern runtime behavior, both loaded directly from disk:
 1. Host config (`~/.config/engram/config.toml`, overlaid by `ENGRAM_CONFIG` if set).
 2. Domain config (`<repo>/.engram/domain.toml`), optional for read-only folders and Obsidian vaults.
 """

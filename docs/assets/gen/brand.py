@@ -2,23 +2,12 @@
 # requires-python = ">=3.12"
 # dependencies = ["fonttools>=4.47"]
 # ///
-"""brand.py <dir>: writes banner.svg and logo.svg. Run with `uv run`, which brings fontTools.
+"""brand.py <dir>: generates banner.svg and logo.svg. Run with `uv run` to install fontTools.
 
-The banner's brain is seen from the front, two hemispheres, drawn only in characters: fixed rows of the record's own
-characters (short names, dates, link rels) fills the brain's shape, its outline traced from a brain icon. Rain
-runs through it right to left, the way code falls in the Matrix: a highlight with a white head and a tail that cools
-through orange back to rest, and each character changes as a head passes over it. An engram is the trace a memory leaves in the brain. One
-file serves both themes: it's a dark card, like a terminal.
-
-How it moves with CSS alone: each half-row is two texts at the same place, glyph A and glyph B. Its characters are
-spaced (textLength) to run exactly from the fissure to the outline rather than snapping to a grid, so the outline's
-lobes come through though a character is wider than they are deep. Over a cycle of two passes, A shows from one head
-to the next and B from that head to the one after, each lit by the head that brings it in. A cell's delay is its
-row's offset plus its place from the right (`nth-last-child`, and for the left half the right half's cells and the
-fissure's) times the row's step, so the highlight sweeps right to left across both hemispheres.
-
-The words beside it are traced into shapes, since an <img> SVG can't load a font: the name in Doto, a dot-matrix face,
-and the rest in JetBrains Mono, both SIL Open Font License, fetched once from google/fonts at a pinned commit.
+The banner renders a front-view brain silhouette filled with 9 px monospace characters and a CSS
+right-to-left highlight sweep across both hemispheres. Because GitHub displays README SVGs inside
+`<img>` (blocking external fonts and scripts), the title and tagline are converted to SVG paths
+using Doto and JetBrains Mono fetched once from google/fonts at a pinned commit.
 """
 import hashlib
 import random
@@ -34,25 +23,24 @@ from fontTools.varLib.instancer import instantiateVariableFont
 
 W, H = 960, 280
 FONT = 9                    # px
-CW, RH = 5.4, 6.9           # px a character takes, about, and per row
-CX = 200                    # the midline
-TOP, BOTTOM = 14, 266        # the brain's top and bottom
+CW, RH = 5.4, 6.9           # approximate character width and row height in px
+CX = 200                    # horizontal center of the brain
+TOP, BOTTOM = 14, 266        # vertical bounds of the brain
 MONO = "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace"
 FONTS = "https://raw.githubusercontent.com/google/fonts/6c1dbe27dcf7d817d4b62cec033ba77fa8e2a5ec/ofl/"
 DOTO = ("doto/Doto%5BROND,wght%5D.ttf", "6f4fe7d37853b91df3698daa84cde2dbe1c9695d88c986e6510134910337d426")
 JETBRAINS = ("jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf", "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda")
 
-ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # the short-name alphabet: no 0, o, 1, l or i
+ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # unambiguous short-ID alphabet (no 0, o, 1, l, i)
 WORDS = ["led-to", "revises", "supersedes", "story", "20261012", "kept", "who:me", "north", "events", "now:", "eyf525",
          "2026-04-12", "said", "thread", "fts5", "vec", "mcp", "vault", "keep", "find", "connect", "serve"]
 HEAD, BRIGHT, WARM = "#fff4e4", "#ffc477", "#ff7a1a"
-REST = "#9a4416"                            # a character the rain isn't passing
-SPEEDS = [(3.2, .032), (3.9, .038), (4.6, .035), (5.4, .044)]  # (seconds a pass, seconds a column)
+REST = "#9a4416"                            # base color when not highlighted
+SPEEDS = [(3.2, .032), (3.9, .038), (4.6, .035), (5.4, .044)]  # (pass duration s, per-column step s)
 
 
-# One hemisphere's outline, traced from a reference drawing of a brain icon: (distance from the midline, depth from
-# the top) in a drawing 371 px tall. The fissure is the gap the outline leaves at the midline; the other
-# hemisphere mirrors this one.
+# Right hemisphere outline coordinates (x offset from midline, y from top) in a 371 px tall coordinate box.
+# Mirrored across CX for the left hemisphere; x >= 6 leaves a center gap for the fissure.
 OUTLINE = [(6, 190), (6, 194), (6, 199), (6, 204), (6, 209), (6, 214), (6, 220), (6, 225), (6, 231), (6, 238),
            (6, 245), (6, 253), (6, 262), (6, 272), (6, 284), (6, 298), (6, 314), (6, 336), (11, 352), (19, 362),
            (30, 368), (41, 372), (54, 372), (66, 369), (78, 363), (88, 354), (98, 342), (107, 340), (116, 335),
@@ -69,7 +57,7 @@ SCALE = (BOTTOM - TOP) / DRAWN_HEIGHT
 
 
 def span(y):
-    """Where the right hemisphere's row at y runs, in px from the midline: (fissure side, outline side), or None."""
+    """Horizontal span (inner_x, outer_x) in px from the midline at row y, or None."""
     dy = (y - TOP) / SCALE
     xs = [ax + (dy - ay) * (bx - ax) / (by - ay)
           for (ax, ay), (bx, by) in zip(OUTLINE, OUTLINE[1:] + OUTLINE[:1]) if (ay > dy) != (by > dy)]
@@ -77,8 +65,7 @@ def span(y):
 
 
 def cells():
-    """Rows of (y, inner, outer, n): each row's half from the fissure (inner, px from the midline) to the outline
-    (outer), and how many characters fill it, each a little wider or narrower than a column to fit exactly."""
+    """Return (y, inner, outer, count) tuples for each horizontal row of characters."""
     rows = []
     y = TOP + RH / 2
     while y < BOTTOM:
@@ -89,7 +76,7 @@ def cells():
 
 
 class Face:
-    """A font at one instance, traced: each glyph is a path in <defs> once, and text is <use>s of them."""
+    """Instantiated variable font helper that caches glyph paths in <defs> and emits <use> references."""
 
     def __init__(self, src, axes, key):
         path, digest = src
@@ -112,8 +99,10 @@ class Face:
         return sum(self.glyphs[self.cmap[ord(c)]].width for c in text) * size / self.font["head"].unitsPerEm
 
     def text(self, text, x, y, size, cls="", whole=False):
-        """Text with its first glyph's ink starting at x, on the baseline y. Whole, it's one path in the card's
-        coordinates, so a gradient runs across the word rather than restarting in each glyph."""
+        """Render `text` with its first glyph's left ink edge at x and baseline at y.
+
+        When `whole=True`, emit a single combined <path> so gradients span the entire word.
+        """
         k = size / self.font["head"].unitsPerEm
         x -= (self.ink(text[0]) or (0,))[0] * k
         out, pen = [], SVGPathPen(None, ntos=lambda v: f"{v:.1f}".removesuffix(".0"))
@@ -135,20 +124,20 @@ class Face:
 
 
 def words():
-    """The name, tagline and jobs, traced, beside the brain: (defs, body). The block centres on the card."""
+    """Trace the wordmark, tagline, and section links into SVG paths centered vertically beside the brain."""
     doto = Face(DOTO, {"wght": 900, "ROND": 0}, "d")
     mono, bold = Face(JETBRAINS, {"wght": 400}, "j"), Face(JETBRAINS, {"wght": 600}, "b")
     x, name = 422, "engram"
-    size = 290 / doto.width(name, 1)  # the name 290 px wide
+    size = 290 / doto.width(name, 1)  # scale wordmark to 290 px width
     k = size / doto.font["head"].unitsPerEm
-    top, low = max(doto.ink(c)[3] for c in name) * k, -min(doto.ink(c)[1] for c in name) * k  # x-height, the g's tail
-    block = top + low + 22 + 28 + 40 + 4  # the name, a gap to the tagline's baseline, its second line, the jobs
+    top, low = max(doto.ink(c)[3] for c in name) * k, -min(doto.ink(c)[1] for c in name) * k
+    block = top + low + 22 + 28 + 40 + 4
     base = H / 2 - block / 2 + top
     t1, t2, jobs = base + low + 22, base + low + 50, base + low + 90
     body = [doto.text(name, x, base, size, "wm", whole=True),
             mono.text("Bring your vault or repo, or start fresh.", x, t1, 17, "tag"),
             mono.text("Hybrid search, timelines, and MCP for agents.", x, t2, 17, "tag")]
-    for w in ["keep", "find", "connect", "serve"]:  # a menu of the four jobs, like a terminal's
+    for w in ["keep", "find", "connect", "serve"]:
         body.append(bold.text("›", x, jobs, 15, "pr"))
         body.append(bold.text(w, x + bold.width("› ", 15), jobs, 15, "job"))
         x += bold.width(f"› {w}", 15) + 22
@@ -159,12 +148,11 @@ def words():
 
 
 def keyframes(k, period, step, a):
-    """One glyph of a cell over a cycle of two passes: the head at 0% (B's) or 50% (A's), then the tail cooling to
-    rest, hidden while the other glyph shows."""
+    """Build CSS keyframes for one alternating glyph layer (A or B) over a two-pass cycle."""
     C = 2 * period
     p = lambda t, base=0.0: f"{base + t / C * 100:.2f}%"
     base = 50.0 if a else 0.0
-    # in steps: one cell of white head, a few bright, then the tail cooling over about fifteen cells
+    # Highlight head followed by a ~15-cell orange fade back to REST
     lit = (f"{p(0, base)}{{fill:{HEAD}}}{p(step, base)}{{fill:{HEAD}}}{p(2 * step, base)}{{fill:{BRIGHT}}}"
            f"{p(5 * step, base)}{{fill:{WARM}}}")
     if a:
@@ -187,22 +175,22 @@ def banner():
         period, step = SPEEDS[s]
         off = -rng.uniform(0, 2 * period) - 2 * period
         stream, a_glyphs = "", []
-        for _ in range(2 * n):  # the record's words run through the rows now and then, like a strand of code
+        for _ in range(2 * n):  # mix domain keywords with random short-ID characters
             if not stream:
                 stream = rng.choice(WORDS) if rng.random() < 0.08 else rng.choice(ALPHABET)
             a_glyphs.append(stream[0])
             stream = stream[1:]
         b_glyphs = [rng.choice(ALPHABET) for _ in range(2 * n)]
         width, ty = outer - inner, y + FONT * 0.36
-        # the left half lights after the right half's cells and the fissure's width have passed
+        # Offset left hemisphere animation delay by the right hemisphere and center gap width
         halves = ((CX - outer, off + (n + 2 * inner / (width / n)) * step, slice(0, n)), (CX + inner, off, slice(n, 2 * n)))
         for x, o, part in halves:
             for g, glyphs in (("a", a_glyphs), ("b", b_glyphs)):
-                runs = "".join(f"<a>{ch}</a>" for ch in glyphs[part])  # a text run, the shortest one SVG has
+                runs = "".join(f"<a>{ch}</a>" for ch in glyphs[part])  # shortest valid SVG text container tag
                 body.append(f'<text x="{x:.1f}" y="{ty:.1f}" textLength="{width:.1f}" lengthAdjust="spacing" '
                             f'class="{g}{s}" style="--o:{o:.2f}s">{runs}</text>')
     defs, words_body = words()
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="engram: Bring your vault or repo, or start fresh. Hybrid search, timelines, and MCP for agents. A brain seen from the front, two hemispheres drawn in orange characters, with rain running through them right to left.">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="engram: Bring your vault or repo, or start fresh. Hybrid search, timelines, and MCP for agents. ASCII-style brain illustration beside the engram title.">
 <title>engram</title>
 <defs>
 <radialGradient id="bg" cx=".2" cy=".5" r=".85"><stop offset="0" stop-color="#1c1109"/><stop offset=".6" stop-color="#100d0c"/><stop offset="1" stop-color="#0d1117"/></radialGradient>
@@ -227,12 +215,12 @@ def banner():
 
 
 def logo():
-    """The mark: the two hemispheres as a grid of dots, a few lit as heads of the rain."""
+    """Generate the 60x44 dot-grid brain mark."""
     rng = random.Random(4)
     s, mid, dots = 42 / (BOTTOM - TOP), (TOP + BOTTOM) / 2, []
-    for y in (TOP + 11.5 + 27.6 * k for k in range(9)):  # its own rows, whatever the banner's font
+    for y in (TOP + 11.5 + 27.6 * k for k in range(9)):
         outer = span(y)[1]
-        d = 3.4  # the first dot's distance from the midline, in the mark's px, so the fissure shows
+        d = 3.4  # horizontal offset from midline to preserve center gap
         while d <= outer * s + 0.6:
             for x in (30 + d, 30 - d):
                 fill = HEAD if rng.random() < 0.08 else WARM

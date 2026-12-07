@@ -61,4 +61,4 @@ Loaded live from the repository. If absent, folders with `.obsidian/` default to
 | `[sources.<name>]` | Declarative external readers | `kind` (`jsonl` \| `sqlite` \| `markdown` \| `python`), `path`, `glob`, `query`, `id_field`, `date_fields`, `title_fields`, `thread_fields`, `author_field`, `revision_key`, `disagree_key`, `way_fields`, `everyday_skip`, `milestone`, `on_request`, `module`, `read_fn`, `sync_fn` |
 | `[retrieval]` | Ranking, lenses & people | `exclude`, `spines`, `whole_docs`, `index_events`, `weights`, `lenses.<name>`, `folder_boost`, `folder_words`, `people.<id>` (`name`, `aliases`, `say`, `roles`) |
 
-Optional prompt overrides live under `<repo>/.engram/<prompts_dir>/<stage>.txt` (e.g. `file.txt`, `summary_rules.txt`).
+Optional prompt overrides are loaded from `<repo>/.engram/<prompts_dir>/<stage>.txt` (for example `file.txt` and `summary_rules.txt`).

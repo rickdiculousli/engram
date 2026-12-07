@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="engram: Bring your vault or repo, or start fresh. Hybrid search, timelines, and MCP for agents. A brain seen from the front, two hemispheres drawn in orange characters, with rain running through them right to left." src="docs/assets/banner.svg" width="100%">
+  <img alt="engram: Bring your vault or repo, or start fresh. Hybrid search, timelines, and MCP for agents. ASCII-style brain illustration beside the engram title." src="docs/assets/banner.svg" width="100%">
 </p>
 
 <p align="center">
@@ -22,16 +22,16 @@
 
 **engram** is a local-first memory, hybrid search, and knowledgebase engine over plain git Markdown, JSONL, and Obsidian repositories. It gives **Claude Code** and **Gemini / Antigravity** one-call recall over MCP or CLI on macOS and Linux, while keeping every record readable without engram.
 
-- **[Keep](#keep):** Reads idle Claude Code and Gemini / Antigravity sessions each hour, proposes structured facts with frontier models, and enforces verbatim quote, number, date, and repeat guards in code before committing to git.
-- **[Find](#find):** Searches each domain in one SQLite file combining FTS5 lexical matching, local CPU ONNX vectors (`sqlite-vec`), and a typed graph — returning timelines and revision chains as single units.
-- **[Connect](#connect):** Works with read-only Obsidian vaults, declarative JSONL/SQLite app stores, managed append-only records, and quote-checked compiled wikis via `<repo>/.engram/domain.toml`.
-- **[Serve](#serve):** Runs `engramd` locally for warm embeddings, live file watching, stdio MCP, localhost HTTP JSON, and hourly capture; the `engram` CLI also runs standalone.
+- **[Keep](#keep):** Reads idle Claude Code and Gemini / Antigravity sessions each hour, extracts structured facts with frontier models, and enforces quote, number, date, and duplicate checks in code before committing to git.
+- **[Find](#find):** Indexes each domain in a single SQLite file combining FTS5 full-text search, local CPU ONNX vectors (`sqlite-vec`), and a typed graph. Returns timelines and revision chains as single units.
+- **[Connect](#connect):** Supports read-only Obsidian vaults, declarative JSONL/SQLite app stores, managed append-only records, and quote-checked compiled wikis via `<repo>/.engram/domain.toml`.
+- **[Serve](#serve):** Runs `engramd` locally for warm embeddings, file watching, stdio MCP, localhost HTTP JSON, and hourly capture. The `engram` CLI also works standalone.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/loop-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/loop-light.svg">
-    <img alt="The loop. Keep: you tell Claude Code or Gemini something in a session; the hourly filer checks each proposed fact with four code guards, writes the latest entry, and commits it to git; the hybrid index (FTS5, local ONNX vectors, and graph) takes it in. Find: you ask a question; one MCP or CLI call lights its match and linked entries, returns them in time order, and your agent answers." src="docs/assets/loop-light.svg" width="100%">
+    <img alt="The loop. Keep: you share information with Claude Code or Gemini in a session; the hourly filer checks each extracted fact with four code checks, writes the entry, and commits it to git; the hybrid index (FTS5, local ONNX vectors, and graph) indexes it. Find: you ask a question; one MCP or CLI call retrieves the match and linked entries in chronological order so your agent can answer." src="docs/assets/loop-light.svg" width="100%">
   </picture>
 </p>
 
@@ -61,7 +61,7 @@ uv tool install -e .
 Connect your own Obsidian vault or repository:
 
 ```sh
-# Read-only Obsidian vault (never modifies files in your vault)
+# Read-only Obsidian vault (does not modify files in your vault)
 engram init ~/my-vault
 engram search "your query" --repo my_vault
 
@@ -71,21 +71,21 @@ engram init ~/my-notes --managed
 
 ## Keep
 
-Every hour, `engramd` (or `engram capture run`) reads idle Claude Code and Gemini / Antigravity sessions, asks your configured frontier model for structured facts, and runs code guards before anything touches git. Most sessions file nothing.
+Every hour, `engramd` (or `engram capture run`) reads idle Claude Code and Gemini / Antigravity sessions, asks your configured frontier model for structured facts, and runs four checks in code before committing anything to git. Sessions with no durable facts produce no entries.
 
-| Proposed fact | What code does |
+| Proposed fact | Action |
 |---|---|
-| Quote is not verbatim in your words | Dropped |
-| Number does not appear in your words or the question answered | Dropped |
-| Date names a day you never gave | Narrowed to the month or year you gave, or `not-sure` |
-| Fact duplicates an existing entry | Dropped as a repeat |
-| Passes all guards | Written as an append-only Markdown entry and committed to git (pushed if `push = true`) |
+| Quote does not appear verbatim in your message | Dropped |
+| Number does not appear in your message or the question you answered | Dropped |
+| Date specifies a calendar day you did not mention | Narrowed to the month or year mentioned, or `not-sure` |
+| Fact duplicates an existing entry | Dropped as a duplicate |
+| Passes all checks | Written as an append-only Markdown entry and committed to git (pushed if `push = true`) |
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/filer-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/filer-light.svg">
-    <img alt="The hourly filer waits an hour for a Claude Code or Gemini session to settle, then checks four proposed facts against 'picked about 3 kg of Sungold this week, the Brandywine are slow' said on 2026-09-28. 'About 3 kg of Sungold picked this week' passes all four guards and is committed to git. '5 kg of Sungold picked' is dropped because 5 is not in your words. 'Brandywine slow to ripen' dated 2026-09-21 is filed with its date narrowed to 2026-09. 'Brandywine and Sungold in the north bed' is dropped as a repeat of eyf525." src="docs/assets/filer-light.svg" width="100%">
+    <img alt="The hourly filer waits until a Claude Code or Gemini session has been idle for an hour, then checks four extracted facts against 'picked about 3 kg of Sungold this week, the Brandywine are slow' from 2026-09-28. 'About 3 kg of Sungold picked this week' passes all four checks and is committed to git. '5 kg of Sungold picked' is dropped because 5 is not in the message. 'Brandywine slow to ripen' dated 2026-09-21 is filed with its date narrowed to 2026-09. 'Brandywine and Sungold in the north bed' is dropped as a duplicate of eyf525." src="docs/assets/filer-light.svg" width="100%">
   </picture>
 </p>
 
@@ -99,7 +99,7 @@ engram spark "Connection between soil temperature and germination" --repo wiki_d
 
 ## Find
 
-Every search combines FTS5 lexical matches with local ONNX vector similarity (`sqlite-vec`), then folds revision chains (`revises`, `supersedes`, `corrects`) into one result. Corrections never overwrite earlier entries.
+Every search combines FTS5 lexical matches with local ONNX vector similarity (`sqlite-vec`), then groups revision chains (`revises`, `supersedes`, `corrects`) into one result. Corrections are appended rather than overwriting earlier entries.
 
 ```sh
 engram search "basil bolted" --repo notes              # hybrid search with revision chains
@@ -114,7 +114,7 @@ engram trail belief/burden --repo inner_work           # chronological trail lin
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/versions-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/versions-light.svg">
-    <img alt="In the record: a fact dated July and a correction dated June linked to it with revises. One search returns them as a single result: the June correction in full, with the July fact listed underneath as earlier version. Nothing is erased; every version is kept." src="docs/assets/versions-light.svg" width="100%">
+    <img alt="In the record: an entry dated July and a correction dated June linked to it with revises. A search returns them as a single result: the June correction in full, with the July entry listed underneath as an earlier version. Earlier entries are preserved." src="docs/assets/versions-light.svg" width="100%">
   </picture>
 </p>
 
@@ -162,20 +162,20 @@ engram health            # index counts, sync timestamps, capture status, and pr
 engram spend             # frontier LLM spend breakdown over the last 30 days
 ```
 
-### Where things live
+### File layout
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/arch-light.svg">
-    <img alt="Where things live: engramd runs locally on 127.0.0.1:7432 with MCP, HTTP JSON, file watching, and hourly capture (while the CLI also runs standalone). Each repo holds .engram/domain.toml beside plain git entries, links, and your own files. ~/.config/engram/config.toml configures domains and models, and ~/.local/share/engram/ holds per-domain SQLite indexes and state.sqlite." src="docs/assets/arch-light.svg" width="100%">
+    <img alt="File layout and runtime: engramd runs locally on 127.0.0.1:7432 with MCP, HTTP JSON, file watching, and hourly capture, while the CLI also runs standalone. Each repository contains .engram/domain.toml alongside plain git entries, links, and user files. ~/.config/engram/config.toml configures domains and models, and ~/.local/share/engram/ stores per-domain SQLite indexes and state.sqlite." src="docs/assets/arch-light.svg" width="100%">
   </picture>
 </p>
 
-- **Your records:** Plain git repos or Obsidian vaults on disk; git push runs only when a domain sets `push = true`.
+- **Your records:** Plain git repos or Obsidian vaults on disk; `git push` runs only when a domain sets `push = true`.
 - **Domain config:** `<repo>/.engram/domain.toml` (and optional prompt overrides in `<repo>/.engram/prompts/`).
 - **Host config:** `~/.config/engram/config.toml` (override with `ENGRAM_CONFIG`).
-- **Indexes & state:** `~/.local/share/engram/indexes/<domain>.sqlite` and `state.sqlite` (override with `ENGRAM_DATA`); every index is rebuildable from your repos.
+- **Indexes & state:** `~/.local/share/engram/indexes/<domain>.sqlite` and `state.sqlite` (override with `ENGRAM_DATA`); every index can be rebuilt from your repos.
 
 ## Docs
 

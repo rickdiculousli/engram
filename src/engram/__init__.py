@@ -1,1 +1,3 @@
-"""Engram: append-only events in git, rendered views, and a keyword index over everything."""
+"""Engram v2: local-first memory, hybrid search, and knowledgebase engine."""
+
+__version__ = "2.0.0"

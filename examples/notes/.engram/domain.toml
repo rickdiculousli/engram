@@ -1,0 +1,15 @@
+name = "notes"
+
+[store]
+mode = "managed"
+events_dir = "events"
+commit = true
+push = false
+
+[filing]
+enabled = true
+kinds = ["planting", "observation", "harvest", "decision", "plan"]
+summaries = true
+
+[retrieval]
+index_events = true

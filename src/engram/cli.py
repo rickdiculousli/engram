@@ -1,1134 +1,498 @@
-"""The engram command."""
+"""Thin CLI for Engram v2: talks to engramd when running, else runs embedded locally."""
+
+from __future__ import annotations
+
 import argparse
-import contextlib
-import io
 import json
-import os
-import re
-import shlex
-import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
-from datetime import date, datetime
+import httpx
 
-from engram import config, dates, evalset, ingest, labels, lint, llm, plugin, search, store, summarize, usage
-from engram.index import open_index
-from engram.paths import RECORD_TOML, data_path, index_path, record_toml, vault_map
-from engram.scope import folder, named, repo_domain, resolve
-from engram.sources import sections, sessions
-
-# Old names kept for callers outside engram's own code: the pinned packs' tests call `_ingest(domain, sections)`, and
-# `bench/gate.py` calls `_ingest` and `render`.
-_ingest = ingest.record
-render = search.render
-
-
-def _header(domains: list[str]) -> str:
-    parts = []
-    for d in domains:
-        idx = open_index(index_path(d), readonly=True)
-        if idx is None:
-            parts.append(f"{d}: no index yet")
-            continue
-        srcs = idx.sources()
-        idx.close()
-        rows = sum(s["rows"] for s in srcs)
-        last = max((s["last_ok"] or "" for s in srcs), default="")
-        errs = [s["source"] for s in srcs if s["last_error"]]
-        parts.append(f"{d}: {rows} rows, last ingest {last[:16].replace('T', ' ') or 'never'}"
-                     + (f", errors in {', '.join(errs)}" if errs else ""))
-    return "engram · " + " · ".join(parts)
+from engram import __version__
+from engram.config import (
+    ConfigError,
+    HostConfig,
+    default_host_config_path,
+    load_domain_config,
+    load_host_config,
+    resolve_domains,
+)
+from engram.daemon import EngramService, create_mcp_server, install_service
+from engram.store import RecordStore
 
 
-def cmd_search(a):
-    domains = resolve(Path.cwd(), config.load(), a.domain)
-    ingest.refresh_if_stale(domains)
-    ingest.refresh_sessions()
-    if a.lens and not any(a.lens in search.lenses(d) for d in domains):
-        sys.exit(f"engram: no lens {a.lens!r} in {', '.join(domains)}; `engram lenses` lists them")
-    results = search.search(a.query, domains, limit=a.limit, after=a.after, kind=a.kind, cls=a.cls, lens=a.lens,
-                            as_of=a.as_of, as_it_stood=a.as_it_stood)
-    sids = {d: usage.log_search(d, a.query, domains, "default", results, a.lens) for d in domains if index_path(d).exists()}
-    if a.json:
-        print(json.dumps({"scope": domains, "search_ids": sids, "results": results}, indent=1))
-        return
-    print(_header(domains))
-    print(search.render(results, a.explain))
-
-
-def _window() -> int:
-    """Claude's Bash window where this runs: the project's own setting (setup widens it in a repo it sets up), else
-    the user's, else Claude Code's default."""
-    from engram import setup
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
-    for root in (Path(top or Path.cwd()), Path.home()):
-        if isinstance(w := setup.settings(root).get(setup.WINDOW_KEY), int):
-            return w
-    return WINDOW
-
-
-def _room() -> int:
-    """What timeline, a belief's trail and show may print: the window less a margin for Claude's own framing."""
-    return int(_window() * 0.95)
-
-
-def cmd_timeline(a):
-    from engram import timeline
-    domains, told = resolve(Path.cwd(), config.load(), a.domain), False
-    if a.name:
-        ingest.refresh_if_stale(domains)
-    for d in domains:
-        have = timeline.names(d)
-        if not a.name:
-            if (have["stories"] or have["symptoms"]) and a.format == "jsonl":
-                print(json.dumps({"domain": d, **{k: v for k, v in have.items() if k != "note"}}, ensure_ascii=False))
-            elif have["stories"] or have["symptoms"]:
-                print(f"[{d}] stories: {', '.join(have['stories'])}\n[{d}] recurring: {', '.join(have['symptoms'])}")
-                for kind in sorted(set(have) - {"stories", "symptoms", "note"}):  # a vault's every note is too long a list
-                    print(f"[{d}] {kind}: {', '.join(have[kind])}")
-            continue
-        if not have["stories"] + have["symptoms"] + have.get("note", []):  # a vault's links tell a timeline with no tags
-            continue
-        every = {n for v in have.values() for n in v}
-        named = all(n.lower() in every or n in every for n in a.name)  # chain names, or else free text to pick them
-        header, rows = timeline.chain(d, a.name, None) if named else timeline.chain(d, [], " ".join(a.name))
-        with contextlib.closing(open_index(index_path(d), readonly=True)) as idx:
-            if failed := [s["source"] for s in idx.sources() if s["last_error"]]:  # loud when a read failed, as a search's header is
-                header["errors in"] = ", ".join(failed)
-        header, rows = timeline.fit({"domain": d, **header} if len(domains) > 1 else header, rows,
-                                    _room() // len(domains), a.format)
-        usage.log_search(d, f"timeline {' '.join(a.name)}", [d], "timeline",
-                         [{"domain": d, "rank": 1, "ref": ref, "score": 0, "factors": {}}
-                          for r in rows for ref in ([r["_ref"]] if "_ref" in r else r["_refs"])])
-        print(timeline.render(header, rows, a.format))
-        told = True
-    if a.name and not told:
-        sys.exit("engram: no stories here; a repo gets them once it's rewired, and `engram timeline` lists what there is")
-
-
-def cmd_now(a):
-    from engram import now
-    for d in resolve(Path.cwd(), config.load(), a.domain):
-        repo = config.load()[d].repo
-        if repo and search.repo_conf(d).index.events:
-            print(now.text(repo))
-            return
-    sys.exit("engram: no record here keeps its entries as events; `engram now` needs one")
-
-
-def cmd_session(a):
-    """A chat's messages, the owner's and Claude's written replies, without tool calls or their output: for a session
-    the filer hasn't saved yet."""
-    found = sorted(sessions.ROOT.glob(f"*/{a.id}*.jsonl")) if sessions.ROOT.is_dir() else []
-    if len(found) != 1:
-        sys.exit(f"engram: {len(found) or 'no'} chats here have an id starting {a.id}")
-    print(summarize.render_turns(summarize.clean(sessions.parse(found[0]))))
-
-
-def cmd_theory(a):
-    from engram import theory
-    if a.action == "relink":
-        from engram import relink
-        if not a.change:
-            sys.exit("engram: theory relink needs --change <id>")
-        r = relink.run(a.change, dry_run=a.dry_run, force=a.force)
-        print(json.dumps(r.get("result") or r, ensure_ascii=False))
-        return
-    for d in resolve(Path.cwd(), config.load(), a.domain):
-        repo = config.load()[d].repo
-        if repo and (repo / "theory").exists():
-            if a.action == "recheck":
-                from engram import relink
-                if not a.target:
-                    sys.exit("engram: theory recheck needs a loop or Discovery, as loop/<id> or discovery/<id>")
-                print(json.dumps(relink.recheck(repo, [a.target], dry_run=a.dry_run, why="a request")))
-                return
-            if a.action == "sweep":
-                from engram import relink
-                r = relink.sweep(repo, dry_run=a.dry_run, replay=json.loads(Path(a.replay).read_text()) if a.replay else None,
-                                 items=[a.target] if a.target else None)
-                if a.out:
-                    Path(a.out).write_text(json.dumps(r, ensure_ascii=False, indent=1))
-                print(json.dumps({k: len(v) if isinstance(v, list) else v for k, v in r.items()}))
-                return
-            if run := _theory_actions().get(a.action):  # a plugin's, as inner work's trail and regroup
-                run(a, d, repo)
-                return
-            if a.action == "change":
-                from engram import theorychange
-                if a.by not in (config.owner_id(), "with-claude"):
-                    sys.exit(f"engram: --by is {config.owner_id()} or with-claude")
-                try:
-                    res = theorychange.apply(repo, theorychange.ops_from_args(a), by=a.by, why=a.why or "", said=a.said or "",
-                                             date=a.date, dry_run=a.dry_run)
-                except theorychange.ChangeError as e:
-                    sys.exit(f"engram: {e}")
-                for l, drawn in res.drawn.items():
-                    print(f"{l}: {drawn}")
-                print(("would write" if a.dry_run else "written") + f": {len(res.ops)} change(s)"
-                      + (f"; the evidence re-check runs in the background ({res.change})" if res.structural and not a.dry_run else ""))
-                return
-            g = theory.load(repo, asof=a.as_of)
-            print(theory.mermaid(g) if a.mermaid else theory.text(g))
-            if a.as_of and not a.mermaid:
-                print(theory.files_then(repo, g, a.as_of))
-            return
-    sys.exit("engram: no theory graph here")
-
-
-def _theory_actions() -> dict:
-    return {name: run for actions in plugin.each("theory") for name, run in actions().items()}
-
-
-def cmd_lenses(a):
-    got = []
-    for d in resolve(Path.cwd(), config.load(), a.domain):
-        if about := search.repo_conf(d).weights.about:
-            got.append({"domain": d, "lens": None, "about": about, "for": ""})
-        got += [{"domain": d, "lens": name, "about": l.about, "for": l.for_} for name, l in search.lenses(d).items()]
-    if a.json:
-        print(json.dumps(got, ensure_ascii=False, indent=1))
-        return
-    for g in got:
-        print(f"{g['lens'] or '(no lens)'} [{g['domain']}]: {g['about']}" + (f"\n  for: {g['for']}" if g["for"] else ""))
-
-
-WINDOW = 30_000  # Claude Code's default Bash output window, in force wherever setup hasn't raised it
-
-
-def cmd_show(a):
-    own = None if a.domain else repo_domain(Path.cwd(), config.load())  # its own repo's record first, then the rest
-    domains = sorted(resolve(Path.cwd(), config.load(), a.domain or "all"), key=lambda d: d != own)
-    choices, long, room = [], False, _room()
-    for d in domains:
-        idx = open_index(index_path(d), readonly=True)
-        ref = _registered(d, a.ref)
-        row, near = idx.resolve(ref) if idx else (None, [])
-        if near and "#" not in ref:  # a whole document, by its path or id
-            row = idx.whole(near[0]["ref"].partition("#")[0])
-        if row:
-            who = labels.who(row.get("author", ""), search.labels_people(d))
-            head = (f"{row['title']}\nref: {row['ref']}\nfrom: {row['pointer']}" + (f"\nby: {who}" if who else "")
-                    + (f"\n{config.voice(labels.KEY)}" if labels.coded(who) else "") + "\n")
-            if ("#" not in row["ref"] and not a.as_of and len(f"{head}\n{row['body']}\n") > room
-                    and (secs := idx.resolve(row["ref"])[1])):  # a document past the window: its sections
-                row, near, long = None, secs, True
-        if idx:
-            idx.close()
-        if row:
-            usage.log_open(d, row["ref"], a.search)
-            got = {"domain": d, "ref": row["ref"], "title": row["title"], "from": row["pointer"], "by": who,
-                   "body": row["body"]}
-            if a.as_of:  # as it stood then, from git: its own file, or the old home it moved from
-                from engram import asof
-                repo = config.load()[d].repo
-                then = asof.stood(repo, row["ref"], a.as_of, row.get("pointer", "")) if repo else None
-                where = f", then at {then[2]}" if then and then[2] != row["ref"] else ""
-                got |= {"as_of": a.as_of, "committed": then[0] if then else None, "then_at": then[2] if then else None,
-                        "body": then[1] if then else None}
-                said = f"as of {a.as_of}: " + (f"the version committed {then[0]}{where}\n\n{then[1]}" if then
-                                               else "neither it nor an old home of it was in git yet")
-            print(json.dumps(got, ensure_ascii=False, indent=1) if a.json else f"{head}\n{said if a.as_of else row['body']}")
-            return
-        choices += near
-    if choices:
-        secs = {}
-        for r in choices:  # a long section's chunks, once
-            secs.setdefault(r.get("parent") or r["ref"], r["title"].rsplit(" › ", 1)[-1])
-        if a.json:
-            print(json.dumps({"ref": a.ref, "past_window": room if long else None,
-                              "sections": [{"title": t, "ref": sec} for sec, t in secs.items()]}, ensure_ascii=False, indent=1))
-            return
-        print(f"{a.ref!r} is past the {room:,} characters show prints whole; its sections:" if long
-              else f"no section {a.ref!r}; the sections of that file:")
-        for sec, title in secs.items():
-            print(f"- {title}\n  ref: {sec}")
-        return
-    sys.exit(f"engram: no record {a.ref!r} in {', '.join(domains)}")
-
-
-def _registered(domain: str, ref: str) -> str:
-    """A document end through the record's registry (engram.docreg): `doc-…#anchor`, or an old `path#Heading` whose
-    file moved or heading was renamed, as the index names it now; a bare `doc-…` is its document's path. Anything else
-    is returned as given."""
-    repo = config.load()[domain].repo
-    if not repo or not record_toml(repo).exists() or not ("#" in ref or ref.startswith("doc-")):
-        return ref
-    from engram import docreg
-    w = docreg.Registry(Path(repo)).resolve(ref)
-    return (w.ref if "#" in ref else w.path) if w else ref
-
-
-def cmd_feedback(a):
-    usage.log_feedback(a.domain, a.search_id, a.verdict, a.note)
-    print("noted")
-
-
-def cmd_ingest(a):
-    doms = config.load()
-    names = [a.domain] if a.domain else [n for n, d in doms.items() if d.repo]
-    failed = False
-    if a.source in ("sessions", "all"):
-        print(f"sessions: {sessions.ingest(doms)}")
-        print(f"summaries indexed: {summarize.index_all()}")
-        (data_path("sessions-last.txt")).write_text(datetime.now().astimezone().isoformat(timespec="seconds"))
-        if a.source == "sessions":
-            return
-    from engram import pack
-    read = False
-    for n in names:
-        p = pack.load(n)
-        read |= a.source in ("sections", "all") or a.source in p.read
-        if a.source in ("sections", "all"):
-            lines = [ingest.record(n)]
-            if a.source == "all" and p.on_request:
-                lines += ingest.asked(n, sorted(p.on_request))
-        elif a.source in p.read:
-            lines = ingest.asked(n, [a.source])
-        else:
-            continue
-        for line in lines:
-            failed |= " failed: " in line
-            print(line, file=sys.stderr if " failed: " in line else sys.stdout)
-    if not read:
-        sys.exit(f"engram: no pack reads a source called {a.source}")
-    if failed:
-        sys.exit(1)
-
-
-def cmd_health(a):
-    from engram import health
-    lines = health.report()
-    placed = health.placed(lines)
-    if a.json:
-        print(json.dumps([{"line": t, "problem": p} for t, p in placed if p or not a.problems], ensure_ascii=False, indent=1))
-    else:
-        print("\n".join(t for t, p in (placed if a.problems else lines) if p or not a.problems) or "no problems")
-    if any(p for _, p in lines):
-        sys.exit(1)
-
-
-def cmd_stats(a):
-    for d in config.load():
-        idx = open_index(index_path(d), readonly=True)
-        if idx is None:
-            continue
-        for r in idx.db.execute("SELECT source, class, kind, count(*) n FROM doc GROUP BY 1, 2, 3 ORDER BY n DESC"):
-            print(f"{d}\t{r['source']}\t{r['class']}\t{r['kind']}\t{r['n']}")
-        idx.close()
-
-
-def cmd_lint(a):
-    from engram import docreg
-    root = _folder(a.repo)
-    bad = lint.staged_event_violations(root)
-    if bad:
-        print("engram lint: event files and notes are append-only; these staged changes edit, delete or rename one:", file=sys.stderr)
-        for b in bad:
-            print("  " + b, file=sys.stderr)
-        sys.exit(1)
-    for check in plugin.each("lint"):  # a plugin's own rules for what a commit may change
-        if said := check(root):
-            print("\n".join(said), file=sys.stderr)
-            sys.exit(1)
-    problems, fixed = docreg.staged_problems(root)
-    for f in fixed:
-        print(f"engram lint: recorded {f} in {docreg.Registry(root).rel}, staged with this commit", file=sys.stderr)
-    if problems:
-        print("engram lint: links point at what this commit moves or removes, and the registry doesn't say where it went. "
-              "Run the command for each (it stages the record beside your change), then commit again:", file=sys.stderr)
-        for p in problems:
-            print("- " + p, file=sys.stderr)
-        sys.exit(1)
-
-
-def cmd_moved(a):
-    from engram import docreg
+def _try_daemon(host_cfg: HostConfig, method: str, path: str, *, payload: dict[str, Any] | None = None, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    url = f"http://{host_cfg.daemon.host}:{host_cfg.daemon.port}{path}"
     try:
-        print("engram: " + docreg.moved(_repo(a).root, a.old, a.new))
-    except docreg.MoveError as e:
-        sys.exit(f"engram moved: {e}")
+        with httpx.Client(timeout=5.0) as client:
+            if method == "GET":
+                r = client.get(url, params=params)
+            else:
+                r = client.post(url, json=payload or {})
+            if r.status_code < 500:
+                return r.json()
+    except httpx.HTTPError:
+        return None
+    return None
 
 
-def cmd_docs(a):
-    from engram import docreg
-    root = _repo(a).root
-    if a.action == "sync":
-        out = docreg.sync(root, dry_run=a.dry_run)
-        print(f"engram docs: {'would give' if a.dry_run else 'gave'} {out['documents']} documents an id and "
-              f"{out['anchors']} linked headings an anchor")
+def _print_json(data: Any) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _print_search(res: dict[str, Any]) -> None:
+    hits = res.get("hits") or []
+    if not hits:
+        print("No matches.")
         return
-    out = docreg.check(root)
-    print("link ends by kind: " + ", ".join(f"{k} {v}" for k, v in sorted(out["kinds"].items(), key=lambda x: -x[1])))
-    n = sum(len(v) for v in out["dangling"].values())
-    print(f"dangling (a document, heading or thing not in today's files): {n}")
-    for k, rows in out["dangling"].items():
-        for lid, side, end in rows:
-            print(f"  {k}\t{lid}\t{side}\t{end}")
-    if n and a.strict:
-        sys.exit(1)
+    for i, h in enumerate(hits, 1):
+        d = h.get("date") or "undated"
+        dom = f"[{h['domain']}] " if len(res.get("domains") or []) > 1 else ""
+        print(f"{i}. {dom}{h['title']} ({d}, {h['kind']}, {h['author']}) [{h['nid']}]")
+        if h.get("standing"):
+            print(f"   now: {h['standing']}")
+        print(f"   {h['snippet'][:200]}")
+        for v in h.get("versions") or []:
+            print(f"   {v['relation']}: {v.get('date') or ''} {v.get('author') or ''} {v['title']} [{v['nid']}]")
 
 
-def cmd_eval(a):
-    path = Path(a.file).expanduser() if a.file else data_path("eval") / f"{a.domain}.toml"
-    qset = evalset.load(path)
-    qs = evalset.live(qset["q"])
-    if a.only:
-        qs = [q for q in qs if q["id"] in a.only.split(",")]
-    if a.mode == "direct":
-        rows = evalset.run_direct(qs, a.domain)
-    elif a.mode == "replay":
-        prior = Path(a.prior).expanduser() if a.prior else sorted((data_path("eval") / "results").glob(f"{a.domain}-agent-*.json"))[-1]
-        rows = evalset.run_replay(qs, a.domain, prior, a.lens)
-    else:
-        done, todo = evalset.resume(qs, Path(a.resume).expanduser()) if a.resume else ([], qs)
-        new = (evalset.run_answer(todo, a.domain, a.workers, a.model, a.grader if a.grade else None) if a.mode == "answer"
-               else evalset.run_grep(todo, a.domain, Path(a.repo).expanduser(), a.workers, a.model) if a.mode == "grep"
-               else evalset.run_agent(todo, a.domain, a.workers, a.model))
-        got = {r["id"]: r for r in done + new}
-        rows = [got[q["id"]] for q in qs]
-    out = evalset.save(a.domain, a.mode, rows)
-    print(json.dumps(evalset.summarize(rows)), f"\nsaved {out}")
+def _print_timeline(res: dict[str, Any]) -> None:
+    blocks = res.get("timelines") if "timelines" in res else [res]
+    for blk in blocks:
+        rows = blk.get("rows") or []
+        print(f"=== {blk.get('domain', '')} | threads: {', '.join(blk.get('threads') or ['(search)'])}"
+              + (f" | period: {blk['period'][0]}..{blk['period'][1]}" if blk.get("period") else "")
+              + f" | {len(rows)} rows ===")
+        for r in rows:
+            mark = f" [{r['period_mark']}]" if r.get("period_mark") else ""
+            star = "*" if r.get("milestone") else " "
+            th = ",".join(r.get("threads") or []) or "-"
+            print(f"{r['n']:>3}{star} {r.get('date') or '          ':10}{mark}  {th[:24]:24}  {r['author'][:12]:12}  {r['title'][:72]}  [{r['nid']}]")
+        if blk.get("theory"):
+            print("\nTheory touched:")
+            for t in blk["theory"]:
+                counts = ", ".join(f"{k}:{v}" for k, v in t["counts"].items())
+                print(f"  - {t['target']} ({counts})")
 
 
+def _print_now(pic: dict[str, Any]) -> None:
+    print(f"=== {pic.get('domain', '')} (as of {pic.get('today', '')}) ===")
+    if ls := pic.get("last_session"):
+        print(f"\nWhere last session stopped ({ls.get('date') or ''}):")
+        print(ls.get("stopped") or "(none)")
+        if ls.get("since"):
+            print("Saved since:")
+            for s in ls["since"]:
+                print(f"  - {s.get('date') or ''} [{s['kind']}] {s['title']} [{s['nid']}]")
+    if pic.get("upcoming"):
+        print("\nUpcoming:")
+        for u in pic["upcoming"]:
+            print(f"  - {u['date']} [{u['kind']}] {u['title']} [{u['nid']}]")
+    if pic.get("theory"):
+        print("\nTheory:")
+        for t in pic["theory"]:
+            stage = f" / {t['stage']}" if t.get("stage") else ""
+            label = f" ({t['label']})" if t.get("is_suggestion") else ""
+            print(f"  - {t['id']}: {t['title']} [{t['status']}{stage}]{label}")
+    for grp, lines in (pic.get("standings") or {}).items():
+        print(f"\n{grp.title()}:")
+        for ln in lines:
+            print(f"  - {ln}")
+    if pic.get("stopped_recent"):
+        print("\nRecently stopped:")
+        for ln in pic["stopped_recent"]:
+            print(f"  - {ln}")
+    if pic.get("people"):
+        print("\nPeople: " + ", ".join(pic["people"]))
 
 
-def _folder(given: str) -> Path:
-    return folder(given, config.load())
+def _cmd_init(args: argparse.Namespace, host_cfg: HostConfig) -> int:
+    target = Path(args.path).expanduser().resolve()
+    if not target.is_dir():
+        print(f"error: directory does not exist: {target}", file=sys.stderr)
+        return 1
+    name = args.name or target.name.lower().replace(" ", "_")
+    cfg_path = default_host_config_path()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
 
+    existing = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
+    if f"[domains.{name}]" not in existing:
+        block = f'\n[domains.{name}]\npath = "{target}"\n'
+        cfg_path.write_text((existing.rstrip() + "\n" if existing.strip() else f'owner = "{host_cfg.owner}"\n') + block, encoding="utf-8")
 
-def _repo(a) -> store.Store:
-    root = _folder(a.repo) if a.repo else subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
-                                                         text=True).stdout.strip()
-    if not root or not record_toml(root).exists():
-        sys.exit(f"engram: not in a repo with a {RECORD_TOML} (pass --repo)")
-    return store.Store(Path(root))
+    if args.managed and not (target / ".engram" / "domain.toml").exists():
+        (target / ".engram").mkdir(parents=True, exist_ok=True)
+        (target / ".engram" / "domain.toml").write_text(
+            f'name = "{name}"\n\n[store]\nmode = "managed"\ncommit = true\npush = false\n\n[filing]\nenabled = true\nkinds = ["observation", "decision", "plan"]\n',
+            encoding="utf-8",
+        )
 
-
-def _write(st: store.Store, fm: dict, body: str, ends=None):
-    """One event in one commit; a link's document ends (`ends`, the registry) are written as stable ids, with the
-    path and heading kept beside each as a hint."""
-    prefixes = st.config.about.prefixes
-    for a in fm.get("about", []):
-        if prefixes and a.split("/")[0] not in prefixes:
-            sys.exit(f"engram: about {a!r} must start with one of {', '.join(prefixes)}")
-    from engram import pack
-    team = pack.for_repo(st.root).current.team[0]
-    if fm.get("by") and not labels.by_pattern(team).match(fm["by"]):
-        sys.exit(f"engram: --by is {config.owner_id()}, with-claude, claude-suggestion, {team + ':<name> (<role>) ' if team else ''}or other:<who>")
-    with st.transaction() as tx:
-        if ends is not None:
-            from engram import docreg
-            try:
-                fm = docreg.id_ends(ends, st, fm)
-            except docreg.MoveError as e:
-                sys.exit(f"engram: {e}")
-        e = tx.add({**fm, "domain": st.config.domain.name}, body)
-        if fm.get("supersedes"):  # a correction is an entry plus its link, which chains read, filed as `engram link` files it
-            tx.add({**_link(st, e.id, "evidence:supersedes", fm["supersedes"], author=fm.get("author")),
-                    "domain": e.fm["domain"]}, "corrected")
-    print(f"engram: added {e.id} ({e.kind} {e.date})")
-
-
-def cmd_add(a):
-    st = _repo(a)
-    if not dates.valid(a.date):
-        sys.exit("engram: --date is YYYY, YYYY-MM, YYYY-MM-DD or not-sure")
-    from engram import pack
-    cur = pack.for_repo(st.root).current
-    if cur.entity_kind and a.kind == cur.entity_kind and (not a.entity or a.status not in cur.statuses):
-        sys.exit(f"engram: a {a.kind} needs --entity and --status {'|'.join(cur.statuses)}")
-    body = "" if sys.stdin.isatty() else sys.stdin.read()
-    fm = {"title": a.title, "date": a.date, "date_note": a.date_note, "reported": a.reported,
-          "approx": "true" if a.date_note and "approx" in a.date_note else "", "kind": a.kind,
-          "about": [x.strip() for x in (a.about or "").split(",") if x.strip()], "by": a.by, "confidence": a.confidence,
-          "entity": a.entity, "status": a.status, "dose": a.dose, "supersedes": a.supersedes, "landmark": a.landmark,
-          "author": a.author}
-    _write(st, fm, body)
-
-
-def cmd_status(a):
-    st = _repo(a)
-    _write(st, {"title": f"{a.thread} → {a.status}", "date": a.date or datetime.now().date().isoformat(), "kind": "status",
-                "about": [a.thread], "status": a.status, "author": a.author}, a.why)
-
-
-def cmd_link(a):
-    from engram import docreg
-    st = _repo(a)
-    reg = docreg.Registry(st.root)
-    _write(st, _link(st, a.source, a.rel, a.target, reg, a.date, a.weight, a.author), a.why,
-           ends=reg if reg else None)  # ids once the record keeps a registry (engram docs sync)
-
-
-def _link(st: store.Store, source: str, family_rel: str, target: str, reg=None, date: str | None = None,
-          weight: str | None = None, author: str = "claude") -> dict:
-    """A link's front matter as `engram link` files it, dated the day it's filed unless given: its rel one the record
-    allows, never a second copy of a filed link."""
-    family, _, rel = family_rel.partition(":")
-    rels = st.config.links.rels(family)
-    if rels and rel not in rels:
-        sys.exit(f"engram: {family} links are {', '.join(rels)}")
-
-    def now(x):  # where an end stands now, so an old path#Heading and its id end are the same link
-        w = reg.resolve(x) if reg else None
-        return w.ref if w else x
-    same = next((e for e in st.events(kind="link") if (now(str(e.fm.get("from"))), now(str(e.fm.get("to"))), e.fm.get("family"),
-                 e.fm.get("rel")) == (now(source), now(target), family, rel)), None)
-    if same:  # links are append-only, so a second copy could never be taken back
-        sys.exit(f"engram: that link is already filed ({same.id}): {same.body}")
-    # what the link is about: the stories its ends sit on (an entry's own `about`), or the ends themselves where they
-    # are things the record's `about` names (node/C, discovery/D01); record ids and document sections aren't `about` values
-    prefixes = st.config.about.prefixes
-    ends = {e.id: e for e in st.events() if e.id in (source, target)}
-    about = [x for end in (source, target) for x in (ends[end].about if end in ends else [end])
-             if not prefixes or x.split("/")[0] in prefixes]
-    return {"title": f"{source} {rel} {target}", "date": date or datetime.now().date().isoformat(), "kind": "link",
-            "about": list(dict.fromkeys(about)), "from": source, "to": target, "family": family, "rel": rel,
-            "weight": weight, "author": author}
-
-
-def _payload(a) -> dict:
-    raw = a.payload if getattr(a, "payload", None) else ("" if sys.stdin.isatty() else sys.stdin.read())
+    fresh_host = load_host_config(cfg_path)
+    svc = EngramService(fresh_host)
     try:
-        return json.loads(raw) if raw.strip() else {}
-    except json.JSONDecodeError:
-        return {}
+        res = svc.sync_domain(name)
+    finally:
+        svc.close()
+    print(f"Initialized domain {name!r} ({target}): {res['total']} records indexed.")
+    return 0
 
 
-def cmd_capture(a):
-    from engram import capture, hourly
-    if a.action in ("install", "uninstall"):
-        from engram import setup
-        print("\n".join(setup.install() if a.action == "install" else setup.uninstall()))
-    elif a.action == "status":
-        from engram import setup
-        print("\n".join(setup.status(_folder(a.repo) if a.repo else None)))
-    elif a.action == "refile":
-        if not a.sessions:
-            sys.exit("engram capture refile: name at least one session id prefix")
-        missing = []
-        for pre, hits in capture.refile(a.sessions).items():
-            for h in hits:
-                print(f"{h}: the next run reads it again")
-            missing += [] if hits else [pre]
-        if missing:
-            sys.exit(f"no session filed starts with: {', '.join(missing)}")
-    elif a.action == "repair":
-        from engram import setup
-        if why := setup.refused().get("job"):
-            sys.exit(f"engram capture repair: the box's jobs are left alone: {why}")
-        done = setup.repair_jobs() + setup.repair_user()
-        for r in done:
-            print(f"{'repaired' if r['ok'] else 'failed'}: {r['what']}"
-                  + (f" ({r['error']})" if r["error"] else ""))
-        if any(not r["ok"] for r in done):
-            sys.exit(1)
-    elif a.action == "retry":
-        from engram import parking
-        print(f"{parking.retry()} set aside; the next run tries each again")
-    elif a.action == "check":
-        line = (hourly.anywhere_start if a.anywhere else hourly.session_start)(_payload(a))
-        if line:
-            print(line)
-    else:
-        out = hourly.run(dry_run=a.dry_run or a.prompt_only, ask=capture.prompt_only if a.prompt_only else None)
-        if a.json:
-            print(json.dumps(out, ensure_ascii=False, default=str))
-        else:
-            if a.dry_run and not a.prompt_only:
-                for f in out["would_file"]:
-                    print(json.dumps(f, ensure_ascii=False))
-            for d in out["dropped"]:
-                print(f"dropped: {json.dumps(d, ensure_ascii=False)}")
-            for k in out.get("kept", []):
-                print(f"kept: {json.dumps(k, ensure_ascii=False)}")
-            for r in out["repairs"]:
-                print(f"repaired: {r['what']}" + ("" if r["ok"] else f" (failed: {r['error']})"))
-            for d, n in out["narrowing"].items():
-                if n:
-                    print(f"narrowing {d}: {json.dumps(n)}")
-            print(f"engram capture run: {out['sessions']} sessions read, {out['filed']} filed, {len(out['dropped'])} dropped, "
-                  f"${out['usd']:.2f}" + (" (another run is going)" if out["skipped"] else "") +
-                  (f"; error: {out['error']}" if out.get("error") else ""))
-        if out.get("error"):  # the job's own exit says it failed, as launchd and systemd record it
-            sys.exit(1)
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="engram", description="Engram v2: local-first memory & hybrid search engine")
+    p.add_argument("--version", action="version", version=f"engram {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
 
+    p_init = sub.add_parser("init", help="Register a repo or Obsidian vault and build its hybrid index")
+    p_init.add_argument("path", help="Folder or git repo path")
+    p_init.add_argument("--name", help="Domain name (defaults to folder name)")
+    p_init.add_argument("--managed", action="store_true", help="Create a starter .engram/domain.toml for managed filing")
 
-def cmd_review(a):
-    """The value review (docs/technical.md, "The value review") of one session on demand."""
-    from engram import review
-    r = review.on_demand(a.session, a.dry_run)
-    print(review.summary(r) + (f"\nstate in {r['state']}" if a.dry_run else ""))
+    p_ing = sub.add_parser("ingest", help="Incrementally refresh index(es)")
+    p_ing.add_argument("--repo", help="Domain name, comma list, or 'all'")
+    p_ing.add_argument("--all-sources", action="store_true", help="Include on_request external sources")
+    p_ing.add_argument("--json", action="store_true")
 
+    p_s = sub.add_parser("search", help="Hybrid FTS5 + semantic vector search")
+    p_s.add_argument("query")
+    p_s.add_argument("--repo")
+    p_s.add_argument("--lens")
+    p_s.add_argument("--after")
+    p_s.add_argument("--before")
+    p_s.add_argument("--kind")
+    p_s.add_argument("--as-of")
+    p_s.add_argument("--limit", type=int, default=10)
+    p_s.add_argument("--json", action="store_true")
 
-def cmd_release(a):
-    """The release (docs/operations.md, "The release"), from the engram checkout it's run in."""
-    from engram import release
-    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    if r.returncode:
-        sys.exit("engram release: run it from a checkout of engram")
-    source = Path(r.stdout.strip())
-    try:
-        tag = release.to_tag(source, a.tag) if a.tag else release.release(source)
-    except (RuntimeError, subprocess.CalledProcessError) as e:
-        raise SystemExit(f"engram release: {e}" + (f"\n{e.stderr.strip()}" if getattr(e, "stderr", None) else ""))
-    print(f"engram: the release runs {tag}, pins {release.pins()}")
+    p_tl = sub.add_parser("timeline", help="One-call chronological timeline with revision chains and theory")
+    p_tl.add_argument("query")
+    p_tl.add_argument("--repo")
+    p_tl.add_argument("--as-of")
+    p_tl.add_argument("--limit", type=int, default=200)
+    p_tl.add_argument("--json", action="store_true")
 
+    p_now = sub.add_parser("now", help="Current standings, active theory, upcoming items, and last session handoff")
+    p_now.add_argument("--repo")
+    p_now.add_argument("--json", action="store_true")
 
-def cmd_setup(a):
-    from engram import setup
-    print("\n".join(setup.setup(_folder(a.repo), Path(a.launch_agents_dir).expanduser() if a.launch_agents_dir else None,
-                               load=not a.no_load)))
+    p_sh = sub.add_parser("show", help="Open a record by ref, 6-char nid, or doc id")
+    p_sh.add_argument("ref")
+    p_sh.add_argument("--repo")
+    p_sh.add_argument("--as-of")
+    p_sh.add_argument("--json", action="store_true")
 
+    p_add = sub.add_parser("add", help="Add an append-only dated entry")
+    p_add.add_argument("title")
+    p_add.add_argument("--body", default="")
+    p_add.add_argument("--kind", default="observation")
+    p_add.add_argument("--date")
+    p_add.add_argument("--about", action="append", default=[])
+    p_add.add_argument("--supersedes")
+    p_add.add_argument("--repo")
 
-def cmd_teardown(a):
-    from engram import setup
-    print("\n".join(setup.teardown(_folder(a.repo))))
+    p_lk = sub.add_parser("link", help="Append a typed link to events/links.jsonl")
+    p_lk.add_argument("from_ref")
+    p_lk.add_argument("rel")
+    p_lk.add_argument("to_ref")
+    p_lk.add_argument("--family", default="timeline")
+    p_lk.add_argument("--note", default="")
+    p_lk.add_argument("--repo")
 
+    p_fix = sub.add_parser("fix", help="Commit a mechanical correction to append-only files")
+    p_fix.add_argument("files", nargs="+")
+    p_fix.add_argument("--why", required=True)
+    p_fix.add_argument("--repo")
 
-def cmd_nodes(a):
-    st = _repo(a)
-    drop = sections.prune_nodes(st.root, dry_run=a.dry_run)
-    for line in drop:
-        print(f"{'would drop' if a.dry_run else 'dropped'}: {json.loads(line)['ref']}")
-    print(f"engram nodes prune: {len(drop)} rows for files that are gone" + (" (dry run)" if a.dry_run else ""))
+    p_lint = sub.add_parser("lint", help="Pre-commit integrity check for staged files")
+    p_lint.add_argument("--staged", action="store_true", help="Check staged git changes (default)")
+    p_lint.add_argument("--repo")
 
+    p_th = sub.add_parser("theory", help="Show theory graph")
+    p_th.add_argument("--repo")
+    p_th.add_argument("--as-of")
+    p_th.add_argument("--json", action="store_true")
 
-def cmd_exclude(a):
-    from engram import setup
-    st = _repo(a)
-    added = setup.exclude(st, a.path, dry_run=a.dry_run)
-    print(f"engram exclude: {a.path} " + ("would be" if a.dry_run and added else "is now" if added else "was already")
-          + " kept out of the index")
+    p_tr = sub.add_parser("trail", help="Show chronological belief trail")
+    p_tr.add_argument("belief_id")
+    p_tr.add_argument("--repo")
+    p_tr.add_argument("--json", action="store_true")
 
+    p_src = sub.add_parser("source", help="Save an external source for compiled wiki domains")
+    src_sub = p_src.add_subparsers(dest="source_cmd", required=True)
+    p_sa = src_sub.add_parser("add")
+    p_sa.add_argument("--title")
+    p_sa.add_argument("--url")
+    p_sa.add_argument("--file")
+    p_sa.add_argument("--text")
+    p_sa.add_argument("--form", default="note")
+    p_sa.add_argument("--by", default="other:unknown")
+    p_sa.add_argument("--repo")
 
-def cmd_fix(a):
-    from engram import fix
-    st = _repo(a)
-    try:
-        done = fix.apply(st, a.paths, a.why, a.drop_link or [], a.drop_run)
-    except fix.Refused as e:
-        sys.exit(f"engram fix: {e}")
-    print(f"engram fix: committed {', '.join(done)}")
+    p_sp = sub.add_parser("spark", help="Record a spark in your own words")
+    p_sp.add_argument("text")
+    p_sp.add_argument("--sparked-by")
+    p_sp.add_argument("--repo")
 
+    p_cap = sub.add_parser("capture", help="Background session capture commands")
+    cap_sub = p_cap.add_subparsers(dest="capture_cmd", required=True)
+    p_cr = cap_sub.add_parser("run")
+    p_cr.add_argument("--repo")
+    p_cr.add_argument("--json", action="store_true")
+    p_crt = cap_sub.add_parser("retry")
+    p_crt.add_argument("--repo")
 
-def cmd_rewire(a):
-    from engram import rewire
-    if a.step == "map":
-        return _vault_map(a)
-    repo = _folder(a.repo).resolve()
-    out = Path(a.out).expanduser() if a.out else data_path("rewire") / repo.name
-    if a.drift:
-        if a.step != "check":
-            sys.exit("engram rewire: --drift goes with check")
-        for why in (found := rewire.drift(repo, introduced=True)):
-            print(f"engram rewire: {why}", file=sys.stderr)
-        sys.exit(1 if found else 0)
-    if a.step == "turns":
-        t = rewire.turns(repo, a.before, also=tuple(a.session or ()))
-        path = rewire.write_turns(t, out / "turns.md")
-        print(json.dumps({k: v for k, v in t.items() if k != "turns"}), f"\nsaved {path}")
-    elif a.step == "analyse":
-        try:
-            res = rewire.analyse(repo)
-        except ValueError as e:
-            sys.exit(f"engram rewire: {e}")
-        (out / "analysis.json").parent.mkdir(parents=True, exist_ok=True)
-        (out / "analysis.json").write_text(json.dumps(res, indent=1, ensure_ascii=False))
-        print(json.dumps(rewire.summary(res)), f"\nsaved {out / 'analysis.json'}")
-    else:
-        res = rewire.check(repo, out, Path(a.canon).expanduser() if a.canon else rewire.CANON, tuple(a.session or ()))
-        print(json.dumps(res, indent=1, ensure_ascii=False))
-        sys.exit(0 if res["ok"] and not res["drift"] else 1)
+    p_h = sub.add_parser("health", help="Show domain health, index counts, and capture status")
+    p_h.add_argument("--problems", action="store_true")
+    p_h.add_argument("--json", action="store_true")
 
+    p_spd = sub.add_parser("spend", help="Show frontier LLM spend breakdown")
+    p_spd.add_argument("--days", type=int, default=30)
+    p_spd.add_argument("--json", action="store_true")
 
-def _vault_map(a):
-    """A vault's reading map: its facts, or `--save <draft> --session <id>` (docs/shape.md, "A vault read your way")."""
-    from engram import rewire
-    a.repo = named(a.repo, config.load()) or a.repo
-    try:
-        facts = rewire.vault_facts(a.repo)
-    except ValueError as e:
-        sys.exit(f"engram rewire: {e}")
-    if not a.save:
-        print(json.dumps(facts, indent=1, ensure_ascii=False))
-        return
-    if not (a.session and a.session[0]):
-        sys.exit("engram rewire: --save needs --session, the interview's session id")
-    if problems := rewire.save_map(a.repo, Path(a.save).expanduser(), a.session[0]):
-        sys.exit("engram rewire: not saved:\n  " + "\n  ".join(problems))
-    print(f"saved {vault_map(a.repo)}\n{ingest.record(a.repo)}")
+    p_srv = sub.add_parser("serve", help="Run engramd local HTTP + watcher + scheduler daemon")
+    p_srv.add_argument("--host")
+    p_srv.add_argument("--port", type=int)
 
+    sub.add_parser("mcp", help="Run MCP server over stdio for Claude Code and Gemini/Antigravity")
 
-def cmd_refine(a):
-    from engram import refine
-    if a.action in ("surface", "conversations", "base", "review", "land", "shown") and not a.repo:
-        sys.exit(f"engram refine {a.action}: name the repo")
-    if a.action in ("run", "install") and a.repo:
-        sys.exit(f"engram refine {a.action}: takes no repo; run one with `engram refine run --repo NAME`")
-    if a.approved:  # a record repo rewired before "apply" built in the session still names it; never a pass in its place
-        sys.exit("engram refine run --approved: \"apply\" builds the spec in this session, on a refinement/ branch in a worktree, "
-                 "each piece landing through `engram refine review <worktree> --spec <spec>` and `engram refine land <worktree>`; "
-                 "don't start a pass instead")
-    a.only = a.only and (named(a.only, config.load()) or a.only)
-    if a.action == "run" and a.only and not (a.print or a.dry_run or a.attached):
-        print(refine.start(a.only))  # a pass on request outlives the session that asked for it
-    elif a.action == "run":
-        print("\n".join(refine.run(a.only, Path(a.dry_run).expanduser().resolve() if a.dry_run else None, a.print,
-                                   attached=a.attached)))
-    elif a.action == "surface":
-        with contextlib.suppress(Exception):  # a session start never fails on this
-            if text := refine.surface(_folder(a.repo)):
-                print(text)
-    elif a.action == "conversations":
-        repo = refine.repos().get(a.repo) or _folder(a.repo).resolve()
-        if not repo.is_dir():
-            sys.exit(f"engram refine conversations: {a.repo} is neither a folder nor one of {', '.join(refine.repos())}")
-        print(refine.conversations(repo, a.days, a.session))
-    elif a.action == "review":
-        from engram import landing
-        passed, told = landing.review(Path(a.repo).expanduser().resolve(), Path(a.spec).expanduser().resolve() if a.spec else None)
-        print(told)
-        sys.exit(0 if passed else 1)
-    elif a.action == "waiting":
-        print(json.dumps(refine.waiting()))
-    elif a.action == "shown":
-        print("marked shown here" if refine.shown(a.repo) else "a later page waits here in its place")
-    elif a.action in ("base", "land"):
-        from engram import landing
-        at = _folder(a.repo).resolve()
-        print(landing.target(at)[1] if a.action == "base" else landing.land(at))
-    else:
-        print(f"timed job: {refine.install()}")
-
-
-def cmd_callers(a):
-    from collections import Counter
-    from engram import callers
-    hits = callers.find([Path(r).expanduser() for r in a.repo or ["."]], a.deleted, tuple(a.name or ()))
-    if a.json:
-        print(json.dumps(hits, indent=1))
-    else:
-        code = [h for h in hits if h["kind"] == "caller"]
-        print(f"callers: {len(code)}")
-        for h in code:
-            print(f"  {h['repo']}/{h['file']}:{h['line']}  ({h['target']})")
-        prose = Counter(f"{h['repo']}/{h['file']}" for h in hits if h["kind"] == "mention")
-        print(f"mentions in prose: {sum(prose.values())} in {len(prose)} files")
-        for f, n in sorted(prose.items()):
-            print(f"  {f}  {n}")
-        print(f"history (records of past runs, left as they were): {sum(h['kind'] == 'history' for h in hits)}")
-    sys.exit(1 if any(h["kind"] == "caller" for h in hits) else 0)
-
-
-def cmd_summarize(a):
-    stems = a.session.split(",") if a.session else None
-    asked = [a.domain] if a.domain else {d for _, d in summarize.known_sessions(stems=stems)} if stems else ()
-    for dom in filter(None, map(config.load().get, asked)):  # an area asked for: a record engram can't use says why
-        config.record(dom.repo)
-    if a.estimate:
-        print(json.dumps(summarize.estimate(a.domain), indent=1))
-        return
-    try:
-        out = summarize.run(a.domain, stems, a.limit, a.workers, a.sample, a.seed)
-    except llm.Outage as e:
-        sys.exit(f"engram: stopped, {type(e).__name__}: {e}. Run it again later to pick up the rest.")
-    out["usd"] = llm.spent(run=llm.where()["run"])
-    out["indexed"] = summarize.index_all()
-    print(json.dumps(out))
-    if out["stopped"]:
-        sys.exit(f"engram: stopped, a session's summary failed: {out['stopped']}. Run it again later to pick up the rest.")
-
-
-REPO = "a repo engram serves, by its name in the config or its folder; a comma list, general or all; default the working directory's"
-REPO_ONE = "a repo engram serves, by its name in the config or its folder; default the working directory's"
-REPO_FOLDER = "the repo, by its name in the config or its folder"
-
-
-GROUPS = {  # how `engram --help` lists core's commands; every one is in one, and a plugin's in the one it names
-    "find in a record": ["search", "timeline", "show", "now", "theory", "lenses", "session"],
-    "write to a record": ["add", "status", "link", "fix", "exclude", "moved", "docs", "nodes", "feedback"],
-    "set up and run": ["setup", "teardown", "capture", "refine", "release", "health"],
-    "index, measure and rewire": ["ingest", "stats", "summarize", "rewire", "eval", "review", "callers", "lint"],
-}
-
-
-def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="engram", formatter_class=argparse.RawDescriptionHelpFormatter,
-                                description="A repo is named the one way every command takes it: --repo <its name in "
-                                            "engram's config, or its folder>, default the working directory's.")
-    sub = p.add_subparsers(dest="cmd", required=True, metavar="<command>")
-
-    s = sub.add_parser("search", help="keyword search over the records in scope")
-    s.add_argument("query")
-    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
-    s.add_argument("--limit", type=int, default=10)
-    s.add_argument("--after", help="only records dated on or after YYYY-MM-DD")
-    s.add_argument("--kind")
-    s.add_argument("--class", dest="cls")
-    s.add_argument("--lens", help="weigh results by a lens (`engram lenses` lists them); default: everything, unweighted")
-    s.add_argument("--as-of", help="each fact at its version current on YYYY-MM-DD; later versions show as changed later")
-    s.add_argument("--as-it-stood", action="store_true", help="with --as-of, leave later versions out")
-    s.add_argument("--explain", action="store_true")
-    s.add_argument("--json", action="store_true")
-    s.set_defaults(fn=cmd_search)
-
-    s = sub.add_parser("timeline", help="whole chains in time order, merged into one: name stories or recurring things, or "
-                       "give free text to pick them by search; no argument lists them")
-    s.add_argument("name", nargs="*", help="story or recurring-thing names, or free text to pick them by search")
-    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
-    s.add_argument("--format", choices=["jsonl", "tsv"], default=os.environ.get("ENGRAM_TIMELINE_FORMAT", "tsv"))
-    s.set_defaults(fn=cmd_timeline)
-
-    s = sub.add_parser("now", help="where things stand: what's current, what's coming, open questions, built from the "
-                       "record")
-    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
-    s.set_defaults(fn=cmd_now)
-
-    s = sub.add_parser("session", help="a chat's messages without tool calls or their output, for one not saved yet")
-    s.add_argument("id", help="the chat's id, or the start of it")
-    s.set_defaults(fn=cmd_session)
-
-    s = sub.add_parser("theory", help="the whole theory graph (conditions, loops with their paths, joins, statuses); "
-                       "`theory change` revises it when the owner agrees; `theory relink` re-checks the evidence after one; "
-                       "`theory sweep [<thing>]` links the whole record's moments to the theory (its loops and Discoveries, or "
-                       "what its own link kinds point at), or to one thing, as a look-back asks; `theory recheck <target>` reads "
-                       "again the links engram placed on one; `theory trail <belief>` gives every statement of the owner's "
-                       "about himself linked to it or to a belief under it, oldest first; `theory regroup` reads them all "
-                       "and adds the guide's suggested groupings")
-    s.add_argument("action", nargs="?", choices=["change", "relink", "sweep", "recheck", *_theory_actions()])
-    s.add_argument("target", nargs="?", help="for recheck: the loop or Discovery whose links engram placed are read again; "
-                   "for sweep: the one thing every record is read against; for trail: the belief")
-    s.add_argument("--skip", type=int, help="for trail: start after this many statements, as a cut trail's header says")
-    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
-    s.add_argument("--mermaid", action="store_true", help="as a Mermaid diagram")
-    s.add_argument("--as-of", help="the graph as it stood on YYYY-MM-DD")
-    s.add_argument("--add-node", help="a new condition or state: node/<name> or state/<name>")
-    s.add_argument("--title", help="the new thing's name")
-    s.add_argument("--short", help="the label a path is drawn with")
-    s.add_argument("--stories", help="the stories it sits on, comma-separated")
-    s.add_argument("--say", help="words that name it in a question, comma-separated")
-    s.add_argument("--about", help="what it is, a sentence or two")
-    s.add_argument("--insert", metavar="LOOP", help="insert --node into LOOP after --after")
-    s.add_argument("--remove", metavar="LOOP", help="take --node out of LOOP")
-    s.add_argument("--after")
-    s.add_argument("--node")
-    s.add_argument("--mechanism", help="the new step's or join's mechanism, one line")
-    s.add_argument("--mechanism-next", help="for --insert: the mechanism of the step out of the new member")
-    s.add_argument("--join", nargs=2, metavar=("FROM", "TO"))
-    s.add_argument("--retire-join", nargs=2, metavar=("FROM", "TO"))
-    s.add_argument("--rel", help="a join's kind")
-    s.add_argument("--strength")
-    s.add_argument("--replaced-by", help="for --retire-join: what replaced it")
-    s.add_argument("--status", metavar="ID", help="change a theory's status to --to")
-    s.add_argument("--to")
-    s.add_argument("--ops", help="a compound change as a JSON list of operations (a file, or - for stdin)")
-    s.add_argument("--why", help="why the model changed (required when anything is retired)")
-    s.add_argument("--said", help="the owner's words agreeing to it, verbatim")
-    s.add_argument("--by", default="with-claude", help="the owner's id, or with-claude")
-    s.add_argument("--date")
-    s.add_argument("--change", help="for relink: the change id")
-    s.add_argument("--force", action="store_true", help="for relink: restart one left running")
-    s.add_argument("--out", help="for sweep: write every proposed, dropped, confirmed and rejected link to this file")
-    s.add_argument("--replay", help="for sweep: land an approved set (its proposals and approved verdicts, as JSON) with no "
-                   "model calls, every guard run against the record as it stands")
-    s.add_argument("--dry-run", action="store_true")
-    s.set_defaults(fn=cmd_theory)
-
-    s = sub.add_parser("lenses", help="the lenses a search can weigh results by, and what each is for")
-    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
-    s.add_argument("--json", action="store_true")
-    s.set_defaults(fn=cmd_lenses)
-
-    s = sub.add_parser("show", help="print a record in full")
-    s.add_argument("ref")
-    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO)
-    s.add_argument("--search", type=int, help="the search id this open came from")
-    s.add_argument("--as-of", help="the record as it stood on this date (YYYY-MM-DD), from git")
-    s.add_argument("--json", action="store_true")
-    s.set_defaults(fn=cmd_show)
-
-    s = sub.add_parser("feedback", help="record a correction to a search")
-    s.add_argument("domain")
-    s.add_argument("search_id", type=int)
-    s.add_argument("verdict", choices=["missed", "outdated", "wrong"])
-    s.add_argument("note")
-    s.set_defaults(fn=cmd_feedback)
-
-    s = sub.add_parser("ingest", help="index the configured repos")
-    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO_FOLDER + "; default every one")
-    s.add_argument("--source", default="sections",
-                   help="sections (the files and what a pack reads before each search), sessions, all, or a source a pack reads on request")
-    s.set_defaults(fn=cmd_ingest)
-
-    s = sub.add_parser("health", help="each area's sources, filing, jobs and repairs; exits 1 when anything is wrong")
-    s.add_argument("--problems", action="store_true", help="only what's wrong, each with the lines it sits under")
-    s.add_argument("--json", action="store_true")
-    s.set_defaults(fn=cmd_health)
-    sub.add_parser("stats", help="row counts by source, class and kind").set_defaults(fn=cmd_stats)
-
-    s = sub.add_parser("lint", help="check a repo's staged changes")
-    s.add_argument("--staged", action="store_true", required=True)
-    s.add_argument("--repo", default=".", help=REPO_FOLDER)
-    s.set_defaults(fn=cmd_lint)
-
-    s = sub.add_parser("moved", help="record where a document or a linked heading went, so links to it still resolve: "
-                                     "engram moved <old path>[#heading] <new path>[#heading]")
-    s.add_argument("old")
-    s.add_argument("new")
-    s.add_argument("--repo", help=REPO_ONE)
-    s.set_defaults(fn=cmd_moved)
-
-    s = sub.add_parser("docs", help="the document registry (events/docs.jsonl): sync gives every indexed document an id "
-                                    "and every linked heading an anchor, in one commit; check counts link ends and "
-                                    "lists any that point at nothing")
-    s.add_argument("action", choices=["sync", "check"])
-    s.add_argument("--repo", help=REPO_ONE)
-    s.add_argument("--dry-run", action="store_true")
-    s.add_argument("--strict", action="store_true", help="check: exit 1 when any end dangles")
-    s.set_defaults(fn=cmd_docs)
-
-    s = sub.add_parser("eval", help="run a fixed question set")
-    s.add_argument("domain")
-    s.add_argument("--mode", choices=["direct", "agent", "replay", "answer", "grep"], default="direct",
-                   help="answer: Claude answers in full through engram search; grep: the same through Read and Grep on the record as it was")
-    s.add_argument("--prior", help="agent results file whose queries a replay reruns; default the latest")
-    s.add_argument("--lens", help="replay: a lens for every query, or auto (each question's kind's lens); default the lens each query had; none drops them")
-    s.add_argument("--file")
-    s.add_argument("--only", help="comma list of question ids")
-    s.add_argument("--workers", type=int, default=4)
-    s.add_argument("--model")
-    s.add_argument("--grade", action="store_true", help="answer mode: also grade each answer against its key (a diagnostic)")
-    s.add_argument("--grader", default="opus", help="model that grades answers")
-    s.add_argument("--repo", help="grep mode: a copy of the record as it was, for the original approach")
-    s.add_argument("--resume", help="an earlier agent or answer results file: keep its answered rows, ask only the rest")
-    s.set_defaults(fn=cmd_eval)
-
-    s = sub.add_parser("add", help="add one event (one lock, one render, one commit)")
-    s.add_argument("--kind", required=True)
-    s.add_argument("--date", required=True)
-    s.add_argument("--reported")
-    s.add_argument("--date-note", dest="date_note")
-    s.add_argument("--about")
-    s.add_argument("--by")
-    s.add_argument("--title")
-    s.add_argument("--confidence")
-    s.add_argument("--entity")
-    s.add_argument("--status")
-    s.add_argument("--dose")
-    s.add_argument("--supersedes")
-    s.add_argument("--landmark", help="the life event this entry dates (a slug: birth)")
-    s.add_argument("--author", default="claude")
-    s.add_argument("--repo", help=REPO_ONE)
-    s.set_defaults(fn=cmd_add)
-
-    s = sub.add_parser("status", help="a status event on a thread")
-    s.add_argument("thread")
-    s.add_argument("status")
-    s.add_argument("--why", required=True)
-    s.add_argument("--date")
-    s.add_argument("--author", default="claude")
-    s.add_argument("--repo", help=REPO_ONE)
-    s.set_defaults(fn=cmd_status)
-
-    s = sub.add_parser("link", help="a link event: engram link <from> <family>:<rel> <to> --why ...")
-    s.add_argument("source")
-    s.add_argument("rel")
-    s.add_argument("target")
-    s.add_argument("--why", required=True)
-    s.add_argument("--weight")
-    s.add_argument("--date")
-    s.add_argument("--author", default="claude")
-    s.add_argument("--repo", help=REPO_ONE)
-    s.set_defaults(fn=cmd_link)
-
-    s = sub.add_parser("capture", help="file what the owner says in a repo's sessions: run (the hourly job), check (the "
-                                       "session-start health check and repair), repair (the box's timed jobs and the check in your own settings put "
-                                       "right, as a release does), status "
-                                       "(whether it's running), install (the "
-                                       "hourly job on its own, for a vault whose summaries are on), uninstall (undoes install), "
-                                       "refile <session-prefix>... (clear sessions' filed mark so the next run reads them "
-                                       "again; deletes nothing), retry (what the hourly job set aside after it failed twice, "
-                                       "tried again at the next run)")
-    s.add_argument("action", choices=["run", "check", "repair", "status", "install", "uninstall", "refile", "retry"])
-    s.add_argument("--anywhere", action="store_true", help="check: the one in your own settings, run in every folder")
-    s.add_argument("sessions", nargs="*", help="refile: session id prefixes")
-    s.add_argument("--payload", help="check: the hook's JSON payload (default: stdin)")
-    s.add_argument("--repo", help="status: just this repo, by its name in the config or its folder")
-    s.add_argument("--dry-run", action="store_true", help="run: ask the model, print what it would file, file nothing")
-    s.add_argument("--prompt-only", action="store_true", help="run: print each prompt; spends nothing, files nothing")
-    s.add_argument("--json", action="store_true", help="run: what it read, filed, dropped, repaired and spent, as JSON")
-    s.set_defaults(fn=cmd_capture, unchecked=("run", "check"))  # the hourly run and session start say a broken config
-
-    s = sub.add_parser("review", help="engram's value review of one session (when the value wasn't there): findings by "
-                                      "count and the cost, recorded for the weekly pass")
-    s.add_argument("session", help="a session id prefix")
-    s.add_argument("--dry-run", action="store_true", help="keep the findings in scratch, out of the weekly pass's evidence")
-    s.set_defaults(fn=cmd_review)
-
-    s = sub.add_parser("release", help="gate main's head, tag it, push the tag and move the hourly job to it; with a "
-                                       "tag: move to that tag (the second box's release, or a rollback)")
-    s.add_argument("tag", nargs="?", help="a tag already made: on a box with no gate of its own, the gated box's release")
-    s.set_defaults(fn=cmd_release)
-
-    s = sub.add_parser("setup", help="set a repo up for capture: the session-start check, git pre-commit, the hourly job")
-    s.add_argument("repo")
-    s.add_argument("--launch-agents-dir", help="where the hourly job's files go (default ~/Library/LaunchAgents on macOS, "
-                   "~/.config/systemd/user on Linux)")
-    s.add_argument("--no-load", action="store_true", help="write the job without loading it")
-    s.set_defaults(fn=cmd_setup)
-
-    s = sub.add_parser("teardown", help="remove exactly what setup added; records are never touched")
-    s.add_argument("repo")
-    s.set_defaults(fn=cmd_teardown)
-
-    s = sub.add_parser("nodes", help="the node list (_nodes.jsonl in the events folder): prune drops rows for files that are gone, "
-                                     "in one commit")
-    s.add_argument("action", choices=["prune"])
-    s.add_argument("--repo", help=REPO_ONE)
-    s.add_argument("--dry-run", action="store_true")
-    s.set_defaults(fn=cmd_nodes)
-
-    s = sub.add_parser("fix", help="edit out a mechanical error (a date never said, a cut title, a correction filed for one): "
-                                   "the listed event files as edited or deleted, and --drop-link lines, in one commit with "
-                                   "an Engram-Fix trailer; a correction the owner learned is a new entry and a revises link instead")
-    s.add_argument("paths", nargs="*")
-    s.add_argument("--why", required=True)
-    s.add_argument("--drop-link", action="append")
-    s.add_argument("--drop-run", metavar="COMMIT", action="append", help="drop every link that run of the evidence sweep filed; "
-                   "name each run a backlog landed in")
-    s.add_argument("--repo", help=REPO_ONE)
-    s.set_defaults(fn=cmd_fix)
-
-    s = sub.add_parser("exclude", help="keep a path of the record out of the index ([index] exclude in its engram.toml), "
-                                       "in one commit")
-    s.add_argument("path")
-    s.add_argument("--repo", help=REPO_ONE)
-    s.add_argument("--dry-run", action="store_true")
-    s.set_defaults(fn=cmd_exclude)
-
-    s = sub.add_parser("rewire", help="rewiring's steps (docs/shape.md, \"Rewiring a repo\"): turns (what the owner "
-                       "typed in the repo's sessions), analyse (its units, names, copies and stale items), check (a proposal "
-                       "against the owner's words and the canon, and drift since the last rewire), map (a vault's tags and properties "
-                       "as written; --save its reading map)")
-    s.add_argument("step", choices=["turns", "analyse", "check", "map"])
-    s.add_argument("repo", help="its folder; map: the vault's domain")
-    s.add_argument("--before", help="only messages before this time (ISO date or datetime)")
-    s.add_argument("--session", action="append", help="turns: also the owner's turns in this session (an id prefix), "
-                   "the jobs interview of a repo with few sessions of its own; check: kinds of ask may cite this session "
-                   "as it stands, the design session; map: the interview's session")
-    s.add_argument("--out", help="the run's folder; default the data folder's rewire/<repo>/")
-    s.add_argument("--canon", help="check against this shape.md instead of engram's own")
-    s.add_argument("--save", help="map: check this draft of the reading map against --session and save it")
-    s.add_argument("--drift", action="store_true", help="check only for drift that what's being committed (the index) "
-                   "brings and HEAD doesn't have, with no run folder")
-    s.set_defaults(fn=cmd_rewire)
-
-    s = sub.add_parser("refine", help="the weekly refinement: run (one pass per repo engram serves, under the week's "
-                       "cap, then the week's page for the owner), surface (spec files that won't parse, for the agent at a session "
-                       "start), install (its timed job), "
-                       "conversations (a repo's week of the owner's messages, for the pass), base (the ref its worktree "
-                       "branches from), review and land (a fresh reviewer's verdict on a pass's worktree, and landing what it "
-                       "passed), waiting and shown (the page this box couldn't open, for a Mac's daily copy to show)")
-    s.add_argument("action", choices=["run", "surface", "install", "conversations", "base", "review", "land", "waiting",
-                                      "shown"])
-    s.add_argument("repo", nargs="?", help="surface, base: the repo's folder; conversations: its folder or its name; review, "
-                   "land: the pass's worktree; shown: the waiting page's key")
-    s.add_argument("--spec", help="review: the approved spec this builds")
-    s.add_argument("--repo", dest="only", metavar="NAME", help="run: only this repo (its name in the config or its folder), even if it passed this week")
-    s.add_argument("--dry-run", metavar="DIR", help="run: each pass lands nothing and writes its plan to DIR/<repo>.md")
-    s.add_argument("--approved", action="store_true", help=argparse.SUPPRESS)  # refused, with the route that replaced it
-    s.add_argument("--print", action="store_true", help="run: print each pass's command; spends nothing")
-    s.add_argument("--attached", action="store_true", help=argparse.SUPPRESS)  # the detached pass itself
-    s.add_argument("--days", type=float, default=7)
-    s.add_argument("--session", help="conversations: one session (id prefix), read whole")
-    s.set_defaults(fn=cmd_refine)
-
-    s = sub.add_parser("callers", help="what still reaches deleted files: code lines (callers, must be zero) and "
-                       "prose lines (mentions, for the instruction diff)")
-    s.add_argument("--deleted", nargs="+", required=True, help="the deleted paths, relative to their repo")
-    s.add_argument("--repo", action="append", help="a repo to search; repeat it; default the working directory")
-    s.add_argument("--name", action="append", help="a retired command to look for too, as it's typed")
-    s.add_argument("--json", action="store_true")
-    s.set_defaults(fn=cmd_callers)
-
-    s = sub.add_parser("summarize", help="summarize sessions (docs/summaries.md)")
-    s.add_argument("--estimate", action="store_true", help="what a full run would take; spends nothing")
-    s.add_argument("--repo", dest="domain", metavar="REPO", help=REPO_FOLDER + "; default every one")
-    s.add_argument("--session", help="comma list of session ids")
-    s.add_argument("--limit", type=int)
-    s.add_argument("--sample", type=int, help="a reproducible sample of this many sessions, picked by --seed")
-    s.add_argument("--seed", default="")
-    s.add_argument("--workers", type=int, default=4)
-    s.set_defaults(fn=cmd_summarize)
-
-    groups = {g: list(cs) for g, cs in GROUPS.items()}
-    for add in plugin.each("commands"):  # a plugin's, in the group it names
-        for c, g in add(sub).items():
-            groups[g].append(c)
-    helps = {c.dest: c.help for c in sub._choices_actions}  # listed by group below, not in one long list
-    sub._choices_actions.clear()
-    for c, sp in sub.choices.items():  # and whole atop each command's own help
-        sp.description = helps[c]
-    p.epilog = "\n\n".join(f"{g}:\n" + "\n".join(f"  {c:<10} {helps[c].split(': ')[0].split('; ')[0]}" for c in cs)
-                            for g, cs in groups.items())
+    p_inst = sub.add_parser("install-service", help="Install systemd user service (Linux) or launchd plist (macOS)")
+    p_inst.add_argument("--write-only", action="store_true")
     return p
 
 
-QUOTED = re.compile(r"`(?:uv run )?engram ([a-z]+(?: [^`]*)?)`")  # an engram command quoted in an instruction file
-
-
-def refused(text: str) -> list[tuple[str, str]]:
-    """Each engram command quoted in `text` (an AGENTS.md, a skill) that this engram refuses as it's spelled, with
-    argparse's reason: an option or a choice it doesn't take. A mention short of its arguments isn't one, and a
-    placeholder (`<ref>`, `${CLAUDE_SESSION_ID}`, `[--skip N]`'s brackets) stands for any value."""
-    out, p = [], parser()
-    commands = p._subparsers._group_actions[0].choices
-    for m in QUOTED.finditer(text):
-        line = re.sub(r"<[^>]*>|\$\{[^}]*\}", "x", m.group(1)).split(" | ")[0]
-        try:
-            words = shlex.split(line.replace("[", "").replace("]", "").replace("...", ""))
-        except ValueError:
-            continue
-        if words[0] not in commands:  # prose: `engram value review`
-            continue
-        said = io.StringIO()
-        try:
-            with contextlib.redirect_stderr(said):
-                p.parse_args(words)
-        except SystemExit as e:
-            why = said.getvalue().strip().splitlines()[-1] if said.getvalue().strip() else ""
-            if e.code and ("unrecognized arguments" in why or "invalid choice" in why and "'x'" not in why):
-                out.append((f"engram {m.group(1)}", why))
-    return out
-
-
-def main(argv=None):
-    a = parser().parse_args(argv)
-    if getattr(a, "as_of", None):  # one form of a day for git, the theory's dates and the period header
-        try:
-            a.as_of = date.fromisoformat(a.as_of).isoformat()
-        except ValueError:
-            sys.exit(f"engram: --as-of takes a day, YYYY-MM-DD, not {a.as_of!r}")
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
     try:
+        host_cfg = load_host_config()
+    except ConfigError as exc:
+        print(f"engram: {exc}", file=sys.stderr)
+        return 1
+
+    if args.cmd == "init":
+        return _cmd_init(args, host_cfg)
+
+    if args.cmd == "serve":
+        import uvicorn
+        from engram.daemon import create_http_app
+
+        svc = EngramService(host_cfg)
+        app = create_http_app(svc, enable_background=True)
+        uvicorn.run(app, host=args.host or host_cfg.daemon.host, port=args.port or host_cfg.daemon.port, log_level="info")
+        return 0
+
+    if args.cmd == "mcp":
+        svc = EngramService(host_cfg)
         try:
-            config.use_zone()
-        except config.ConfigError:  # the hourly run and session start say it where the owner hears it, and go no further
-            if getattr(a, "action", None) not in getattr(a, "unchecked", ()):
-                raise
-        domain = getattr(a, "domain", None)  # one area named, for the spend ledger; a job sets its own where it knows more
-        if isinstance(domain, str) and "," not in domain and domain != "all":  # one repo, by its name or its folder
-            if not (name := named(domain, config.load())):
-                sys.exit(f"engram: {domain} names no repo engram serves (known: {', '.join(config.load())})")
-            domain = a.domain = name
-        with llm.on(job=" ".join(filter(None, [a.cmd, getattr(a, "action", None)])),
-                    area=domain if isinstance(domain, str) and "," not in domain else ""):
-            a.fn(a)
-    except config.ConfigError as e:  # one line naming the file and the key, never a traceback
-        sys.exit(f"engram: {e}")
+            mcp = create_mcp_server(svc)
+            mcp.run(transport="stdio")
+        finally:
+            svc.close()
+        return 0
+
+    if args.cmd == "install-service":
+        unit = install_service(host_cfg, write_only=args.write_only)
+        print(f"Installed service definition: {unit}")
+        return 0
+
+    if args.cmd == "health":
+        res = _try_daemon(host_cfg, "GET", "/v1/health")
+        if res is None:
+            svc = EngramService(host_cfg)
+            try:
+                res = svc.health()
+            finally:
+                svc.close()
+        if args.json:
+            _print_json(res)
+        elif args.problems:
+            probs = res.get("problems") or []
+            print("\n".join(probs) if probs else "no problems")
+        else:
+            print(f"engram {res['version']} | status: {res['status']} | embeddings: {res['embeddings']['mode']} ({res['embeddings']['model']}) | 30d spend: ${res['spend_30d_usd']:.2f}")
+            for d in res["domains"]:
+                print(f"  {d['id']:18} ({d['mode']:8}) docs={d['docs']} edges={d['edges']} vecs={d['vectors']} sync={d['last_sync'] or 'never'}")
+            for p in res.get("problems") or []:
+                print(f"  PROBLEM: {p}")
+        return 1 if res.get("problems") else 0
+
+    if args.cmd == "spend":
+        res = _try_daemon(host_cfg, "GET", "/v1/spend", params={"days": args.days})
+        if res is None:
+            svc = EngramService(host_cfg)
+            try:
+                res = svc.spend(days=args.days)
+            finally:
+                svc.close()
+        if args.json:
+            _print_json(res)
+        else:
+            print(f"Total ({res['days']}d): ${res['total_usd']:.4f}")
+            for r in res["breakdown"]:
+                print(f"  {r['domain']:16} {r['stage']:14} {r['provider']}/{r['model']:12} calls={r['calls']} ${r['usd']:.4f}")
+        return 0
+
+    # Domain-scoped commands
+    try:
+        resolved = resolve_domains(host_cfg, getattr(args, "repo", None)) if args.cmd not in ("show", "capture") else (
+            resolve_domains(host_cfg, args.repo) if getattr(args, "repo", None) else []
+        )
+    except ConfigError as exc:
+        print(f"engram: {exc}", file=sys.stderr)
+        return 1
+
+    domain_names = [d for d, _ in resolved]
+
+    if args.cmd == "lint":
+        dname, rp = resolved[0]
+        errs = RecordStore(rp, load_domain_config(rp, name=dname)).lint_staged()
+        for e in errs:
+            print(f"engram lint: {e}", file=sys.stderr)
+        return 1 if errs else 0
+
+    if args.cmd == "fix":
+        dname, rp = resolved[0]
+        RecordStore(rp, load_domain_config(rp, name=dname)).fix(args.files, args.why)
+        print(f"Fixed {len(args.files)} file(s).")
+        return 0
+
+    if args.cmd == "search":
+        res = _try_daemon(
+            host_cfg,
+            "POST",
+            "/v1/search",
+            payload={
+                "query": args.query,
+                "domains": domain_names,
+                "lens": args.lens,
+                "after": args.after,
+                "before": args.before,
+                "kind": args.kind,
+                "as_of": args.as_of,
+                "limit": args.limit,
+            },
+        )
+        if res is None:
+            svc = EngramService(host_cfg)
+            try:
+                res = svc.search(
+                    args.query,
+                    domains=domain_names,
+                    lens=args.lens,
+                    after=args.after,
+                    before=args.before,
+                    kind=args.kind,
+                    as_of=args.as_of,
+                    limit=args.limit,
+                )
+            finally:
+                svc.close()
+        _print_json(res) if args.json else _print_search(res)
+        return 0
+
+    if args.cmd == "timeline":
+        res = _try_daemon(host_cfg, "POST", "/v1/timeline", payload={"query": args.query, "domains": domain_names, "as_of": args.as_of, "limit": args.limit})
+        if res is None:
+            svc = EngramService(host_cfg)
+            try:
+                res = svc.timeline(args.query, domains=domain_names, as_of=args.as_of, limit=args.limit)
+            finally:
+                svc.close()
+        _print_json(res) if args.json else _print_timeline(res)
+        return 0
+
+    if args.cmd == "now":
+        dname = domain_names[0]
+        res = _try_daemon(host_cfg, "GET", f"/v1/domains/{dname}/now")
+        if res is None:
+            svc = EngramService(host_cfg)
+            try:
+                res = svc.now(dname)
+            finally:
+                svc.close()
+        _print_json(res) if args.json else _print_now(res)
+        return 0
+
+    if args.cmd == "show":
+        d_opt = domain_names[0] if domain_names else None
+        params = {k: v for k, v in {"domain": d_opt, "as_of": args.as_of}.items() if v}
+        res = _try_daemon(host_cfg, "GET", f"/v1/show/{args.ref}", params=params)
+        if res is None:
+            svc = EngramService(host_cfg)
+            try:
+                res = svc.show(args.ref, domain=d_opt, as_of=args.as_of)
+            finally:
+                svc.close()
+        if not res or "error" in res:
+            print(f"not found: {args.ref}", file=sys.stderr)
+            return 1
+        if args.json:
+            _print_json(res)
+        else:
+            print(f"# {res['title']} ({res.get('date') or 'undated'}, {res['kind']}, {res['author']}) [{res['nid']}]\n{res['pointer']}\n\n{res['body']}")
+        return 0
+
+    svc = EngramService(host_cfg)
+    try:
+        if args.cmd == "ingest":
+            out = [svc.sync_domain(d, include_on_request=args.all_sources) for d in domain_names]
+            if args.json:
+                _print_json(out)
+            else:
+                for item in out:
+                    print(f"{item['domain']}: total={item['total']} (+{item['inserted']} ~{item['updated']} -{item['removed']})")
+            return 0
+        if args.cmd == "add":
+            res = svc.add_entry(domain_names[0], title=args.title, body=args.body, kind=args.kind, date_str=args.date, about=args.about, supersedes=args.supersedes)
+            print(f"Added {res['id']} ({res['path']})")
+            return 0
+        if args.cmd == "link":
+            svc.add_link(domain_names[0], from_ref=args.from_ref, rel=args.rel, to_ref=args.to_ref, family=args.family, note=args.note)
+            print(f"Linked {args.from_ref} --{args.rel}--> {args.to_ref}")
+            return 0
+        if args.cmd == "theory":
+            res = svc.theory(domain_names[0], as_of=args.as_of)
+            if args.json:
+                _print_json(res)
+            else:
+                for it in res["items"]:
+                    ev = ", ".join(f"{k}:{v}" for k, v in it["evidence"].items())
+                    print(f"- {it['id']}: {it['title']} [{it['status']}] ({it['label']})" + (f" [{ev}]" if ev else ""))
+            return 0
+        if args.cmd == "trail":
+            res = svc.trail(domain_names[0], args.belief_id)
+            if args.json:
+                _print_json(res)
+            else:
+                print(f"Belief trail: {res['belief']} ({res['count']} statements)")
+                for s in res["statements"]:
+                    print(f"  {s.get('date') or 'undated'} [{s['nid']}] “{s['said']}”")
+            return 0
+        if args.cmd == "source" and args.source_cmd == "add":
+            res = svc.source_add(domain_names[0], title=args.title, url=args.url, file_path=args.file, text=args.text, form=args.form, by=args.by)
+            print(f"Saved source {res['id']}: {res['title']}")
+            return 0
+        if args.cmd == "spark":
+            res = svc.spark_add(domain_names[0], args.text, sparked_by=args.sparked_by)
+            print(f"Saved spark {res['id']}: {res['title']}")
+            return 0
+        if args.cmd == "capture":
+            if args.capture_cmd == "run":
+                res = svc.capture_run(domain_names or None)
+                if args.json:
+                    _print_json(res)
+                else:
+                    print(f"capture {res['run_id']}: ok={res['ok']} sessions={res['sessions_read']} filed={res['filed']} dropped={res['dropped']} ${res['usd']:.4f}")
+                return 0 if res["ok"] else 1
+            if args.capture_cmd == "retry":
+                res = svc.capture_retry(domain_names[0] if domain_names else None)
+                print(f"Cleared {res['cleared']} parked item(s).")
+                return 0
+    finally:
+        svc.close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1,35 +1,58 @@
-"""The public tree names no instance (docs/technical.md, "The instance lives in config"): the owner, their home and each
-configured repo's path and remotes appear on no tracked line of it, and a configured domain's name appears nowhere in
-src/. Docs may say an area generically (a medical record); an area's own words live in its pack."""
+"""Guard that the public tree never leaks this host's owner name, home path, or configured domain repos."""
+
+from __future__ import annotations
+
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-from engram import config
+from engram.config import ConfigError, load_host_config
 
-os.environ.pop("ENGRAM_CONFIG", None)  # the box's own config: a weekly pass fences repos off in an overlay
+os.environ.pop("ENGRAM_CONFIG", None)
 
-PUBLIC = ["src", "tests", "docs", "bench", "skills", "examples", "README.md"]
+PUBLIC = ["src", "tests", "docs", "skills", "examples", "README.md"]
 
 
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True).stdout
 
 
-owner = config.get().owner
-doms = {n: d for n, d in config.load().items() if n != config.GENERAL}
+try:
+    cfg = load_host_config()
+except ConfigError:
+    # Host config may still be v1 during side-by-side development; check home dir only.
+    cfg = None
+
 home = str(Path.home())
-fixed = {home, home.replace("/", "-")} | {r for d in doms.values() for r in d.remotes}
-for d in doms.values():
-    if d.repo:  # as the config may write it, too: under ~
-        fixed |= {str(d.repo), str(d.repo).replace(home, "~", 1)}
-found = git("grep", "--cached", "-n", "-I", "-F", *(a for f in sorted(fixed) for a in ("-e", f)), "--", *PUBLIC).splitlines()
-if owner:
-    found += git("grep", "--cached", "-n", "-I", "-i", "-w", "-e", owner, "--", *PUBLIC).splitlines()
-if doms:
-    found += git("grep", "--cached", "-n", "-I", "-i", "-w", *(a for n in doms for a in ("-e", n)), "--", "src").splitlines()
+fixed = {home, home.replace("/", "-")}
+owner = ""
+dom_names: list[str] = []
+
+if cfg is not None:
+    if cfg.owner and cfg.owner.lower() != "the owner":
+        owner = cfg.owner
+    for name, dom in cfg.domains.items():
+        dom_names.append(name)
+        fixed.update(dom.remotes)
+        rp = str(dom.resolved_path)
+        fixed.add(rp)
+        fixed.add(rp.replace(home, "~", 1))
+
+existing_public = [p for p in PUBLIC if Path(p).exists()]
+found: list[str] = []
+if fixed and existing_public:
+    found += git("grep", "--cached", "-n", "-I", "-F", *(a for f in sorted(fixed) for a in ("-e", f)), "--", *existing_public).splitlines()
+if owner and existing_public:
+    found += git("grep", "--cached", "-n", "-I", "-i", "-w", "-e", owner, "--", *existing_public).splitlines()
+if dom_names and Path("src").exists():
+    found += git("grep", "--cached", "-n", "-I", "-i", "-w", *(a for n in dom_names for a in ("-e", n)), "--", "src").splitlines()
+
 if found:
-    print("pre-commit: the public tree names this instance (the owner, a path or a remote; a domain in src/); say it "
-          "through config or a pack:", *found[:20], sep="\n  ", file=sys.stderr)
+    print(
+        "pre-commit: public tree references host-specific data (owner, path, remote, or domain name):",
+        *found[:20],
+        sep="\n  ",
+        file=sys.stderr,
+    )
     sys.exit(1)

@@ -1,301 +1,544 @@
-"""Every model call engram makes goes through here: `ask` (no tools, a fresh empty folder) and `agent` (a question set's
-run with tools); the weekly pass starts `claude` through `spawn`, and its reviewer through `run`. Each call has a
-timeout, past which `claude` is ended, fails as a kind its caller can act on, and writes its row in the spend ledger as
-it ends, whatever happened (docs/technical.md, "Model calls")."""
-import contextlib
-import contextvars
+"""Frontier-only schema-constrained LLM gateway, spend ledger, and two-strike parking.
+
+Every model call uses a frontier model with native JSON Schema enforcement
+(`claude -p --json-schema` or `agy -p --json-schema`) so nuance is never dropped
+and replies never rely on brittle prose scraping.
+"""
+
+from __future__ import annotations
+
 import hashlib
 import json
 import os
-import re
+import signal
 import sqlite3
 import subprocess
 import tempfile
 import time
 import uuid
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, Callable, TypeVar
 
-from engram import claude_env
-from engram.paths import data_path
+from pydantic import BaseModel, ValidationError
 
-SYSTEM = "You turn records into strict JSON. Reply with JSON only."
-TIMEOUT = 600  # seconds: the longest call measured, a session's read, took under 6 (docs/technical.md, "Model calls")
-CAP = 5.0  # dollars one call may spend (`--max-budget-usd`), and what one timed out, or with no cost reported, counts at
+from engram.config import HostConfig, LLMConfig
 
-
-class Failure(RuntimeError):
-    """A call that failed instead of answering."""
+T = TypeVar("T", bound=BaseModel)
 
 
-class Outage(Failure):
-    """No call can answer until the owner signs in again, the limit resets or the CLI can start: a run stops for every
-    area."""
+# ---------------------------------------------------------------------------
+# Typed errors
+# ---------------------------------------------------------------------------
 
 
-class LoggedOut(Outage):
-    """The CLI isn't signed in, or its sign-in was refused."""
+class LLMError(RuntimeError):
+    """Base error for model calls."""
 
 
-class UsageLimit(Outage):
-    """The plan's usage limit, or a rate limit, refused the call."""
+class OutageError(LLMError):
+    """Auth, usage-limit, or missing-CLI error that stops the run without moving watermarks."""
 
 
-class NotStarted(Outage):
-    """The CLI didn't start (not on the job's PATH, not runnable): no call was made, nor will one be on this box."""
+class LoggedOutError(OutageError):
+    pass
 
 
-class TimedOut(Failure):
-    """No answer within the call's timeout; `claude` was ended."""
+class UsageLimitError(OutageError):
+    pass
 
 
-class Unreadable(Failure):
-    """It answered, but not with the JSON object it was asked for."""
+class NotStartedError(OutageError):
+    pass
 
 
-class Failed(Failure):
-    """Any other failure: an error the CLI or the API reported, or output that isn't the CLI's."""
+class TimedOutError(LLMError):
+    pass
 
 
-LOGGED_OUT = re.compile(r"/login|not logged in|invalid api key|authenticat|oauth token|\b40[13]\b", re.I)
-LIMIT = re.compile(r"usage limit|hit your (\w+ )*limit|(5-hour|weekly|session|daily|monthly) limit|spend limit|"
-                   r"out of (usage )?credits|credit balance|rate.?limit|\b429\b", re.I)
+class UnreadableError(LLMError):
+    pass
 
 
-# --- where a call is made from -------------------------------------------------------------------------------------
-
-_AT = contextvars.ContextVar("engram_call_at", default={"job": "", "run": "", "area": "", "stage": ""})
-
-
-@contextlib.contextmanager
-def on(**where: str):
-    """The calls made inside are this job's, area's and stage's in the ledger; naming a job starts a run of it, under a
-    fresh id unless `run` names one. Yields what's in effect."""
-    now = {**_AT.get(), **where}
-    if "job" in where and "run" not in where:
-        now["run"] = uuid.uuid4().hex[:12]
-    token = _AT.set(now)
-    try:
-        yield now
-    finally:
-        _AT.reset(token)
+class BudgetExceededError(LLMError):
+    pass
 
 
-_SPENT = contextvars.ContextVar("engram_call_spent", default=())
+# ---------------------------------------------------------------------------
+# Unified operational state DB (<data_dir>/state.sqlite)
+# ---------------------------------------------------------------------------
+
+STATE_SCHEMA = """
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS spend (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    job TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    cache_read INTEGER NOT NULL DEFAULT 0,
+    usd REAL NOT NULL DEFAULT 0.0,
+    ok INTEGER NOT NULL DEFAULT 0,
+    seconds REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS parked (
+    domain TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (domain, stage, item_key)
+);
+
+CREATE TABLE IF NOT EXISTS capture_watermark (
+    domain TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    last_turn_index INTEGER NOT NULL DEFAULT -1,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    filed_at TEXT NOT NULL,
+    PRIMARY KEY (domain, session_id)
+);
+
+CREATE TABLE IF NOT EXISTS run_log (
+    run_id TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    sessions_read INTEGER NOT NULL DEFAULT 0,
+    filed INTEGER NOT NULL DEFAULT 0,
+    dropped INTEGER NOT NULL DEFAULT 0,
+    usd REAL NOT NULL DEFAULT 0.0,
+    error TEXT NOT NULL DEFAULT ''
+);
+"""
 
 
-@contextlib.contextmanager
-def spending():
-    """What the calls made inside spend, worker threads `carried` there included: the yielded list holds each one's
-    dollars as it ends. A failure costing $0 (the API overloaded) isn't one past a paid call."""
-    got: list[float] = []
-    token = _SPENT.set((*_SPENT.get(), got))
-    try:
-        yield got
-    finally:
-        _SPENT.reset(token)
+class StateDB:
+    """Single SQLite database for spend, two-strike parking, capture watermarks, and run history."""
 
+    def __init__(self, data_dir: Path) -> None:
+        self.path = (data_dir / "state.sqlite").resolve()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.con = sqlite3.connect(str(self.path), check_same_thread=False)
+        self.con.row_factory = sqlite3.Row
+        self.con.executescript(STATE_SCHEMA)
 
-def where() -> dict:
-    """The job, run, area and stage the calls made now are recorded under."""
-    return dict(_AT.get())
+    def close(self) -> None:
+        self.con.close()
 
+    def __enter__(self) -> StateDB:
+        return self
 
-def carried(fn):
-    """`fn` for a worker thread: run there, its calls are the job's, area's and stage's in effect here."""
-    here = contextvars.copy_context()
-    return lambda *a: here.copy().run(fn, *a)
+    def __exit__(self, *args: Any) -> None:
+        self.close()
 
+    # -- Spend ---------------------------------------------------------------
 
-# --- the spend ledger ------------------------------------------------------------------------------------------------
+    def record_spend(
+        self,
+        *,
+        job: str,
+        run_id: str,
+        domain: str,
+        stage: str,
+        provider: str,
+        model: str,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        cache_read: int = 0,
+        usd: float = 0.0,
+        ok: bool = True,
+        seconds: float = 0.0,
+    ) -> None:
+        now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
+        with self.con:
+            self.con.execute(
+                """INSERT INTO spend(at, job, run_id, domain, stage, provider, model,
+                                     tokens_in, tokens_out, cache_read, usd, ok, seconds)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (now_iso, job, run_id, domain, stage, provider, model, tokens_in, tokens_out, cache_read, usd, int(ok), seconds),
+            )
 
-LEDGER = """CREATE TABLE IF NOT EXISTS call (
-  at TEXT NOT NULL, job TEXT NOT NULL, run TEXT NOT NULL, area TEXT NOT NULL, stage TEXT NOT NULL, model TEXT NOT NULL,
-  tokens_in INTEGER, tokens_out INTEGER, cache_read INTEGER, cache_write INTEGER, usd REAL NOT NULL, ok INTEGER,
-  seconds REAL)"""
+    def weekly_spend(self) -> float:
+        since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+        row = self.con.execute("SELECT COALESCE(SUM(usd), 0.0) FROM spend WHERE at >= ?", (since,)).fetchone()
+        return float(row[0])
 
+    def run_spend(self, run_id: str) -> float:
+        row = self.con.execute("SELECT COALESCE(SUM(usd), 0.0) FROM spend WHERE run_id = ?", (run_id,)).fetchone()
+        return float(row[0])
 
-def _ledger() -> sqlite3.Connection:
-    """The box's one spend ledger; under a weekly pass's fence `ENGRAM_SPEND` names the real one, since its money is."""
-    c = sqlite3.connect(os.environ.get("ENGRAM_SPEND") or data_path("spend.sqlite"), timeout=30)
-    with contextlib.suppress(sqlite3.OperationalError):  # a fresh ledger's first opens race to switch it, without the
-        c.execute("PRAGMA journal_mode=WAL")  # timeout: one does, and the rest write through it, waiting their turn
-    c.execute(LEDGER)
-    return c
+    def spend_summary(self, days: int = 30) -> list[dict[str, Any]]:
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        rows = self.con.execute(
+            """SELECT domain, stage, provider, model, COUNT(*) AS calls,
+                      ROUND(SUM(usd), 4) AS usd, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out
+               FROM spend WHERE at >= ?
+               GROUP BY domain, stage, provider, model ORDER BY usd DESC""",
+            (since,),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
+    # -- Two-strike parking --------------------------------------------------
 
-def reserve(usd: float, *, model: str, **where: str) -> int:
-    """A row holding `usd` for a call that runs on its own (a weekly pass) until `record(..., row=)` settles it: one
-    never settled, as when its process dies, keeps holding it. Its row id."""
-    w = {**_AT.get(), **where}
-    with contextlib.closing(_ledger()) as c, c:
-        return c.execute("INSERT INTO call (at, job, run, area, stage, model, usd) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                         (_stamp(time.time()), w["job"], w["run"], w["area"], w["stage"], model, usd)).lastrowid
+    def is_parked(self, domain: str, stage: str, item_key: str, input_hash: str) -> bool:
+        row = self.con.execute(
+            "SELECT input_hash, failures FROM parked WHERE domain = ? AND stage = ? AND item_key = ?",
+            (domain, stage, item_key),
+        ).fetchone()
+        if not row:
+            return False
+        if row["input_hash"] != input_hash:
+            self.clear_parked_item(domain, stage, item_key)
+            return False
+        return int(row["failures"]) >= 2
 
+    def record_failure(self, domain: str, stage: str, item_key: str, input_hash: str, error: str) -> int:
+        now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
+        row = self.con.execute(
+            "SELECT input_hash, failures FROM parked WHERE domain = ? AND stage = ? AND item_key = ?",
+            (domain, stage, item_key),
+        ).fetchone()
+        failures = (int(row["failures"]) + 1) if (row and row["input_hash"] == input_hash) else 1
+        with self.con:
+            self.con.execute(
+                """INSERT OR REPLACE INTO parked(domain, stage, item_key, input_hash, failures, last_error, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (domain, stage, item_key, input_hash, failures, error[:500], now_iso),
+            )
+        return failures
 
-def record(result: dict | None, *, model: str, ok: bool, began: float, unknown: float = 0.0, row: int | None = None,
-           **where: str) -> float:
-    """One call's row, from the CLI's result: its dollars and tokens where it reported them, else `unknown` dollars;
-    for the job, run, area and stage in effect unless `where` names others. `row` settles a reserved one. The dollars."""
-    u = (result or {}).get("usage") or {}
-    cost = (result or {}).get("total_cost_usd")
-    usd = float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else unknown
-    w = {**_AT.get(), **where}
-    tokens = [u.get(k) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
-    seconds = round(time.time() - began, 1)
-    with contextlib.closing(_ledger()) as c, c:
-        if row is None:
-            c.execute("INSERT INTO call VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                      (_stamp(began), w["job"], w["run"], w["area"], w["stage"], model, *tokens, usd, int(ok), seconds))
+    def clear_parked_item(self, domain: str, stage: str, item_key: str) -> None:
+        with self.con:
+            self.con.execute(
+                "DELETE FROM parked WHERE domain = ? AND stage = ? AND item_key = ?",
+                (domain, stage, item_key),
+            )
+
+    def retry_all_parked(self, domain: str | None = None) -> int:
+        with self.con:
+            if domain:
+                cur = self.con.execute("DELETE FROM parked WHERE domain = ?", (domain,))
+            else:
+                cur = self.con.execute("DELETE FROM parked")
+        return cur.rowcount
+
+    def list_parked(self, domain: str | None = None) -> list[dict[str, Any]]:
+        if domain:
+            rows = self.con.execute("SELECT * FROM parked WHERE domain = ? AND failures >= 2 ORDER BY updated_at DESC", (domain,)).fetchall()
         else:
-            c.execute("UPDATE call SET tokens_in = ?, tokens_out = ?, cache_read = ?, cache_write = ?, usd = ?, ok = ?, "
-                      "seconds = ? WHERE rowid = ?", (*tokens, usd, int(ok), seconds, row))
-    for got in _SPENT.get():
-        got.append(usd)
-    return usd
+            rows = self.con.execute("SELECT * FROM parked WHERE failures >= 2 ORDER BY updated_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    # -- Watermarks & Run Log ------------------------------------------------
+
+    def get_watermark(self, domain: str, session_id: str) -> dict[str, Any] | None:
+        row = self.con.execute(
+            "SELECT * FROM capture_watermark WHERE domain = ? AND session_id = ?",
+            (domain, session_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def set_watermark(self, domain: str, session_id: str, provider: str, last_turn_index: int, size_bytes: int) -> None:
+        now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
+        with self.con:
+            self.con.execute(
+                """INSERT OR REPLACE INTO capture_watermark(domain, session_id, provider, last_turn_index, size_bytes, filed_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (domain, session_id, provider, last_turn_index, size_bytes, now_iso),
+            )
+
+    def record_run(
+        self,
+        *,
+        run_id: str,
+        started_at: str,
+        ok: bool,
+        sessions_read: int,
+        filed: int,
+        dropped: int,
+        usd: float,
+        error: str = "",
+    ) -> None:
+        ended_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        with self.con:
+            self.con.execute(
+                """INSERT OR REPLACE INTO run_log(run_id, started_at, ended_at, ok, sessions_read, filed, dropped, usd, error)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (run_id, started_at, ended_at, int(ok), sessions_read, filed, dropped, usd, error[:500]),
+            )
+
+    def last_run(self) -> dict[str, Any] | None:
+        row = self.con.execute("SELECT * FROM run_log ORDER BY ended_at DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
 
 
-def calls(**where: str) -> list[dict]:
-    """The ledger's rows whose fields match every one given (job, run, area, stage), oldest first."""
-    sql = " AND ".join(f"{k} = ?" for k in where) or "1"
-    with contextlib.closing(_ledger()) as c:
-        c.row_factory = sqlite3.Row
-        return [dict(r) for r in c.execute(f"SELECT * FROM call WHERE {sql} ORDER BY rowid", tuple(where.values()))]
+# ---------------------------------------------------------------------------
+# CLI runners (`claude -p --json-schema` and `agy -p --json-schema`)
+# ---------------------------------------------------------------------------
 
 
-def spent(**where: str) -> float:
-    """Dollars in the rows matching `where`; a reserved row counts at what it holds until it's settled."""
-    return round(sum(r["usd"] for r in calls(**where)), 4)
+@dataclass(frozen=True)
+class RawLLMResult:
+    data: dict[str, Any]
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cache_read: int = 0
+    usd: float = 0.0
+    provider: str = ""
+    model: str = ""
 
 
-def _stamp(t: float) -> str:
-    return datetime.fromtimestamp(t).astimezone().isoformat(timespec="seconds")
+RunnerFn = Callable[[str, str, str, dict[str, Any], str, float, int], RawLLMResult]
 
 
-# --- one call --------------------------------------------------------------------------------------------------------
+def _classify_cli_error(stderr: str, stdout: str, rc: int) -> LLMError:
+    combined = f"{stderr}\n{stdout}".lower()
+    if any(w in combined for w in ("not logged in", "please log in", "authentication", "unauthorized", "invalid api key")):
+        return LoggedOutError(stderr.strip() or stdout.strip() or f"exit {rc}")
+    if any(w in combined for w in ("usage limit", "rate limit", "quota", "429", "overloaded")):
+        return UsageLimitError(stderr.strip() or stdout.strip() or f"exit {rc}")
+    return LLMError(stderr.strip() or stdout.strip() or f"model CLI exited {rc}")
 
-def spawn(cmd: list[str], input: str | None = None, *, cwd, env: dict, timeout: float) -> subprocess.CompletedProcess:
-    """Run one `claude` in the caller's process group, so whatever stops the job reaches it too. Past `timeout` it's
-    ended and it's TimedOut; whatever else ends the wait ends it too, and goes on up."""
+
+def _extract_json_payload(stdout: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Extract structured JSON result + metadata envelope from claude/agy --output-format json."""
+    text = stdout.strip()
+    if not text:
+        raise UnreadableError("empty model output")
     try:
-        return subprocess.run(cmd, input=input, stdin=subprocess.DEVNULL if input is None else None, capture_output=True,
-                              cwd=cwd, env=env, text=True, errors="replace", timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise TimedOut(f"timed out after {timeout:g} seconds") from None
+        envelope = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise UnreadableError(f"non-JSON CLI output: {exc}") from exc
+
+    if isinstance(envelope, dict):
+        # Claude Code `--output-format json --json-schema` puts validated data in `structured_output` or `result`
+        if isinstance(envelope.get("structured_output"), dict):
+            return envelope["structured_output"], envelope
+        result = envelope.get("result")
+        if isinstance(result, dict):
+            return result, envelope
+        if isinstance(result, str) and result.strip():
+            # Strip optional markdown code fences
+            s = result.strip()
+            if s.startswith("```"):
+                s = s.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, dict):
+                    return parsed, envelope
+            except json.JSONDecodeError:
+                pass
+        # Direct structured object
+        if "type" not in envelope or envelope.get("type") != "result":
+            return envelope, {}
+    raise UnreadableError("model reply did not contain a JSON object")
 
 
-def _kind(said: str, status) -> type[Failure]:
-    if status in (401, 403) or LOGGED_OUT.search(said):
-        return LoggedOut
-    if status == 429 or LIMIT.search(said):
-        return UsageLimit
-    return Failed
-
-
-def run(cmd: list[str], input: str | None = None, *, cwd, env: dict, timeout: float, row, runner=None):
-    """One call: `claude` through `spawn` (`runner`, a test's stand-in for it), and its one ledger row whichever way it
-    ended, written by `row(r)`, `r` the finished process or what ended it: its TimedOut, or the OSError of one that never
-    started. What `row` returns is returned."""
-    try:
-        r = (runner or spawn)(cmd, input=input, cwd=cwd, env=env, timeout=timeout)
-    except (OSError, TimedOut) as e:
-        r = e
-    return row(r)
-
-
-def _call(cmd: list[str], stdin: str | None, *, model: str, timeout: float, cwd: str | None = None,
-          env: dict | None = None, stream: bool = False) -> tuple[str, float, list[dict]]:
-    """Run one `claude -p` and write its ledger row: its reply, its dollars and, for a stream, every event; a typed
-    Failure when it didn't answer."""
-    began = time.time()
-
-    def row(r):
-        result, events, failure = _read(r, stream)
-        usd = record(result, model=model or next(iter((result or {}).get("modelUsage") or {}), ""), ok=failure is None,
-                     began=began, unknown=0.0 if isinstance(failure, NotStarted) else CAP)
-        return result, events, failure, usd
-    with tempfile.TemporaryDirectory(prefix="engram-llm-") as tmp:
-        result, events, failure, usd = run(cmd, stdin, cwd=cwd or tmp, env=claude_env.clean() if env is None else env,
-                                           timeout=timeout, row=row)
-    if failure:
-        raise failure
-    return result.get("result") or "", usd, events
-
-
-def _read(r, stream: bool) -> tuple[dict | None, list[dict], BaseException | None]:
-    """The CLI's result and, for a stream, every event; and how the call failed, when it didn't answer, or what ended
-    it (`run`'s `r`)."""
-    if isinstance(r, BaseException):
-        return None, [], NotStarted(f"didn't start: {r}") if isinstance(r, OSError) else r
-    code, out, err = r.returncode, r.stdout, r.stderr
-    events, result = [], None
-    if stream:
-        for line in out.splitlines():
-            with contextlib.suppress(json.JSONDecodeError):
-                events.append(json.loads(line))
-        events = [e for e in events if isinstance(e, dict)]
-        result = next((e for e in reversed(events) if e.get("type") == "result"), None)
+def _default_cli_runner(
+    provider: str,
+    model: str,
+    effort: str,
+    schema: dict[str, Any],
+    prompt: str,
+    cap_usd: float,
+    timeout_sec: int,
+) -> RawLLMResult:
+    schema_json = json.dumps(schema)
+    if provider == "claude":
+        cmd = [
+            "claude",
+            "-p",
+            "--output-format", "json",
+            "--json-schema", schema_json,
+            "--model", model,
+            "--max-budget-usd", f"{cap_usd:.2f}",
+            "--tools", "",
+        ]
+    elif provider == "gemini":
+        cmd = [
+            "agy",
+            "-p",
+            "--output-format", "json",
+            "--json-schema", schema_json,
+            "--effort", effort,
+            "--disable-slash-commands",
+        ]
+        if model and model != "opus":
+            cmd.extend(["--model", model])
     else:
-        with contextlib.suppress(json.JSONDecodeError):
-            result = json.loads(out)
-    result = result if isinstance(result, dict) else None
-    if result is None:
-        said = (err or out).strip()[:300] or f"exit {code}"
-        return None, events, _kind(said, None)(said)
-    if code or result.get("is_error"):
-        said = str(result.get("result") or result.get("subtype") or f"exit {code}")[:300]
-        return result, events, _kind(said, result.get("api_error_status"))(said)
-    return result, events, None
+        raise NotStartedError(f"unsupported provider: {provider!r}")
+
+    # Run from a clean empty temp directory so no project hooks or CLAUDE.md interfere
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "ENGRAM_"))}
+    with tempfile.TemporaryDirectory(prefix="engram-llm-") as empty_cwd:
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=empty_cwd,
+                env=clean_env,
+                start_new_session=True,
+            )
+        except FileNotFoundError as exc:
+            raise NotStartedError(f"{cmd[0]} CLI not found on PATH") from exc
+        except OSError as exc:
+            raise NotStartedError(f"failed to start {cmd[0]}: {exc}") from exc
+
+        try:
+            stdout, stderr = proc.communicate(input=prompt, timeout=timeout_sec)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            proc.communicate()
+            raise TimedOutError(f"{provider} call timed out after {timeout_sec}s") from exc
+
+    if proc.returncode != 0:
+        raise _classify_cli_error(stderr, stdout, proc.returncode)
+
+    data, env_meta = _extract_json_payload(stdout)
+    usage = env_meta.get("usage") if isinstance(env_meta.get("usage"), dict) else {}
+    return RawLLMResult(
+        data=data,
+        tokens_in=int(usage.get("input_tokens") or 0),
+        tokens_out=int(usage.get("output_tokens") or 0),
+        cache_read=int(usage.get("cache_read_input_tokens") or 0),
+        usd=float(env_meta.get("total_cost_usd") or env_meta.get("cost_usd") or 0.0),
+        provider=provider,
+        model=model,
+    )
 
 
-def ask(prompt: str, system: str | None = None, *, model: str, effort: str) -> tuple[str, float]:
-    """One call from a fresh empty folder, with no tools and the caller's environment less a session's own: the reply's
-    text and its dollars. A system prompt that is given is passed, even an empty one."""
-    cmd = ["claude", "-p", "--model", model, "--effort", effort, "--output-format", "json", "--setting-sources", "project",
-           "--strict-mcp-config", "--no-session-persistence", "--max-budget-usd", f"{CAP:.2f}", "--tools", ""]
-    if system is not None:
-        cmd += ["--system-prompt", system]
-    text, usd, _ = _call(cmd, prompt, model=model, timeout=TIMEOUT)
-    return text, usd
+# ---------------------------------------------------------------------------
+# LLMGateway
+# ---------------------------------------------------------------------------
 
 
-def agent(prompt: str, *, tools: list[str], model: str | None, effort: str, env: dict, cwd: Path | None = None,
-          timeout: float) -> tuple[str, list[dict]]:
-    """A question set's run: Claude with these tools, in `cwd` (a fresh empty folder by default); its reply, and every
-    event of its stream (the tools it used, the context each turn read)."""
-    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--setting-sources", "project",
-           "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk", "--effort", effort,
-           "--max-budget-usd", f"{CAP:.2f}"]
-    cmd += ["--allowedTools", *tools] if tools else []
-    cmd += ["--model", model] if model else []
-    text, _, events = _call(cmd, None, model=model or "", timeout=timeout, cwd=str(cwd) if cwd else None, env=env,
-                            stream=True)
-    return text, events
+class LLMGateway:
+    """Single gateway for all frontier model calls with schema validation, fallback, and spend logging."""
+
+    def __init__(
+        self,
+        cfg: LLMConfig,
+        state: StateDB,
+        *,
+        runner: RunnerFn | None = None,
+        job: str = "capture",
+        run_id: str | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.state = state
+        self.runner = runner or _default_cli_runner
+        self.job = job
+        self.run_id = run_id or uuid.uuid4().hex[:12]
+
+    def ask_structured(
+        self,
+        prompt: str,
+        response_model: type[T],
+        *,
+        domain: str,
+        stage: str,
+        effort: str | None = None,
+    ) -> T:
+        if self.state.weekly_spend() >= self.cfg.weekly_cap_usd:
+            raise BudgetExceededError(f"weekly spend cap ${self.cfg.weekly_cap_usd:.2f} reached")
+
+        schema = response_model.model_json_schema()
+        providers = [(self.cfg.provider, self.cfg.model)]
+        if self.cfg.fallback_provider:
+            providers.append((self.cfg.fallback_provider, self.cfg.fallback_model or self.cfg.model))
+
+        last_err: Exception | None = None
+        for provider, model in providers:
+            t0 = time.monotonic()
+            try:
+                raw = self.runner(
+                    provider,
+                    model,
+                    effort or self.cfg.effort,
+                    schema,
+                    prompt,
+                    self.cfg.call_cap_usd,
+                    self.cfg.timeout_sec,
+                )
+                parsed = response_model.model_validate(raw.data)
+                self.state.record_spend(
+                    job=self.job,
+                    run_id=self.run_id,
+                    domain=domain,
+                    stage=stage,
+                    provider=provider,
+                    model=model,
+                    tokens_in=raw.tokens_in,
+                    tokens_out=raw.tokens_out,
+                    cache_read=raw.cache_read,
+                    usd=raw.usd,
+                    ok=True,
+                    seconds=round(time.monotonic() - t0, 2),
+                )
+                return parsed
+            except OutageError as exc:
+                self.state.record_spend(
+                    job=self.job,
+                    run_id=self.run_id,
+                    domain=domain,
+                    stage=stage,
+                    provider=provider,
+                    model=model,
+                    usd=0.0,
+                    ok=False,
+                    seconds=round(time.monotonic() - t0, 2),
+                )
+                last_err = exc
+                continue
+            except ValidationError as exc:
+                self.state.record_spend(
+                    job=self.job,
+                    run_id=self.run_id,
+                    domain=domain,
+                    stage=stage,
+                    provider=provider,
+                    model=model,
+                    usd=self.cfg.call_cap_usd,
+                    ok=False,
+                    seconds=round(time.monotonic() - t0, 2),
+                )
+                raise UnreadableError(f"schema validation failed: {exc}") from exc
+            except TimedOutError as exc:
+                self.state.record_spend(
+                    job=self.job,
+                    run_id=self.run_id,
+                    domain=domain,
+                    stage=stage,
+                    provider=provider,
+                    model=model,
+                    usd=self.cfg.call_cap_usd,
+                    ok=False,
+                    seconds=round(time.monotonic() - t0, 2),
+                )
+                raise exc
+            except LLMError:
+                raise
+        assert last_err is not None
+        raise last_err
 
 
-# --- what it answered ------------------------------------------------------------------------------------------------
-
-def parse(reply: str) -> dict:
-    """The reply's first JSON object, from its first `{` to where that object ends, whatever follows; Unreadable when
-    there's none or it doesn't parse, never an empty answer."""
-    start = (reply or "").find("{")
-    if start < 0:
-        raise Unreadable(f"the reply held no JSON: {' '.join(str(reply).split())[:120]!r}")
-    try:
-        return json.JSONDecoder().raw_decode(reply, start)[0]
-    except json.JSONDecodeError as e:
-        raise Unreadable(f"the reply's JSON didn't parse ({e})") from None
-
-
-def ask_json(prompt: str, model: str = "claude-opus-5-5", effort: str = "low", cache: Path | None = None) -> tuple[dict, float]:
-    """`ask` with the strict-JSON system prompt, its reply parsed and, given a `cache`, kept by its input."""
-    key = hashlib.sha256(f"{model}|{effort}|{prompt}".encode()).hexdigest()[:20]
-    hit = cache / f"{key}.json" if cache else None
-    if hit and hit.exists():
-        return json.loads(hit.read_text())["out"], 0.0
-    text, usd = ask(prompt, SYSTEM, model=model, effort=effort)
-    out = parse(text)
-    if hit:
-        hit.parent.mkdir(parents=True, exist_ok=True)
-        hit.write_text(json.dumps({"out": out}, ensure_ascii=False))
-    return out, usd
+def input_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]

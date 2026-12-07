@@ -205,6 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fix.add_argument("--repo")
 
     p_lint = sub.add_parser("lint", help="Pre-commit integrity check for staged files")
+    p_lint.add_argument("--staged", action="store_true", help="Check staged git changes (default)")
     p_lint.add_argument("--repo")
 
     p_th = sub.add_parser("theory", help="Show theory graph")

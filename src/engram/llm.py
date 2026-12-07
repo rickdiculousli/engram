@@ -1,8 +1,8 @@
 """Schema-constrained frontier LLM gateway, spend ledger, and two-strike parking.
 
 Every model call uses a configured frontier model with native JSON Schema enforcement
-(`claude -p --json-schema` or `agy -p --json-schema`) so outputs validate directly against
-Pydantic models without regex parsing.
+(`claude -p --json-schema` or `agy --input-format stream-json --json-schema`) so outputs
+validate directly against Pydantic models without regex parsing.
 """
 
 from __future__ import annotations
@@ -285,8 +285,50 @@ class StateDB:
 
 
 # ---------------------------------------------------------------------------
-# CLI runners (`claude -p --json-schema` and `agy -p --json-schema`)
+# CLI runners (`claude -p --json-schema` and `agy --input-format stream-json --json-schema`)
 # ---------------------------------------------------------------------------
+
+
+_AUTH_ERROR_MARKERS = (
+    "not logged in",
+    "please log in",
+    "failed to authenticate",
+    "authentication",
+    "unauthenticated",
+    "unauthorized",
+    "invalid api key",
+    "auth login",
+    "sign in again",
+    "login reached its time limit",
+    "token expired",
+    "oauth",
+)
+_QUOTA_ERROR_MARKERS = (
+    "usage limit",
+    "rate limit",
+    "quota",
+    "429",
+    "overloaded",
+    "resource_exhausted",
+)
+_AGY_LOCKDOWN_SETTINGS = json.dumps(
+    {
+        "agentMode": "",
+        "toolPermission": "request-review",
+        "allowNonWorkspaceAccess": False,
+        "disableSlashCommands": True,
+        "permissions": {
+            "deny": [
+                "command(*)",
+                "read_file(*)",
+                "write_file(*)",
+                "read_url(*)",
+                "execute_url(*)",
+                "download_url(*)",
+            ]
+        },
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -303,35 +345,83 @@ class RawLLMResult:
 RunnerFn = Callable[[str, str, str, dict[str, Any], str, float, int], RawLLMResult]
 
 
+def _parse_cli_envelope(stdout: str) -> dict[str, Any] | None:
+    """Parse single-object JSON or NDJSON stream-json CLI output into its final result envelope."""
+    text = stdout.strip()
+    if not text:
+        return None
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            if parsed.get("event") == "result" and isinstance(parsed.get("result"), dict):
+                return parsed["result"]
+            return parsed
+        return None
+    except json.JSONDecodeError:
+        pass
+
+    fallback_obj: dict[str, Any] | None = None
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if obj.get("event") == "result" and isinstance(obj.get("result"), dict):
+            return obj["result"]
+        if fallback_obj is None:
+            fallback_obj = obj
+    return fallback_obj
+
+
+def _extract_cli_error_message(stderr: str, stdout: str, rc: int) -> str:
+    env = _parse_cli_envelope(stdout)
+    if isinstance(env, dict):
+        err = env.get("error")
+        if isinstance(err, str) and err.strip():
+            return err.strip()
+        if env.get("is_error") or env.get("status") == "ERROR" or env.get("type") == "result":
+            res = env.get("result")
+            if isinstance(res, str) and res.strip():
+                return res.strip()
+    return stderr.strip() or stdout.strip() or f"model CLI exited {rc}"
+
+
 def _classify_cli_error(stderr: str, stdout: str, rc: int) -> LLMError:
-    combined = f"{stderr}\n{stdout}".lower()
-    if any(w in combined for w in ("not logged in", "please log in", "authentication", "unauthorized", "invalid api key")):
-        return LoggedOutError(stderr.strip() or stdout.strip() or f"exit {rc}")
-    if any(w in combined for w in ("usage limit", "rate limit", "quota", "429", "overloaded")):
-        return UsageLimitError(stderr.strip() or stdout.strip() or f"exit {rc}")
-    return LLMError(stderr.strip() or stdout.strip() or f"model CLI exited {rc}")
+    detail = _extract_cli_error_message(stderr, stdout, rc)
+    combined = f"{detail}\n{stderr}".lower()
+    if any(w in combined for w in _AUTH_ERROR_MARKERS):
+        return LoggedOutError(detail)
+    if any(w in combined for w in _QUOTA_ERROR_MARKERS):
+        return UsageLimitError(detail)
+    return LLMError(detail)
 
 
 def _extract_json_payload(stdout: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Extract structured JSON result + metadata envelope from claude/agy --output-format json."""
+    """Extract structured JSON result + metadata envelope from claude JSON or agy stream-json."""
     text = stdout.strip()
     if not text:
         raise UnreadableError("empty model output")
-    try:
-        envelope = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise UnreadableError(f"non-JSON CLI output: {exc}") from exc
+    envelope = _parse_cli_envelope(text)
+    if not isinstance(envelope, dict):
+        raise UnreadableError("non-JSON CLI output")
 
-    if isinstance(envelope, dict):
-        # Claude Code `--output-format json --json-schema` puts validated data in `structured_output` or `result`
-        if isinstance(envelope.get("structured_output"), dict):
-            return envelope["structured_output"], envelope
-        result = envelope.get("result")
-        if isinstance(result, dict):
-            return result, envelope
-        if isinstance(result, str) and result.strip():
-            # Strip optional markdown code fences
-            s = result.strip()
+    if envelope.get("is_error") is True or envelope.get("status") == "ERROR":
+        raise _classify_cli_error("", stdout, 0)
+
+    # Claude `--output-format json --json-schema` and agy `stream-json --json-schema` put validated data in `structured_output`
+    if isinstance(envelope.get("structured_output"), dict):
+        return envelope["structured_output"], envelope
+    for key in ("result", "response"):
+        val = envelope.get(key)
+        if isinstance(val, dict):
+            return val, envelope
+        if isinstance(val, str) and val.strip():
+            s = val.strip()
             if s.startswith("```"):
                 s = s.split("\n", 1)[1].rsplit("```", 1)[0].strip()
             try:
@@ -340,9 +430,9 @@ def _extract_json_payload(stdout: str) -> tuple[dict[str, Any], dict[str, Any]]:
                     return parsed, envelope
             except json.JSONDecodeError:
                 pass
-        # Direct structured object
-        if "type" not in envelope or envelope.get("type") != "result":
-            return envelope, {}
+    # Direct structured object
+    if envelope.get("type") != "result" and "status" not in envelope:
+        return envelope, {}
     raise UnreadableError("model reply did not contain a JSON object")
 
 
@@ -362,21 +452,25 @@ def _default_cli_runner(
             "-p",
             "--output-format", "json",
             "--json-schema", schema_json,
-            "--model", model,
             "--max-budget-usd", f"{cap_usd:.2f}",
             "--tools", "",
         ]
+        if model:
+            cmd.extend(["--model", model])
+        stdin_payload = prompt
     elif provider == "gemini":
         cmd = [
             "agy",
-            "-p",
-            "--output-format", "json",
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
             "--json-schema", schema_json,
             "--effort", effort,
             "--disable-slash-commands",
+            "--settings", _AGY_LOCKDOWN_SETTINGS,
         ]
-        if model and model != "opus":
+        if model:
             cmd.extend(["--model", model])
+        stdin_payload = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
     else:
         raise NotStartedError(f"unsupported provider: {provider!r}")
 
@@ -400,7 +494,7 @@ def _default_cli_runner(
             raise NotStartedError(f"failed to start {cmd[0]}: {exc}") from exc
 
         try:
-            stdout, stderr = proc.communicate(input=prompt, timeout=timeout_sec)
+            stdout, stderr = proc.communicate(input=stdin_payload, timeout=timeout_sec)
         except subprocess.TimeoutExpired as exc:
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
@@ -418,10 +512,10 @@ def _default_cli_runner(
         data=data,
         tokens_in=int(usage.get("input_tokens") or 0),
         tokens_out=int(usage.get("output_tokens") or 0),
-        cache_read=int(usage.get("cache_read_input_tokens") or 0),
+        cache_read=int(usage.get("cache_read_input_tokens") or usage.get("cache_read_tokens") or 0),
         usd=float(env_meta.get("total_cost_usd") or env_meta.get("cost_usd") or 0.0),
         provider=provider,
-        model=model,
+        model=model or "default",
     )
 
 
@@ -463,10 +557,14 @@ class LLMGateway:
         schema = response_model.model_json_schema()
         providers = [(self.cfg.provider, self.cfg.model)]
         if self.cfg.fallback_provider:
-            providers.append((self.cfg.fallback_provider, self.cfg.fallback_model or self.cfg.model))
+            fb_model = self.cfg.fallback_model or (
+                self.cfg.model if self.cfg.fallback_provider == self.cfg.provider else ""
+            )
+            providers.append((self.cfg.fallback_provider, fb_model))
 
         last_err: Exception | None = None
         for provider, model in providers:
+            recorded_model = model or "default"
             t0 = time.monotonic()
             try:
                 raw = self.runner(
@@ -485,7 +583,7 @@ class LLMGateway:
                     domain=domain,
                     stage=stage,
                     provider=provider,
-                    model=model,
+                    model=raw.model or recorded_model,
                     tokens_in=raw.tokens_in,
                     tokens_out=raw.tokens_out,
                     cache_read=raw.cache_read,
@@ -501,7 +599,7 @@ class LLMGateway:
                     domain=domain,
                     stage=stage,
                     provider=provider,
-                    model=model,
+                    model=recorded_model,
                     usd=0.0,
                     ok=False,
                     seconds=round(time.monotonic() - t0, 2),
@@ -515,7 +613,7 @@ class LLMGateway:
                     domain=domain,
                     stage=stage,
                     provider=provider,
-                    model=model,
+                    model=recorded_model,
                     usd=self.cfg.call_cap_usd,
                     ok=False,
                     seconds=round(time.monotonic() - t0, 2),
@@ -528,7 +626,7 @@ class LLMGateway:
                     domain=domain,
                     stage=stage,
                     provider=provider,
-                    model=model,
+                    model=recorded_model,
                     usd=self.cfg.call_cap_usd,
                     ok=False,
                     seconds=round(time.monotonic() - t0, 2),

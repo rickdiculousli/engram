@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -29,7 +31,18 @@ from engram.config import (
 )
 from engram.index import HybridIndex
 from engram.ingest import run_capture_all
-from engram.llm import LLMGateway, RawLLMResult, StateDB, UnreadableError, UsageLimitError
+from engram.llm import (
+    LLMError,
+    LLMGateway,
+    LoggedOutError,
+    RawLLMResult,
+    StateDB,
+    UnreadableError,
+    UsageLimitError,
+    _classify_cli_error,
+    _default_cli_runner,
+    _extract_json_payload,
+)
 from engram.store import RecordStore
 from engram.wiki import add_source, compile_source_entry
 
@@ -72,6 +85,109 @@ def test_llm_gateway_fallback_spend_and_parking(tmp_path: Path) -> None:
         assert state.is_parked("demo", "session", "s1", "h1")
         # Changing input hash automatically unparks
         assert not state.is_parked("demo", "session", "s1", "h2")
+
+
+@pytest.mark.fast
+def test_cli_error_extraction_and_agy_stream_json_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 1. Claude auth expiry JSON envelope -> LoggedOutError with clean message (not raw JSON)
+    claude_auth_json = json.dumps(
+        {
+            "duration_api_ms": 0,
+            "stop_reason": "stop_sequence",
+            "total_cost_usd": 0,
+            "usage": {"input_tokens": 0, "output_tokens": 0},
+            "is_error": True,
+            "type": "result",
+            "result": (
+                "Failed to authenticate: this login reached its time limit and cannot be renewed. "
+                "Run `claude auth login` to sign in again, or use `claude setup-token`."
+            ),
+        }
+    )
+    err = _classify_cli_error("", claude_auth_json, 1)
+    assert isinstance(err, LoggedOutError)
+    assert str(err).startswith("Failed to authenticate:")
+    assert "duration_api_ms" not in str(err)
+
+    # 2. agy stream-json NDJSON error envelope -> clean error classification
+    agy_err_ndjson = "\n".join(
+        [
+            json.dumps({"event": "init", "conversation_id": "c1"}),
+            json.dumps(
+                {
+                    "event": "result",
+                    "result": {"status": "ERROR", "error": "RESOURCE_EXHAUSTED: quota exceeded"},
+                }
+            ),
+        ]
+    )
+    err2 = _classify_cli_error("error: RESOURCE_EXHAUSTED: quota exceeded", agy_err_ndjson, 1)
+    assert isinstance(err2, UsageLimitError)
+    assert "quota exceeded" in str(err2)
+
+    # Exit-0 error envelope is still classified, not treated as UnreadableError
+    with pytest.raises(LoggedOutError):
+        _extract_json_payload(claude_auth_json)
+
+    # 3. agy stream-json success envelope extracts structured_output and cache_read_tokens
+    agy_ok_ndjson = "\n".join(
+        [
+            json.dumps({"event": "init", "conversation_id": "c2"}),
+            json.dumps({"event": "step_update", "step_update": {"step_type": "agent_response"}}),
+            json.dumps(
+                {
+                    "event": "result",
+                    "result": {
+                        "status": "SUCCESS",
+                        "response": '{"confirmed":true,"reason":"ok"}\n',
+                        "structured_output": {"confirmed": True, "reason": "ok"},
+                        "usage": {"input_tokens": 120, "output_tokens": 15, "cache_read_tokens": 80},
+                    },
+                }
+            ),
+        ]
+    )
+    data, meta = _extract_json_payload(agy_ok_ndjson)
+    assert data == {"confirmed": True, "reason": "ok"}
+    assert meta["usage"]["cache_read_tokens"] == 80
+
+    # 4. End-to-end _default_cli_runner fallback: claude auth expiry -> agy stream-json (no --model opus)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    capture_file = tmp_path / "agy_invoked.json"
+    fake_claude = bin_dir / "claude"
+    fake_claude.write_text(
+        f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(claude_auth_json)}\nexit 1\n",
+        encoding="utf-8",
+    )
+    fake_claude.chmod(0o755)
+    fake_agy = bin_dir / "agy"
+    fake_agy.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        f"open({str(capture_file)!r}, 'w').write(json.dumps({{'argv': sys.argv[1:], 'stdin': sys.stdin.read()}}))\n"
+        f"print({agy_ok_ndjson!r})\n",
+        encoding="utf-8",
+    )
+    fake_agy.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+
+    from engram.ingest import SweepConfirmOutput
+
+    with StateDB(tmp_path / "state") as state:
+        gw = LLMGateway(
+            LLMConfig(provider="claude", model="opus", fallback_provider="gemini"),
+            state,
+            runner=_default_cli_runner,
+        )
+        res = gw.ask_structured("check prompt", SweepConfirmOutput, domain="demo", stage="sweep_confirm")
+        assert res.confirmed is True
+        recorded = json.loads(capture_file.read_text(encoding="utf-8"))
+        assert "--input-format" in recorded["argv"]
+        assert "stream-json" in recorded["argv"]
+        assert "--model" not in recorded["argv"]
+        assert "-p" not in recorded["argv"]
+        assert json.loads(recorded["stdin"]) == {"event": "user", "message": {"content": "check prompt"}}
 
 
 @pytest.mark.fast

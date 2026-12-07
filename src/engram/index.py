@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import fnmatch
 import json
 import re
@@ -270,7 +271,7 @@ class HybridIndex:
         self.db_path = db_path.expanduser().resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.embedder: Embedder = embedder if embedder is not None else NullEmbedder()
-        self.con = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self.con = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         self.con.row_factory = sqlite3.Row
         self._vec_loaded = False
         try:
@@ -307,6 +308,15 @@ class HybridIndex:
 
     def sync(self, snapshot: DomainSnapshot) -> dict[str, int]:
         """Incrementally update docs & embeddings (re-embedding ONLY added/changed rows) and refresh graph tables."""
+        lock_path = self.db_path.with_suffix(".lock")
+        with open(lock_path, "a+") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                return self._sync_locked(snapshot)
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+    def _sync_locked(self, snapshot: DomainSnapshot) -> dict[str, int]:
         existing = {
             r["ref"]: (r["id"], r["content_hash"])
             for r in self.con.execute("SELECT id, ref, content_hash FROM doc")

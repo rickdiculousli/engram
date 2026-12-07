@@ -1,0 +1,15 @@
+name = "shop"
+
+[store]
+mode = "readonly"
+
+[filing]
+enabled = false
+summaries = true
+
+[sources.jobs]
+kind = "jsonl"
+path = "jobs.jsonl"
+title_fields = ["customer", "item", "status"]
+way_fields = ["customer", "item"]
+milestone = true

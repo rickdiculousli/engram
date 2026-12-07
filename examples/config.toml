@@ -1,5 +1,16 @@
-# The example garden's config, laid over yours by ENGRAM_CONFIG. Its owner is Sam, as its entries say.
 owner = "Sam"
+zone = "America/Los_Angeles"
+
+[embeddings]
+mode = "local"
+model = "BAAI/bge-small-en-v1.5"
+dimensions = 384
 
 [domains.notes]
-repo = "examples/notes"
+path = "examples/notes"
+
+[domains.shop]
+path = "examples/shop"
+
+[domains.inner_work]
+path = "examples/inner-work"

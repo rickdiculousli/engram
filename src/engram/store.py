@@ -1,374 +1,600 @@
-"""The event store in a domain repo (docs/data-model.md): one markdown file per event under events/,
-never edited, and every link as one line of events/links.jsonl, only ever appended to; threads as files.
-"""
+"""Plain-git record store: append-only entries, links, stable doc IDs, atomic commits, lint, and as-of reads."""
+
+from __future__ import annotations
+
 import contextlib
 import fcntl
 import hashlib
 import json
 import os
+import re
 import subprocess
-import time
-from dataclasses import dataclass
+import tempfile
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Iterator
 
 import yaml
 
-from engram import commitmsg, config, frontmatter
-from engram.paths import data_path
+from engram.config import DomainConfig
 
-LINKS = "links.jsonl"  # every link, one per line (the owner: one file, not ~2,200 one-line files)
-FILES = "files"  # files handed over, kept beside their entries (the compiled wiki's intake)
-DOCS = "docs.jsonl"  # documents' stable ids and their linked headings' anchors (engram.docreg), appended to only
-ORDER = ["id", "title", "heading", "date", "date_note", "reported", "approx", "recorded", "domain", "kind", "about", "by",
-         "confidence", "section", "source", "author", "supersedes"]
-WRITTEN = frozenset(ORDER) | {  # every field engram itself writes on an entry, a link or a note: none a pack's to name
-    "entity", "status", "reason", "thing", "edits", "note", "corrects", "as_said", "landmark", "range_from", "range_to",
-    "aliases", "from", "to", "rel", "family", "strength", "since", "loop", "step", "chat", "start", "lines", "follows",
-    "continues", "origin", "stage", "said", "answering", "quote"}
+SHORT_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"
+DOC_PREFIX = "doc-"
 
 
-def lock_file(root: Path) -> Path:
-    """The lock every engram commit to a repo takes, in its git dir; in a worktree `.git` is a file naming that dir."""
-    g = Path(root) / ".git"
-    if g.is_file():
-        g = (Path(root) / g.read_text().split("gitdir:", 1)[1].strip()).resolve()
-    return g / "engram.lock"
+def short_hash(seed: str, length: int = 6) -> str:
+    digest = hashlib.sha256(seed.encode("utf-8")).digest()
+    n = int.from_bytes(digest[:8], "big")
+    chars = []
+    base = len(SHORT_ALPHABET)
+    for _ in range(length):
+        n, rem = divmod(n, base)
+        chars.append(SHORT_ALPHABET[rem])
+    return "".join(chars)
 
 
-@contextlib.contextmanager
-def locked(root: Path):
-    """The repo's write lock, held: every engram commit to it takes it."""
-    lock = lock_file(root)
-    lock.parent.mkdir(exist_ok=True)
-    with open(lock, "w") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        yield
+# ---------------------------------------------------------------------------
+# Frontmatter parsing & formatting (PyYAML BaseLoader preserves raw strings)
+# ---------------------------------------------------------------------------
 
 
-@dataclass
-class Event:
+def split_frontmatter(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
+    """Parse YAML frontmatter using BaseLoader so dates, 'NO', and decimals stay strings.
+
+    Returns (meta_dict_or_none, body_text, parse_error_or_none).
+    """
+    if not text.startswith("---\n") and not text.startswith("---\r\n"):
+        return None, text, None
+    lines = text.splitlines(keepends=True)
+    end_idx = None
+    for i in range(1, len(lines)):
+        if lines[i].rstrip("\r\n") == "---":
+            end_idx = i
+            break
+    if end_idx is None:
+        return None, text, None
+    raw_yaml = "".join(lines[1:end_idx])
+    body = "".join(lines[end_idx + 1 :])
+    try:
+        parsed = yaml.load(raw_yaml, Loader=yaml.BaseLoader)
+    except yaml.YAMLError as exc:
+        return None, body, str(exc).splitlines()[0]
+    if parsed is None:
+        return {}, body, None
+    if not isinstance(parsed, dict):
+        return None, body, "frontmatter is not a YAML mapping"
+    return parsed, body, None
+
+
+def render_frontmatter(meta: dict[str, Any], body: str) -> str:
+    dumped = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, width=120).strip()
+    clean_body = body.lstrip("\n")
+    if clean_body:
+        return f"---\n{dumped}\n---\n{clean_body.rstrip()}\n"
+    return f"---\n{dumped}\n---\n"
+
+
+def normalize_list(val: Any) -> list[str]:
+    if val is None:
+        return []
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if isinstance(val, str):
+        return [x.strip() for x in val.split(",") if x.strip()]
+    return [str(val).strip()]
+
+
+# ---------------------------------------------------------------------------
+# Record models
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Entry:
     id: str
-    path: str
-    fm: dict
+    path: Path
+    rel_path: str
+    meta: dict[str, Any]
     body: str
 
     @property
     def kind(self) -> str:
-        return self.fm.get("kind", "")
+        return str(self.meta.get("kind") or "observation")
+
+    @property
+    def title(self) -> str:
+        return str(self.meta.get("title") or self.id)
+
+    @property
+    def date(self) -> str | None:
+        d = self.meta.get("date")
+        return str(d) if d not in (None, "", "None") else None
+
+    @property
+    def recorded(self) -> str:
+        return str(self.meta.get("recorded") or self.date or "")
+
+    @property
+    def by(self) -> str:
+        return str(self.meta.get("by") or self.meta.get("author") or "owner")
 
     @property
     def about(self) -> list[str]:
-        a = self.fm.get("about") or []
-        return a if isinstance(a, list) else [a]
+        return normalize_list(self.meta.get("about"))
 
     @property
-    def date(self) -> str:
-        return self.fm.get("date", "")
+    def approx(self) -> bool:
+        return str(self.meta.get("approx", "")).lower() in ("true", "yes", "1")
 
 
-def event_id(recorded: str, kind: str, content: str) -> str:
-    """From the exact recording time, the kind and the content: stable across reruns, distinct for concurrent writers."""
-    t = datetime.fromisoformat(recorded)
-    return f"{t:%Y%m%d-%H%M%S}-{kind}-{hashlib.sha256(content.encode()).hexdigest()[:4]}"
+@dataclass(frozen=True)
+class LinkRecord:
+    from_ref: str
+    to_ref: str
+    family: str
+    rel: str
+    date: str = ""
+    note: str = ""
+    by: str = ""
+    author: str = ""
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    def to_json_dict(self) -> dict[str, Any]:
+        d = dict(self.raw)
+        d.update(
+            {
+                "from": self.from_ref,
+                "to": self.to_ref,
+                "family": self.family,
+                "rel": self.rel,
+            }
+        )
+        if self.date:
+            d["date"] = self.date
+        if self.note:
+            d["note"] = self.note
+        if self.by:
+            d["by"] = self.by
+        if self.author:
+            d["author"] = self.author
+        return d
 
 
-def event_path(eid: str, events_dir: str = "events") -> str:
-    return f"{events_dir}/{eid[:4]}/{eid[4:6]}/{eid}.md"
+@dataclass(frozen=True)
+class ParseIssue:
+    path: str
+    error: str
 
 
-def render_event(fm: dict, body: str) -> str:
-    ordered = {k: fm[k] for k in ORDER if k in fm and fm[k] not in (None, "", [])}
-    ordered.update({k: v for k, v in fm.items() if k not in ordered and v not in (None, "", [])})
-    return frontmatter.dump(ordered) + body.rstrip("\n") + "\n"
+# ---------------------------------------------------------------------------
+# Stable document registry (events/docs.jsonl)
+# ---------------------------------------------------------------------------
 
 
-class Store:
-    def __init__(self, root: Path):
-        self.root = Path(root).expanduser()
-        self.config = config.record(self.root)
-        self.events_dir = self.config.domain.events_dir
-        self._events: list[Event] | None = None
-        self._kept: dict[str, bytes | None] = {}  # what a transaction's `write` or `remove` found at each path first
+class DocRegistry:
+    """Append-only mapping between stable doc IDs (`doc-xxxxxx`), anchors, and current file paths."""
 
-    # events
-    def events(self, kind: str | None = None, about: str | None = None) -> list[Event]:
-        if self._events is None:
-            out = []
-            for p in sorted((self.root / self.events_dir).rglob("*.md")):
-                rel = p.relative_to(self.root).as_posix()
-                if rel.startswith(f"{self.events_dir}/{FILES}/"):  # a file handed over, kept beside its entry
-                    continue
-                try:  # a malformed entry stops the read, naming itself, rather than vanish from the record
-                    fm, body = frontmatter.split(p.read_text(), entry=True)
-                    if fm is None:
-                        raise ValueError("no front matter")
-                except (ValueError, yaml.YAMLError) as e:
-                    raise ValueError(f"{rel}: {e}") from e
-                out.append(Event(fm.get("id", p.stem), rel, fm, body))
-            links = self.root / self.events_dir / LINKS
-            for n, line in enumerate(links.read_text().splitlines() if links.exists() else [], 1):
-                if line.strip():
-                    try:
-                        fm = json.loads(line)
-                        out.append(Event(fm["id"], f"{self.events_dir}/{LINKS}:{n}", fm, fm.pop("note", "")))
-                    except (ValueError, KeyError, TypeError) as e:
-                        raise ValueError(f"{self.events_dir}/{LINKS}:{n}: {e!r}") from e
-            self._events = out
-        return [e for e in self._events
-                if (kind is None or e.kind == kind) and (about is None or about in e.about)]
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.id_to_path: dict[str, str] = {}
+        self.path_to_id: dict[str, str] = {}
+        self.historical_paths: dict[str, str] = {}
+        self.anchors: dict[tuple[str, str], str] = {}  # (doc_id, anchor) -> heading
+        self.thing_to_id: dict[str, str] = {}
+        for row in rows:
+            doc_id = str(row.get("doc") or "")
+            if not doc_id:
+                continue
+            path = row.get("path")
+            if path:
+                path_s = str(path)
+                self.id_to_path[doc_id] = path_s
+                self.path_to_id[path_s] = doc_id
+                self.historical_paths[path_s] = doc_id
+            anchor = row.get("anchor")
+            heading = row.get("heading")
+            if anchor and heading is not None:
+                self.anchors[(doc_id, str(anchor))] = str(heading)
+            thing = row.get("thing")
+            if thing:
+                self.thing_to_id[str(thing)] = doc_id
 
-    def add(self, fm: dict, body: str) -> Event:
-        """Writes one new event file; an existing path is never overwritten (events are append-only)."""
-        fm = dict(fm)
-        fm.setdefault("recorded", datetime.now().astimezone().isoformat(timespec="seconds"))
-        fm["id"] = fm.get("id") or event_id(fm["recorded"], fm["kind"], render_event({**fm, "id": ""}, body))
-        if fm["kind"] == "link":
-            return self._link(fm, body)
-        rel = event_path(fm["id"], self.events_dir)
-        p = self.root / rel
-        if p.exists():
-            raise FileExistsError(f"event {fm['id']} exists; events are never edited")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(render_event(fm, body))
-        tmp.replace(p)
-        e = Event(fm["id"], rel, fm, body)
-        if self._events is not None:
-            self._events.append(e)
-        return e
+    def resolve(self, ref: str) -> str:
+        """Resolve `doc-xxxxxx[#anchor]` or historical `path[#Heading]` to current `path[#Heading]`."""
+        if "#" in ref:
+            base, frag = ref.split("#", 1)
+        else:
+            base, frag = ref, None
+        if base in self.id_to_path:
+            cur_path = self.id_to_path[base]
+            if frag is None:
+                return cur_path
+            heading = self.anchors.get((base, frag), frag)
+            return f"{cur_path}#{heading}" if heading else cur_path
+        if base in self.historical_paths:
+            doc_id = self.historical_paths[base]
+            cur_path = self.id_to_path.get(doc_id, base)
+            return f"{cur_path}#{frag}" if frag is not None else cur_path
+        return ref
 
-    def _link(self, fm: dict, body: str) -> Event:
-        """Appends one link as a line of events/links.jsonl; an existing line is never changed."""
-        if any(e.id == fm["id"] for e in self.events(kind="link")):
-            raise FileExistsError(f"link {fm['id']} exists; links are never edited")
-        row = {k: fm[k] for k in ORDER if k in fm and fm[k] not in (None, "", [])}
-        row.update({k: v for k, v in fm.items() if k not in row and v not in (None, "", [])})
-        if body.strip():
-            row["note"] = body.strip()
-        p = self.root / self.events_dir / LINKS
-        p.parent.mkdir(parents=True, exist_ok=True)
-        with p.open("a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-        n = p.read_text().count("\n")
-        e = Event(fm["id"], f"{self.events_dir}/{LINKS}:{n}", fm, body.strip())
-        if self._events is not None:
-            self._events.append(e)
-        return e
+    def doc_id_for(self, rel_path: str) -> str | None:
+        return self.path_to_id.get(rel_path)
 
-    # writing
-    def write(self, rel: str, data: str | bytes, new: bool = False):
-        """A file a transaction writes and commits beside its entries (a page, a note, engram.toml); `new` refuses one
-        already there. What the path held first is kept, so a failed transaction puts back that and only that."""
-        p = self.root / rel
-        if new and p.exists():
-            raise FileExistsError(f"{rel} exists")
-        self._kept.setdefault(rel, p.read_bytes() if p.exists() else None)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(data.encode() if isinstance(data, str) else data)
 
-    def remove(self, rel: str):
-        """A file a transaction deletes, the deletion committed with it."""
-        p = self.root / rel
-        self._kept.setdefault(rel, p.read_bytes() if p.exists() else None)
-        p.unlink(missing_ok=True)
+# ---------------------------------------------------------------------------
+# RecordStore
+# ---------------------------------------------------------------------------
+
+
+def _run_git(repo: Path, args: list[str], env: dict[str, str] | None = None, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+    merged_env = {**os.environ, **(env or {})}
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        env=merged_env,
+        timeout=timeout,
+    )
+
+
+class RecordStore:
+    """Manages plain-git Markdown entries, links, document IDs, and atomic commits for one domain."""
+
+    def __init__(self, repo_path: Path, cfg: DomainConfig) -> None:
+        self.repo = repo_path.expanduser().resolve()
+        self.cfg = cfg
+        self.events_dir = self.repo / cfg.store.events_dir
+        self.links_path = self.events_dir / "links.jsonl"
+        self.docs_path = self.events_dir / "docs.jsonl"
+        self.nodes_meta_path = self.events_dir / "_nodes.jsonl"
+        self._in_tx = False
+        self._tx_written: list[Path] = []
+        self._tx_backups: dict[Path, bytes | None] = {}
+        self._tx_commit_msg: str | None = None
+
+    @property
+    def is_git(self) -> bool:
+        return (self.repo / ".git").exists()
+
+    def _lock_path(self) -> Path:
+        if (self.repo / ".git").is_dir():
+            return self.repo / ".git" / "engram.lock"
+        return self.repo / ".engram.lock"
+
+    # -- Reads ---------------------------------------------------------------
+
+    def read_entries(self) -> tuple[list[Entry], list[ParseIssue]]:
+        entries: list[Entry] = []
+        issues: list[ParseIssue] = []
+        if not self.events_dir.is_dir():
+            return entries, issues
+        files_dir = self.events_dir / "files"
+        for md in sorted(self.events_dir.rglob("*.md")):
+            if files_dir in md.parents:
+                continue
+            rel = md.relative_to(self.repo).as_posix()
+            try:
+                raw = md.read_text(encoding="utf-8")
+            except OSError as exc:
+                issues.append(ParseIssue(rel, str(exc)))
+                continue
+            meta, body, err = split_frontmatter(raw)
+            if err or meta is None:
+                issues.append(ParseIssue(rel, err or "missing frontmatter"))
+                continue
+            eid = str(meta.get("id") or md.stem)
+            entries.append(Entry(id=eid, path=md, rel_path=rel, meta=meta, body=body))
+        return entries, issues
+
+    def read_links(self) -> list[LinkRecord]:
+        if not self.links_path.is_file():
+            return []
+        out: list[LinkRecord] = []
+        for line in self.links_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict) or not obj.get("from") or not obj.get("to"):
+                continue
+            out.append(
+                LinkRecord(
+                    from_ref=str(obj["from"]),
+                    to_ref=str(obj["to"]),
+                    family=str(obj.get("family") or "timeline"),
+                    rel=str(obj.get("rel") or ""),
+                    date=str(obj.get("date") or ""),
+                    note=str(obj.get("note") or ""),
+                    by=str(obj.get("by") or ""),
+                    author=str(obj.get("author") or ""),
+                    raw=obj,
+                )
+            )
+        return out
+
+    def read_doc_registry(self) -> DocRegistry:
+        if not self.docs_path.is_file():
+            return DocRegistry([])
+        rows: list[dict[str, Any]] = []
+        for line in self.docs_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    rows.append(obj)
+            except json.JSONDecodeError:
+                continue
+        return DocRegistry(rows)
+
+    def read_nodes_meta(self) -> dict[str, dict[str, Any]]:
+        if not self.nodes_meta_path.is_file():
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        for line in self.nodes_meta_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+                if isinstance(obj, dict) and obj.get("ref"):
+                    out[str(obj["ref"])] = obj
+            except json.JSONDecodeError:
+                continue
+        return out
+
+    # -- Atomic writes & transactions ----------------------------------------
+
+    def _record_backup(self, path: Path) -> None:
+        if path not in self._tx_backups:
+            self._tx_backups[path] = path.read_bytes() if path.exists() else None
+            self._tx_written.append(path)
+
+    def write_file(self, rel_path: str | Path, content: str | bytes) -> Path:
+        target = (self.repo / rel_path).resolve()
+        if self.repo not in target.parents and target != self.repo:
+            raise ValueError(f"path escapes repo: {rel_path}")
+        if self._in_tx:
+            self._record_backup(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        data = content.encode("utf-8") if isinstance(content, str) else content
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.engram-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, target)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+        return target
+
+    def append_jsonl(self, path: Path, row: dict[str, Any]) -> None:
+        if self._in_tx:
+            self._record_backup(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existing = path.read_bytes() if path.exists() else b""
+        sep = b"" if not existing or existing.endswith(b"\n") else b"\n"
+        line = json.dumps(row, ensure_ascii=False).encode("utf-8") + b"\n"
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.engram-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(existing)
+                f.write(sep)
+                f.write(line)
+            os.replace(tmp, path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+
+    def add_entry(self, meta: dict[str, Any], body: str, *, now: datetime | None = None) -> Entry:
+        if self.cfg.store.mode != "managed":
+            raise PermissionError(f"domain {self.cfg.name!r} is {self.cfg.store.mode}; writes are disabled")
+        ts = now or datetime.now().astimezone()
+        kind = re.sub(r"[^a-z0-9-]+", "-", str(meta.get("kind") or "observation").lower()).strip("-") or "entry"
+        full_meta = dict(meta)
+        full_meta.setdefault("kind", kind)
+        full_meta.setdefault("date", ts.date().isoformat())
+        full_meta.setdefault("recorded", ts.isoformat(timespec="seconds"))
+        if self.cfg.name:
+            full_meta.setdefault("domain", self.cfg.name)
+        content_hash = short_hash(f"{full_meta.get('title','')}|{body}|{ts.isoformat()}", 4)
+        eid = str(full_meta.get("id") or f"{ts.strftime('%Y%m%d-%H%M%S')}-{kind}-{content_hash}")
+        full_meta["id"] = eid
+        rel = f"{self.cfg.store.events_dir}/{ts.strftime('%Y/%m')}/{eid}.md"
+        rendered = render_frontmatter(full_meta, body)
+        path = self.write_file(rel, rendered)
+        return Entry(id=eid, path=path, rel_path=rel, meta=full_meta, body=body)
+
+    def add_link(self, link: LinkRecord) -> LinkRecord:
+        if self.cfg.store.mode != "managed":
+            raise PermissionError(f"domain {self.cfg.name!r} is {self.cfg.store.mode}; writes are disabled")
+        self.append_jsonl(self.links_path, link.to_json_dict())
+        return link
+
+    def sync_doc_ids(self, rel_paths: list[str]) -> list[dict[str, Any]]:
+        reg = self.read_doc_registry()
+        added: list[dict[str, Any]] = []
+        now_s = datetime.now().astimezone().isoformat(timespec="seconds")
+        for rel in sorted(set(rel_paths)):
+            if reg.doc_id_for(rel):
+                continue
+            doc_id = f"{DOC_PREFIX}{short_hash(rel, 6)}"
+            row = {"doc": doc_id, "path": rel, "at": now_s}
+            self.append_jsonl(self.docs_path, row)
+            added.append(row)
+        return added
+
+    def _rollback(self) -> None:
+        for path, old_bytes in self._tx_backups.items():
+            if old_bytes is None:
+                with contextlib.suppress(OSError):
+                    path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(old_bytes)
 
     @contextlib.contextmanager
-    def transaction(self, message: str | None = None):
-        """One lock, the writes, one commit of exactly those paths; then push outside the lock. If anything fails before
-        the commit lands, the transaction takes back what it wrote and nothing else (`_take_back`): no orphan entry is
-        left for a later run to file again under a new id, and no edit or staged change of the owner's is touched. A
-        push that fails is recorded (pushes()); the hourly job retries it."""
-        grown = [self.root / self.events_dir / f for f in (LINKS, DOCS)]  # only ever appended to
-        paths: list[str] = []
-        if message is not None:  # a message carrying an amount is refused before anything is written
-            message = commitmsg.check(message)
-        with locked(self.root):
-            self._events = None  # another writer may have filed since this store last read
-            before = {e.id for e in self.events()}
-            sizes = {p: p.stat().st_size if p.exists() else None for p in grown}
-            self._kept = {}
+    def transaction(
+        self,
+        message: str | None = None,
+        *,
+        commit: bool | None = None,
+        push: bool | None = None,
+        extra_env: dict[str, str] | None = None,
+    ) -> Iterator[RecordStore]:
+        lock_file = self._lock_path()
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+        do_commit = self.cfg.store.commit if commit is None else commit
+        do_push = self.cfg.store.push if push is None else push
+        should_push = False
+        with open(lock_file, "a+") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            self._in_tx = True
+            self._tx_written = []
+            self._tx_backups = {}
+            self._tx_commit_msg = message
             try:
                 yield self
-                added = [e for e in self.events() if e.id not in before]
-                paths = list(dict.fromkeys([e.path.split(":", 1)[0] for e in added] + list(self._kept) +  # a link's path is links.jsonl:<line>
-                                           [p.relative_to(self.root).as_posix() for p in grown if p.exists() and p.stat().st_size != sizes[p]]))
-                dom = self.config.domain
-                if paths and dom.commit != "none":
-                    first = added[0] if added else None
-                    self._commit(paths, message or commitmsg.message(
-                        "write", dom.commit_message, kind=first.kind if first else "render", date=first.date if first else ""))
-            except BaseException:
-                self._take_back(before, sizes)
+                if do_commit and self.is_git and self._tx_written:
+                    self._commit_tx(message or "engram: update", extra_env=extra_env)
+                    should_push = do_push and not os.environ.get("ENGRAM_SANDBOX")
+            except Exception:
+                self._rollback()
                 raise
-        if paths and self.config.domain.push and not os.environ.get("ENGRAM_SANDBOX"):
+            finally:
+                self._in_tx = False
+                self._tx_written = []
+                self._tx_backups = {}
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+        if should_push:
             self.push()
 
-    def _commit(self, paths: list[str], msg: str):
-        """Commit exactly `paths` as they are on disk (`git commit --only`), whatever else is staged left as it is. A path
-        git doesn't know yet is first marked to be added (`git add -N`), and unmarked again if the commit fails, so the
-        index gets no content of engram's until the commit holds it; none at all while it's `off_branch`."""
-        if why := self.off_branch():
-            raise RuntimeError(f"commit refused: {why}")
-        known = set(self._index("ls-files", "-z", "--with-tree=HEAD", "--", *paths).stdout.split("\0"))
-        new = [x for x in paths if x not in known and (self.root / x).exists()]
-        if not (paths := [x for x in paths if x in known or x in new]):  # only removed what git never knew
-            return
-        try:
-            for step in [["add", "-N", "--", *new]] * bool(new) + [["commit", "-q", "--only", "-m", msg, "--", *paths]]:
-                if (r := self._index(*step)).returncode:
-                    raise RuntimeError(f"commit failed: {(r.stderr or r.stdout).strip()[:300]}")
-        except BaseException:
-            if new:
-                self._index("reset", "-q", "--", *new)
-            raise
+    def _commit_tx(self, message: str, extra_env: dict[str, str] | None = None) -> None:
+        # Refuse committing on detached HEAD (e.g. mid-rebase)
+        head = _run_git(self.repo, ["symbolic-ref", "-q", "HEAD"])
+        if head.returncode != 0:
+            raise RuntimeError("refusing commit: git HEAD is detached")
+        rels = [p.relative_to(self.repo).as_posix() for p in self._tx_written]
+        # Mark untracked paths with intent-to-add so `git commit --only` includes them cleanly
+        add_res = _run_git(self.repo, ["add", "-N", "--", *rels])
+        if add_res.returncode != 0:
+            raise RuntimeError(f"git add -N failed: {add_res.stderr.strip()}")
+        commit_res = _run_git(self.repo, ["commit", "--only", "-m", message, "--", *rels], env=extra_env)
+        if commit_res.returncode != 0:
+            _run_git(self.repo, ["reset", "--", *rels])
+            raise RuntimeError(f"git commit failed: {commit_res.stderr.strip() or commit_res.stdout.strip()}")
 
-    def _index(self, *a: str) -> subprocess.CompletedProcess:
-        """A git call on the index, its paths read literally, with no time limit (a commit runs the pre-commit), waiting
-        for another git's hold on the index (`_waiting`)."""
-        return _waiting(lambda: subprocess.run(["git", "-C", str(self.root), "--literal-pathspecs", *a], capture_output=True,
-                                              text=True))
+    def push(self) -> tuple[bool, str]:
+        """Push to origin; on non-fast-forward rejection, fetch, rebase once, and retry."""
+        if not self.is_git:
+            return True, "not a git repo"
+        res = _run_git(self.repo, ["push"], timeout=60)
+        if res.returncode == 0:
+            return True, "pushed"
+        # Retry once via fetch + rebase if rejected
+        fetch = _run_git(self.repo, ["fetch", "origin"], timeout=60)
+        if fetch.returncode != 0:
+            return False, res.stderr.strip() or fetch.stderr.strip()
+        branch = _run_git(self.repo, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
+        reb = _run_git(self.repo, ["rebase", f"origin/{branch}"], timeout=60)
+        if reb.returncode != 0:
+            _run_git(self.repo, ["rebase", "--abort"])
+            return False, f"rebase conflicted: {reb.stderr.strip()}"
+        res2 = _run_git(self.repo, ["push"], timeout=60)
+        return (res2.returncode == 0), (res2.stderr.strip() or "pushed after rebase")
 
-    def _take_back(self, before: set[str], sizes: dict[Path, int | None]):
-        """Undo an uncommitted transaction's writes and nothing else: its new entry files deleted, links.jsonl and
-        docs.jsonl cut back to their lengths before it, and each file it wrote or removed put back as it found it."""
-        for e in self._events or []:
-            if e.id not in before and e.kind != "link":
-                (self.root / e.path).unlink(missing_ok=True)
-        for p, size in sizes.items():
-            if p.exists() and size is None:
-                p.unlink()
-            elif p.exists() and p.stat().st_size > size:
-                with p.open("r+b") as f:
-                    f.truncate(size)
-        for rel, data in self._kept.items():
-            p = self.root / rel
-            if data is None:
-                p.unlink(missing_ok=True)
-            else:
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
-        self._events = None
-        self._kept = {}
+    # -- Mechanical fix, lint, as-of -----------------------------------------
 
-    def push(self) -> bool:
-        """Push to the upstream; the outcome is recorded either way, so a failure shows until a later push succeeds. A
-        push the upstream rejects, having moved on, is rebased onto it once and pushed again (never forced); a rebase
-        that can't apply is aborted, and uncommitted changes stop it before it starts. A git call that hasn't answered in
-        PUSH_TIMEOUT seconds (a dead link) is killed and is a failed push, so it can't hold the hourly job or the filer's
-        lock."""
-        err = self._push()
-        if err and "[rejected]" in err:
-            with locked(self.root):  # a rebase moves HEAD and the files: never under another engram write
-                err = self._rebase() or self._push()
-        record_push(self.root, err is None, err)
-        return err is None
+    def fix(self, rel_files: list[str], why: str, drop_link_indices: list[int] | None = None) -> None:
+        """Commit mechanical edits/deletions to append-only files under ENGRAM_FIX."""
+        if not why.strip():
+            raise ValueError("fix requires a non-empty --why reason")
+        if not self.is_git:
+            raise RuntimeError("engram fix requires a git repository")
+        targets: list[str] = []
+        for rf in rel_files:
+            p = (self.repo / rf).resolve()
+            if self.events_dir not in p.parents:
+                raise ValueError(f"fix path must be under {self.cfg.store.events_dir}/: {rf}")
+            targets.append(rf)
+        if drop_link_indices and self.links_path.is_file():
+            lines = self.links_path.read_text(encoding="utf-8").splitlines()
+            drop_set = set(drop_link_indices)
+            kept = [line for i, line in enumerate(lines, 1) if i not in drop_set]
+            self.write_file(self.links_path.relative_to(self.repo), "\n".join(kept) + ("\n" if kept else ""))
+            targets.append(self.links_path.relative_to(self.repo).as_posix())
+        if not targets:
+            raise ValueError("nothing to fix")
+        msg = f"engram fix: {why}\n\nEngram-Fix: {why}"
+        env = {"ENGRAM_FIX": ",".join(targets)}
+        add = _run_git(self.repo, ["add", "--", *targets])
+        if add.returncode != 0:
+            raise RuntimeError(add.stderr.strip())
+        res = _run_git(self.repo, ["commit", "--only", "-m", msg, "--", *targets], env=env)
+        if res.returncode != 0:
+            raise RuntimeError(res.stderr.strip() or res.stdout.strip())
 
-    def _git(self, *a: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(self.root), *a], capture_output=True, text=True, errors="backslashreplace",
-                              timeout=PUSH_TIMEOUT)  # a file name that isn't UTF-8 is named, as git's \xNN bytes
+    def lint_staged(self) -> list[str]:
+        """Pre-commit integrity check for append-only records and wiki plain folders."""
+        if not self.is_git:
+            return []
+        errors: list[str] = []
+        fix_allowed = set(filter(None, os.environ.get("ENGRAM_FIX", "").split(",")))
+        ev_prefix = self.cfg.store.events_dir.rstrip("/") + "/"
+        res = _run_git(self.repo, ["diff", "--cached", "--name-status"])
+        for line in res.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) < 2:
+                continue
+            status, rel = parts[0], parts[-1]
+            if rel in fix_allowed:
+                continue
+            # Append-only entry files
+            if rel.startswith(ev_prefix) and rel.endswith(".md") and not rel.startswith(f"{ev_prefix}files/"):
+                if status.startswith(("M", "D", "R")):
+                    errors.append(f"append-only entry modified/deleted: {rel} (use `engram fix` for mechanical errors)")
+            # Append-only jsonl files
+            if rel in (f"{ev_prefix}links.jsonl", f"{ev_prefix}docs.jsonl") and status.startswith("M"):
+                old = _run_git(self.repo, ["show", f"HEAD:{rel}"]).stdout
+                new = _run_git(self.repo, ["show", f":{rel}"]).stdout
+                if not new.startswith(old):
+                    errors.append(f"append-only file edited in place: {rel}")
+            # Wiki guard
+            if self.cfg.wiki:
+                wiki_prefix = self.cfg.wiki.folder.rstrip("/") + "/"
+                if rel.startswith(wiki_prefix) and not os.environ.get("ENGRAM_WIKI"):
+                    errors.append(f"wiki/ may only be modified by the compiler: {rel}")
+                for plain in self.cfg.wiki.plain:
+                    plain_p = plain.rstrip("/") + "/"
+                    if rel.startswith(plain_p) and rel.endswith(".md") and status != "D":
+                        content = _run_git(self.repo, ["show", f":{rel}"]).stdout
+                        if "[[" in content or "> [!" in content:
+                            errors.append(f"wiki syntax in plain folder {plain_p}: {rel}")
+        return errors
 
-    def _push(self) -> str | None:
-        """None once pushed, else why not."""
-        try:
-            r = self._git("push", "-q")
-        except subprocess.TimeoutExpired:
-            return f"push timed out after {PUSH_TIMEOUT}s"
-        return (r.stderr or r.stdout).strip()[:300] or f"git push exited {r.returncode}" if r.returncode else None
-
-    def _rebase(self) -> str | None:
-        """After a rejected push, this repo's commits rebased onto the upstream's: None once done, else why not; never
-        over an unpushed merge."""
-        started = False
-        try:
-            if self._git("status", "--porcelain", "--untracked-files=no").stdout.strip():
-                return "push rejected, the upstream moved on: uncommitted changes stop the rebase onto it; commit them"
-            if (r := self._git("fetch", "-q")).returncode:
-                return f"push rejected, then the fetch failed: {(r.stderr or r.stdout).strip()[:200]}"
-            if self._git("rev-list", "--merges", "@{u}..HEAD").stdout.strip():
-                return "push rejected: an unpushed merge is in the way; merge the upstream in and push"
-            started = True
-            r = self._git("rebase", "-q", "@{u}")
-            if r.returncode == 0:
-                return None
-            why = self._failed(f"{r.stdout}\n{r.stderr}")
-            if not self._abort():
-                return f"push rejected: {why}; the repo is mid-rebase, the rebase couldn't be aborted; finish or abort it"
-            return f"push rejected: {why}; the rebase was aborted, the repo left as it was"
-        except subprocess.TimeoutExpired:
-            if started and not self._abort():
-                return f"push rejected, then rebasing timed out after {PUSH_TIMEOUT}s and couldn't be aborted: the repo is mid-rebase"
-            return f"push rejected, then a git call timed out after {PUSH_TIMEOUT}s; the repo left as it was"
-        except BaseException:  # a stop: the rebase this push started is undone before the run ends
-            if started:
-                self._abort()
-            raise
-
-    def _abort(self) -> bool:
-        """The rebase this push started undone, waiting for another git's hold on the index (`_waiting`, its likely
-        cause); False when git leaves it under way."""
-        try:
-            return not _waiting(lambda: self._git("rebase", "--abort")).returncode or not self._rebasing()
-        except subprocess.TimeoutExpired:
-            return False
-
-    def _rebasing(self) -> bool:
-        paths = self._git("rev-parse", "--git-path", "rebase-merge", "--git-path", "rebase-apply").stdout.splitlines()
-        return any((self.root / p).exists() for p in paths)
-
-    def off_branch(self) -> str | None:
-        """Why nothing can be committed now, while HEAD is on no branch (a rebase under way, say): the commit would sit on
-        no branch, and the rebase's abort would drop it after the session's mark had moved. None in a repo engram
-        doesn't commit to."""
-        if self.config.domain.commit == "none" or not self._detached():
+    def show_as_of(self, rel_path: str, as_of: str) -> str | None:
+        """Read a file's content as committed on or before `as_of` (YYYY-MM-DD)."""
+        if not self.is_git:
+            p = self.repo / rel_path
+            return p.read_text(encoding="utf-8") if p.is_file() else None
+        log = _run_git(
+            self.repo,
+            ["log", "--first-parent", "-n", "1", f"--before={as_of}T23:59:59", "--format=%H", "--follow", "--", rel_path],
+        )
+        sha = log.stdout.strip()
+        if not sha:
             return None
-        why = "a rebase is under way here" if self._rebasing() else "HEAD is on no branch here"
-        return f"{why}, so nothing is filed until HEAD is back on a branch"
-
-    def _detached(self) -> bool:
-        return self._git("symbolic-ref", "-q", "HEAD").returncode == 1  # 1: not a branch; 128: git can't read HEAD
-
-    def _failed(self, out: str) -> str:
-        """Why the rebase stopped, its files first: the files that conflict, or git's own first error."""
-        if names := [n for n in self._git("diff", "--name-only", "-z", "--diff-filter=U").stdout.split("\0") if n]:
-            return f"{', '.join(names)} conflict{'s' if len(names) == 1 else ''} with the upstream's"
-        line = next((l.strip() for l in out.splitlines() if l.strip().startswith(("error:", "fatal:"))), out.strip())
-        return f"the rebase onto the upstream failed ({line[:160]})"
-
-
-PUSH_TIMEOUT = 120  # seconds; a push to a reachable hub takes a few
-INDEX_WAIT = 5  # seconds a git call on the index waits for another git's hold on it
-PUSH = "CREATE TABLE IF NOT EXISTS push (root TEXT PRIMARY KEY, at TEXT, ok INTEGER, error TEXT, failed_since TEXT)"
-
-
-def _waiting(call) -> subprocess.CompletedProcess:
-    """`call()`, a git call on the index, made again while another git holds the index (an editor's `git status`, say:
-    git's refusal names index.lock), for up to INDEX_WAIT seconds."""
-    until = time.monotonic() + INDEX_WAIT
-    while (r := call()).returncode and "index.lock" in r.stderr and time.monotonic() < until:
-        time.sleep(0.2)
-    return r
-
-
-def _push_db():
-    import sqlite3
-    c = sqlite3.connect(data_path("capture.sqlite"), timeout=30)
-    c.execute(PUSH)
-    return c
-
-
-def record_push(root: Path, ok: bool, error: str | None = None):
-    with contextlib.closing(_push_db()) as c, c:
-        now = datetime.now().astimezone().isoformat(timespec="seconds")
-        prev = c.execute("SELECT ok, failed_since FROM push WHERE root = ?", (str(root),)).fetchone()
-        since = None if ok else (prev[1] if prev and not prev[0] and prev[1] else now)
-        c.execute("INSERT OR REPLACE INTO push VALUES (?, ?, ?, ?, ?)", (str(root), now, int(ok), error, since))
-
-
-def push_failure(root: Path) -> tuple[str, str] | None:
-    """(failing since, the error) while the repo's last push failed; None once one succeeds."""
-    with contextlib.closing(_push_db()) as c:
-        row = c.execute("SELECT ok, error, failed_since FROM push WHERE root = ?", (str(root),)).fetchone()
-    return (row[2], row[1] or "") if row and not row[0] else None
-
+        # Find exact filename at that commit (handles renames)
+        name_res = _run_git(
+            self.repo,
+            ["log", "--first-parent", "-n", "1", "--name-only", "--format=", "--follow", sha, "--", rel_path],
+        )
+        hist_path = next((ln.strip() for ln in name_res.stdout.splitlines() if ln.strip()), rel_path)
+        show = _run_git(self.repo, ["show", f"{sha}:{hist_path}"])
+        return show.stdout if show.returncode == 0 else None

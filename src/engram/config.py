@@ -1,632 +1,472 @@
-"""Engram's two config files, each read once per version of the file, checked, and handed out as typed values.
+"""Host and domain configuration models for Engram v2.
 
-- The box's config (`get`, from `paths.config_files`: `~/.config/engram/config.toml`, with the file `ENGRAM_CONFIG`
-  names laid over it table by table) says whose record it is (`owner`), the domains (which repo each lives in and what
-  to index from it) and the box's jobs. The code names no instance: with no config there is no domain but the general
-  pile, and every domain the config declares is served.
-- A record repo's `.engram/engram.toml` (`record`) says how its record is kept, linked and searched.
+Two files govern runtime behavior, both read live from disk (no SHA pinning):
+1. Host config (`~/.config/engram/config.toml`, overlaid by `ENGRAM_CONFIG` if set).
+2. Domain config (`<repo>/.engram/domain.toml`), optional for read-only folders and Obsidian vaults.
+"""
 
-Every table and key is a dataclass field below, in the shape the code reads it; docs/config.md lists the same set. A
-file is parsed again only when its modification time or size changes. A key the code doesn't read, a value of the wrong
-type, or a feature switched on without the settings it needs is a ConfigError, raised when the file is read: one line
-naming the file and the key, never a feature left off without a word."""
+from __future__ import annotations
+
 import os
+import subprocess
 import time
 import tomllib
-import types
-from dataclasses import MISSING, dataclass, field, fields, is_dataclass, replace
-from datetime import date
 from pathlib import Path
-from typing import Annotated, Literal, Union, get_args, get_origin, get_type_hints
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from engram.paths import config_files, record_toml
-
-GENERAL = "general"  # sessions started outside every configured repo, searched only on request
-OneOrMore = Annotated[tuple[str, ...], "one or more"]  # a string or a list of strings, read as a list
-REST = {"rest": True}  # the field that takes every key of its table the other fields don't name
-NOT_A_KEY = {"key": False}  # a field the code fills, never read from the file
-table = dataclass(frozen=True, kw_only=True)  # a table of a config file, as the code reads it
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 
 class ConfigError(ValueError):
-    """A config file engram can't use: one line naming the file, the key and what's wrong."""
+    """Raised when a host or domain config file is invalid."""
 
 
-def unusable(repo: Path) -> str:
-    """What the hourly run and capture status say of a record whose engram.toml can't be used: the file, and where its
-    keys are named, so health says the error itself once."""
-    return f"{record_toml(repo)} can't be used, so nothing is filed for it: `engram health` names the key"
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-# ---- the box's config
-
-@dataclass(frozen=True)
-class Domain:  # [domains.<name>]
-    name: str = field(default="", metadata=NOT_A_KEY)
-    repo: Path | None = None
-    remotes: tuple[str, ...] = ()
-    exclude: tuple[str, ...] = ()
-    sessions_from: tuple[str, ...] = ()
-    pack: str = ""
-    pack_repo: Path | None = None  # a git repo holding its pack commits, read for the pack in place of `repo`
-    summaries: bool = False
-    show_in: str = ""
+# ---------------------------------------------------------------------------
+# Host configuration (~/.config/engram/config.toml)
+# ---------------------------------------------------------------------------
 
 
-@table
-class Archive:
-    mirror: Path | None = None
+class DaemonConfig(StrictModel):
+    host: str = "127.0.0.1"
+    port: int = 7432
+    capture_interval_min: int = 60
+    watch_debounce_ms: int = 500
 
 
-@table
-class Daily:
-    box: str = ""
-    copy: tuple[tuple[str, str], ...] = ()
-
-
-@table
-class Pass:  # [refine], the weekly pass
-    repo: Path | None = None
-    weekly_cap: float = 100.0
-    pass_cap: float = 40.0
-    hours: float = 4.0
+class LLMConfig(StrictModel):
+    provider: Literal["claude", "gemini"] = "claude"
     model: str = "opus"
-    permission_mode: str = "auto"
-    serves: tuple[str, ...] | None = None  # the repos this box's passes and sweeps serve, by name; every one when unset
+    effort: Literal["low", "medium", "high", "max"] = "medium"
+    timeout_sec: int = 600
+    call_cap_usd: float = 5.0
+    weekly_cap_usd: float = 100.0
+    fallback_provider: Literal["claude", "gemini"] | None = None
+    fallback_model: str | None = None
 
 
-@table
-class Release:  # [review], what a release reads
-    release: Path | None = None
-    gate: str = ""
-    gate_base: Path | None = None
-    gate_sets: tuple[str, ...] = ()
+class EmbeddingsConfig(StrictModel):
+    mode: Literal["local", "api", "off"] = "local"
+    model: str = "BAAI/bge-small-en-v1.5"
+    dimensions: int = 384
+    api_url: str | None = None
+    api_key_env: str | None = None
 
 
-@table
-class Roots:  # [sessions]
-    roots: tuple[Path, ...] = ()
+class SessionsConfig(StrictModel):
+    enabled: list[Literal["claude", "gemini"]] = Field(default_factory=lambda: ["claude", "gemini"])
+    claude_roots: list[str] = Field(default_factory=list)
+    gemini_roots: list[str] = Field(default_factory=list)
 
 
-@table
-class Jobs:
-    paused: str = ""
+class HostDomainEntry(StrictModel):
+    path: str
+    remotes: list[str] = Field(default_factory=list)
+    exclude: list[str] = Field(default_factory=list)
+    sessions_from: list[str] = Field(default_factory=list)
+    enabled: bool = True
+
+    @property
+    def resolved_path(self) -> Path:
+        return Path(self.path).expanduser().resolve()
 
 
-@table
-class Config:  # the box's config
-    owner: str = ""
-    zone: str = ""
-    domains: dict[str, Domain] = field(default_factory=dict)
-    archive: Archive = Archive()
-    daily: Daily = Daily()
-    refine: Pass = Pass()
-    review: Release = Release()
-    sessions: Roots = Roots()
-    jobs: Jobs = Jobs()
+class HostConfig(StrictModel):
+    owner: str = "the owner"
+    zone: str | None = None
+    data_dir: str | None = None
+    daemon: DaemonConfig = Field(default_factory=DaemonConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
+    sessions: SessionsConfig = Field(default_factory=SessionsConfig)
+    domains: dict[str, HostDomainEntry] = Field(default_factory=dict)
+
+    @field_validator("zone")
+    @classmethod
+    def _valid_zone(cls, v: str | None) -> str | None:
+        if v is not None:
+            try:
+                ZoneInfo(v)
+            except ZoneInfoNotFoundError as exc:
+                raise ValueError(f"unknown IANA timezone: {v!r}") from exc
+        return v
+
+    @property
+    def owner_id(self) -> str:
+        return self.owner.strip().lower()
+
+    @property
+    def resolved_data_dir(self) -> Path:
+        env = os.environ.get("ENGRAM_DATA")
+        if env:
+            return Path(env).expanduser().resolve()
+        if self.data_dir:
+            return Path(self.data_dir).expanduser().resolve()
+        xdg = os.environ.get("XDG_DATA_HOME")
+        base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
+        return (base / "engram").resolve()
+
+    def apply_timezone(self) -> None:
+        if self.zone:
+            os.environ["TZ"] = self.zone
+            if hasattr(time, "tzset"):
+                time.tzset()
 
 
-def _check_config(c: Config) -> list[str]:
-    """What a box's config switches on without what it needs."""
-    out = []
-    if c.zone:
-        try:
-            ZoneInfo(c.zone)
-        except (ZoneInfoNotFoundError, ValueError):  # the process would read an unknown zone as UTC, silently
-            out.append(f"zone {c.zone!r} isn't a time zone (one such as America/Los_Angeles)")
-    if c.review.gate and not c.review.gate_base:
-        out.append("[review] names a gate but no gate_base, the run it's compared against")
-    if c.review.gate_sets and not c.review.gate:
-        out.append("[review] gate_sets needs gate, the domain they're asked of")
-    if c.daily.copy and not c.daily.box:
-        out.append("[daily] copy needs box, the host it copies to")
-    out += [f"[domains.{n}] show_in needs summaries = true: a vault's pages are its session summaries"
-            for n, d in c.domains.items() if d.show_in and not d.summaries]
-    out += [f"[domains.{n}] pack_repo needs pack, a commit it holds" for n, d in c.domains.items() if d.pack_repo and not d.pack]
-    out += [f"[refine] serves names {n}, neither engram nor a domain here" for n in c.refine.serves or ()
-            if n != "engram" and n not in c.domains]
-    return out
+# ---------------------------------------------------------------------------
+# Domain configuration (<repo>/.engram/domain.toml)
+# ---------------------------------------------------------------------------
 
 
-# ---- a record repo's engram.toml
-
-@table
-class Kept:  # [domain], how the record is written
-    name: str = ""
+class StoreConfig(StrictModel):
+    mode: Literal["managed", "readonly", "vault"] = "managed"
     events_dir: str = "events"
-    commit: Literal["per-write", "none"] = "per-write"
-    commit_message: str = ""
+    commit: bool = True
     push: bool = False
+    commit_message: str = "engram: {kind} {date}"
 
 
-@table
-class About:
-    prefixes: tuple[str, ...] = ()
+class FilingConfig(StrictModel):
+    enabled: bool = False
+    kinds: list[str] = Field(default_factory=lambda: ["observation", "decision", "plan"])
+    occurrence_kinds: list[str] = Field(default_factory=list)
+    agreed_kinds: list[str] = Field(default_factory=lambda: ["plan", "decision"])
+    session_pause_min: int = 60
+    sessions_start: str | None = None
+    sessions_exclude: list[str] = Field(default_factory=list)
+    summaries: bool = False
+    show_in: str | None = None
+    narrowing: bool = False
+    prompts_dir: str = "prompts"
 
 
-@table
-class Family:  # [links.<family>]
-    rels: tuple[str, ...] = ()
+class EntityConfig(StrictModel):
+    kind: str
+    prefix: str = ""
+    detail_field: str | None = None
+    statuses: list[str] = Field(default_factory=list)
+    ongoing: list[str] = Field(default_factory=list)
+    finished: list[str] = Field(default_factory=list)
+    plain: list[str] = Field(default_factory=list)
+    hidden: list[str] = Field(default_factory=list)
+    repeats: dict[str, list[str]] = Field(default_factory=dict)
+    group: str = "items"
+    groups: dict[str, str] = Field(default_factory=dict)
+    sections: list[str] = Field(default_factory=list)
+    threads: dict[str, str] = Field(default_factory=dict)
+    ahead_kinds: list[str] = Field(default_factory=list)
+    ahead_dir: str | None = None
+    whole_names: bool = False
+    origin_kind: str | None = None
+    strip_pattern: str | None = None
+    drop_words: list[str] = Field(default_factory=list)
+    stale_days: int = 90
+    stopped_recent_days: int = 30
+    team_prefix: str | None = None
+    team_label: str = "people"
 
 
-@table
-class TheoryLinks:  # [links.theory]
-    rels: tuple[str, ...] = ()
-    weights: tuple[str, ...] = ()
-
-
-@table
-class MomentRel:  # [links.moment.rels.<id>]
-    label: str = ""
-    means: str = ""
-    to: tuple[str, ...] | None = None
-    owner_words: bool = False
-
-
-@table
-class Moment:  # [links.moment]
-    rels: dict[str, MomentRel]
-    skip_by: tuple[str, ...] = ()
-    skip_kinds: tuple[str, ...] = ()
-    hourly: bool = False
-
-
-@table
-class Links:
-    theory: TheoryLinks = TheoryLinks()
-    moment: Moment | None = None
-    families: dict[str, Family] = field(default_factory=dict, metadata=REST)
-
-    def rels(self, family: str) -> tuple[str, ...]:
-        """The rels a family allows; empty, any."""
-        if family == "theory":
-            return self.theory.rels
-        if family == "moment":
-            return tuple(self.moment.rels) if self.moment else ()
-        return self.families.get(family, Family()).rels
-
-
-@table
-class Index:
-    exclude: tuple[str, ...] = ()
-    events: bool = False
-    spines: tuple[str, ...] = ()
-
-
-@table
-class Weights:  # [weights]: `about` and lens keys' weights
-    about: str = ""
-    by: dict[str, float] = field(default_factory=dict, metadata=REST)
-
-
-@table
-class Lens:
-    about: str = ""
-    for_: str = ""
-    kinds: tuple[str, ...] = ()
-    weights: dict[str, float] = field(default_factory=dict)
-
-
-@table
-class Ask:
-    words: tuple[str, ...]
-    weights: dict[str, float]
-    about: str = ""  # a description for people and agents; engram doesn't act on it
-
-
-@table
-class Synonyms:
-    weight: float = 0.5
-    same: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    words: dict[str, tuple[str, ...]] = field(default_factory=dict)
-
-
-@table
-class Folders:
-    boost: float = 1.5
-    words: dict[str, OneOrMore] = field(default_factory=dict)
-
-
-@table
-class Timeline:
-    whole: tuple[str, ...] = ()
-
-
-@table
-class Treatment:  # [ways.treatment]
-    from_: str = ""  # a description for people and agents, as on every [ways.*]; engram doesn't act on it
-    lists: tuple[str, ...] = ()
-    entities: str = ""
-    series_about: bool = False
-    series_docs: tuple[str, ...] = ()
-    series: tuple[str, ...] = ()
-
-
-@table
-class WaysTheory:  # [ways.theory]: present, discovery files are ways in too
-    from_: str = ""
-    threads: tuple[str, ...] = ()
-
-
-@table
-class WaysTest:  # [ways.test]
-    from_: str = ""
-    files: tuple[str, ...] = ()
-
-
-@table
-class WaysSymptom:  # [ways.symptom]
-    from_: str = ""
-    pages: tuple[str, ...] = ()
-
-
-@table
-class Ways:
-    treatment: Treatment = Treatment()
-    theory: WaysTheory | None = None
-    test: WaysTest = WaysTest()
-    symptom: WaysSymptom = WaysSymptom()
-
-
-@table
-class Person:
-    name: str = ""
-    aliases: tuple[str, ...] = ()
-    say: tuple[str, ...] = ()
-    roles: tuple[str, ...] = ()
-
-
-@table
-class Review:
-    on: bool = False
-
-
-@table
-class Refine:
-    paused: bool = False
-
-
-@table
-class Sessions:
-    start: str = ""
-    exclude: tuple[str, ...] = ()
-    pause: float | None = None
-
-
-@table
-class NoteSection:  # [notes] sections
-    name: str
-    by: tuple[Literal["owner", "guide", "guide unanswered"], ...] = ()
-
-
-@table
-class Notes:
+class TheoryKindConfig(StrictModel):
     folder: str
-    sections: tuple[NoteSection, ...]
-    line_words: int = 40
-    stopped: str = ""
-
-
-@table
-class Threads:
-    create: tuple[str, ...] = ()
-
-
-@table
-class TheoryKind:  # [theory.kinds.<kind>]
-    folder: str
-    stages: tuple[str, ...] = ()
+    stages: list[str] = Field(default_factory=list)
     needs_note: bool = False
 
 
-@table
-class Theory:
-    kinds: dict[str, TheoryKind] = field(default_factory=dict)
+class MomentRelConfig(StrictModel):
+    label: str
+    means: str
+    targets: list[str] = Field(default_factory=list)
+    owner_words: bool = False
 
 
-@table
-class Suggestions:
-    quiet_days: int | None = None
+class TheoryConfig(StrictModel):
+    enabled: bool = False
+    kinds: dict[str, TheoryKindConfig] = Field(default_factory=dict)
+    node_patterns: dict[str, str | list[str]] = Field(default_factory=dict)
+    timeline_rels: list[str] = Field(
+        default_factory=lambda: ["led-to", "split-into", "joined-into", "ended", "placed-on", "ruled-out"]
+    )
+    theory_rels: list[str] = Field(
+        default_factory=lambda: ["feeds", "under", "drives", "amplifier", "dampens", "feedback"]
+    )
+    evidence_rels: list[str] = Field(
+        default_factory=lambda: ["strengthens", "weakens", "supersedes", "revises", "disagrees", "corrects"]
+    )
+    moment_rels: dict[str, MomentRelConfig] = Field(default_factory=dict)
+    skip_by: list[str] = Field(default_factory=list)
+    skip_kinds: list[str] = Field(default_factory=list)
+    skip_paths: list[str] = Field(default_factory=list)
+    sweep_schedule: Literal["off", "hourly", "daily", "weekly"] = "off"
+    suggestions_enabled: bool = False
+    suggestions_quiet_days: int = 30
 
 
-@table
-class App:
-    kind: str = ""
+class NoteSectionConfig(StrictModel):
+    name: str
+    by: list[Literal["owner", "guide", "guide_unanswered"]] = Field(default_factory=lambda: ["owner"])
 
 
-@table
-class Beliefs:
-    kind: str
-    belief: str
-    rel: str
-    under: str
+class NotesConfig(StrictModel):
+    folder: str = "notes"
+    stopped: str | None = None
+    line_words: int = 40
+    sections: list[NoteSectionConfig] = Field(default_factory=list)
 
 
-@table
-class Wiki:
-    posts: dict[str, Literal["draft", "published"]] = field(default_factory=dict)
-    pillars: tuple[str, ...] = ()
-    plain: tuple[str, ...] = ()
+class BeliefsConfig(StrictModel):
+    kind: str = "stated-belief"
+    belief_kind: str = "belief"
+    rel: str = "showed-up"
+    under_rel: str = "under"
 
 
-@table
-class RewireAsk:  # [[rewire.asks]]
-    kind: str = ""
-    axis: str = ""
-    piece: str = ""
-    jobs: tuple[str, ...] = ()
-    turns: tuple[str, ...] = ()
+class ThreadsConfig(StrictModel):
+    create: list[str] = Field(default_factory=list)
+    about_prefixes: list[str] = Field(default_factory=list)
 
 
-@table
-class Rewire:
-    at: str = ""
-    asks: tuple[RewireAsk, ...] = ()
-    homes: dict[str, str] = field(default_factory=dict)
+class WikiConfig(StrictModel):
+    posts: dict[str, Literal["draft", "published"]] = Field(default_factory=dict)
+    pillars: list[str] = Field(default_factory=list)
+    plain: list[str] = Field(default_factory=list)
+    folder: str = "wiki"
 
 
-@table
-class Record:  # a record's engram.toml
-    schema_version: int | None = None  # the record repo's own marker; engram doesn't act on it
-    domain: Kept = Kept()
-    about: About = About()
-    links: Links = Links()
-    nodes: dict[str, OneOrMore] = field(default_factory=dict)
-    timeline: Timeline = Timeline()
-    index: Index = Index()
-    weights: Weights = Weights()
-    lenses: dict[str, Lens] = field(default_factory=dict)
-    asks: dict[str, Ask] = field(default_factory=dict)
-    synonyms: Synonyms = Synonyms()
-    folders: Folders = Folders()
-    ways: Ways = Ways()
-    people: dict[str, Person] = field(default_factory=dict)
-    review: Review = Review()
-    refine: Refine = Refine()
-    sessions: Sessions = Sessions()
-    notes: Notes | None = None
-    threads: Threads = Threads()
-    theory: Theory = Theory()
-    suggestions: Suggestions = Suggestions()
-    app: App = App()
-    beliefs: Beliefs | None = None
-    wiki: Wiki = Wiki()
-    rewire: Rewire | None = None
-    departures: dict[str, str] = field(default_factory=dict)
+class SourceConfig(StrictModel):
+    kind: Literal["jsonl", "sqlite", "markdown", "python"]
+    path: str = ""
+    glob: str | None = None
+    query: str | None = None
+    id_field: str = "id"
+    date_fields: list[str] = Field(default_factory=lambda: ["date", "on", "happened", "learned", "since", "raised"])
+    title_fields: list[str] = Field(default_factory=lambda: ["name", "title", "headline", "what", "ticker"])
+    thread_fields: list[str] = Field(default_factory=lambda: ["thread", "threads"])
+    author_field: str | None = None
+    advisor_values: list[str] = Field(default_factory=lambda: ["advisor", "claude", "assistant"])
+    revision_key: list[str] = Field(default_factory=list)
+    disagree_key: list[str] = Field(default_factory=list)
+    way_fields: list[str] = Field(default_factory=list)
+    everyday_skip: list[str] = Field(default_factory=list)
+    milestone: bool = False
+    on_request: bool = False
+    pointer_template: str | None = None
+    module: str | None = None
+    read_fn: str | None = None
+    sync_fn: str | None = None
+    app_entry_kind: str | None = None
 
 
-def _check_record(r: Record) -> list[str]:
-    """What a record's engram.toml switches on without what it needs."""
-    out = []
-    if r.notes and not (r.notes.folder and r.notes.sections):
-        out.append("[notes] needs a folder and its sections")
-    if r.notes and r.sessions.pause is None:
-        out.append("[notes] needs [sessions] pause, the silence that ends a session")
-    out += [f"[theory.kinds.{k}] needs a folder" for k, v in r.theory.kinds.items() if not v.folder.strip("/")]
-    if r.suggestions.quiet_days is not None and not r.theory.kinds:
-        out.append("[suggestions] quiet_days needs [theory.kinds]: only the record's own kinds hold suggestions")
-    if r.links.moment and not r.links.moment.rels:
-        out.append("[links.moment] needs rels, its link kinds")
-    if b := r.beliefs:
-        if not b.kind:
-            out.append("[beliefs] needs kind, the entry kind a statement is saved as")
-        if b.belief not in r.theory.kinds:
-            out.append(f"[beliefs] belief {b.belief!r} isn't one of [theory.kinds]")
-        if b.rel not in r.links.rels("moment"):
-            out.append(f"[beliefs] rel {b.rel!r} isn't one of [links.moment.rels]")
-        if r.links.theory.rels and b.under not in r.links.theory.rels:
-            out.append(f"[beliefs] under {b.under!r} isn't one of [links.theory] rels")
+class PersonConfig(StrictModel):
+    name: str
+    aliases: list[str] = Field(default_factory=list)
+    say: list[str] = Field(default_factory=list)
+    roles: list[str] = Field(default_factory=list)
+
+
+class LensConfig(StrictModel):
+    about: str = ""
+    weights: dict[str, float] = Field(default_factory=dict)
+
+
+class RetrievalConfig(StrictModel):
+    exclude: list[str] = Field(default_factory=list)
+    spines: list[str] = Field(default_factory=list)
+    whole_docs: list[str] = Field(default_factory=list)
+    index_events: bool = True
+    weights: dict[str, float] = Field(default_factory=dict)
+    lenses: dict[str, LensConfig] = Field(default_factory=dict)
+    folder_boost: float = 1.5
+    folder_words: dict[str, str | list[str]] = Field(default_factory=dict)
+    people: dict[str, PersonConfig] = Field(default_factory=dict)
+    ways: dict[str, list[str]] = Field(default_factory=dict)
+    recurring_pages: list[str] = Field(default_factory=list)
+
+
+class DomainConfig(StrictModel):
+    name: str = ""
+    store: StoreConfig = Field(default_factory=StoreConfig)
+    filing: FilingConfig = Field(default_factory=FilingConfig)
+    entities: EntityConfig | None = None
+    theory: TheoryConfig = Field(default_factory=TheoryConfig)
+    notes: NotesConfig | None = None
+    beliefs: BeliefsConfig | None = None
+    threads: ThreadsConfig = Field(default_factory=ThreadsConfig)
+    wiki: WikiConfig | None = None
+    sources: dict[str, SourceConfig] = Field(default_factory=dict)
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+
+
+# ---------------------------------------------------------------------------
+# Loading & scope resolution
+# ---------------------------------------------------------------------------
+
+
+def default_host_config_path() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
+    return (base / "engram" / "config.toml").resolve()
+
+
+def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in overlay.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
     return out
 
 
-# ---- reading a table into its dataclass
-
-class _Bad(Exception):
-    def __init__(self, path: tuple, what: str):
-        self.path, self.what = path, what
-
-
-def _key(f) -> str:
-    return f.name.rstrip("_")  # `for_` is the key `for`
+def _read_toml(path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
 
 
-def _table(cls, data, path: tuple):
-    """The table as its dataclass; the first key that's wrong raises."""
-    if not isinstance(data, dict):
-        raise _Bad(path, "is a table")
-    hints = get_type_hints(cls, include_extras=True)
-    own = {_key(f): f for f in fields(cls) if not f.metadata.get("rest") and f.metadata.get("key", True)}
-    rest = next((f for f in fields(cls) if f.metadata.get("rest")), None)
-    kw, extra = {}, {}
-    for k, v in data.items():
-        if k in own:
-            kw[own[k].name] = _value(hints[own[k].name], v, (*path, k))
-        elif rest:
-            extra[k] = v
-        else:
-            raise _Bad((*path, k), "isn't a key engram reads" + (f" (it reads {', '.join(own)})" if len(own) <= 10 else ""))
-    if rest:
-        kw[rest.name] = _value(hints[rest.name], extra, path)
-    if missing := [_key(f) for f in fields(cls) if f.name not in kw and f.default is MISSING and f.default_factory is MISSING]:
-        raise _Bad(path, "needs " + " and ".join(missing))
-    return cls(**kw)
-
-
-SCALARS = {str: "a string", Path: "a path", bool: "true or false", int: "a whole number", float: "a number"}
-
-
-def _value(t, v, path: tuple):
-    origin, args = get_origin(t), get_args(t)
-    if origin is Annotated:  # OneOrMore
-        return (v,) if isinstance(v, str) else _value(args[0], v, path)
-    if origin in (Union, types.UnionType):  # X | None: a key left out is None, and so is a path an overlay blanks
-        inner = next(a for a in args if a is not type(None))
-        return None if inner is Path and v == "" else _value(inner, v, path)
-    if origin is Literal:
-        if v not in args:
-            raise _Bad(path, "is one of " + ", ".join(map(repr, args)))
-        return v
-    if is_dataclass(t):
-        return _table(t, v, path)
-    if origin is tuple:
-        if not isinstance(v, list):
-            raise _Bad(path, "is a list")
-        if args[-1] is Ellipsis:
-            return tuple(_value(args[0], x, path) for x in v)
-        if len(v) != len(args):
-            raise _Bad(path, f"is a list of {len(args)}")
-        return tuple(_value(a, x, path) for a, x in zip(args, v))
-    if origin is frozenset:
-        if not isinstance(v, list):
-            raise _Bad(path, "is a list")
-        return frozenset(_value(args[0], x, path) for x in v)
-    if origin is dict:
-        if not isinstance(v, dict):
-            raise _Bad(path, "is a table")
-        return {k: _value(args[1], x, (*path, k)) for k, x in v.items()}
-    if t is str and isinstance(v, date):  # a day written bare: `start = 2026-01-05`
-        return v.isoformat()
-    if t in (str, Path):
-        ok = isinstance(v, str)
-    elif t is bool:
-        ok = isinstance(v, bool)
+def load_host_config(path: Path | None = None) -> HostConfig:
+    """Load host config from ENGRAM_CONFIG (if set) or ~/.config/engram/config.toml."""
+    if path is not None:
+        source = path
+    elif env_cfg := os.environ.get("ENGRAM_CONFIG"):
+        source = Path(env_cfg).expanduser().resolve()
+        if not source.is_file():
+            raise ConfigError(f"ENGRAM_CONFIG file not found: {source}")
     else:
-        ok = isinstance(v, int if t is int else (int, float)) and not isinstance(v, bool)
-    if not ok:
-        raise _Bad(path, f"is {SCALARS[t]}")
-    return Path(v).expanduser() if t is Path else float(v) if t is float else v
+        source = default_host_config_path()
 
-
-def _where(e: _Bad) -> str:
-    """Where in the file: a key as the file writes it, `[a.b] c`, or `c` at the top."""
-    return f"[{'.'.join(e.path[:-1])}] {e.path[-1]}" if len(e.path) > 1 else e.path[0]
-
-
-def _build(cls, data: dict, name: str):
-    """The file's table as its dataclass, or a ConfigError naming the first key that's wrong."""
+    data: dict[str, Any] = _read_toml(source) if source.is_file() else {}
+    # Remove any domains blanked out (`path = ""`)
+    if isinstance(data.get("domains"), dict):
+        data["domains"] = {
+            k: v for k, v in data["domains"].items() if isinstance(v, dict) and str(v.get("path", "")).strip()
+        }
     try:
-        return _table(cls, data, ())
-    except _Bad as e:
-        raise ConfigError(f"{name}: {_where(e)} {e.what}") from None
+        cfg = HostConfig.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigError(f"{source}: {exc}") from exc
+    cfg.apply_timezone()
+    return cfg
 
 
-def _toml(text: str, name: str) -> dict:
+def is_obsidian_vault(repo_path: Path) -> bool:
+    return (repo_path / ".obsidian").is_dir() and not (repo_path / ".engram" / "domain.toml").is_file()
+
+
+def load_domain_config(repo_path: Path, name: str = "") -> DomainConfig:
+    """Load <repo>/.engram/domain.toml live, or infer vault/readonly defaults if absent."""
+    repo_path = repo_path.expanduser().resolve()
+    toml_path = repo_path / ".engram" / "domain.toml"
+    inferred_name = name or repo_path.name
+    if not toml_path.is_file():
+        mode: Literal["managed", "readonly", "vault"] = "vault" if (repo_path / ".obsidian").is_dir() else "readonly"
+        return DomainConfig(name=inferred_name, store=StoreConfig(mode=mode))
+    raw = _read_toml(toml_path)
+    if not raw.get("name"):
+        raw["name"] = inferred_name
     try:
-        return tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
-        raise ConfigError(f"{name} doesn't load: {e}") from None
+        return DomainConfig.model_validate(raw)
+    except ValidationError as exc:
+        raise ConfigError(f"{toml_path}: {exc}") from exc
 
 
-def _text(p: Path) -> str:
+def load_prompt(repo_path: Path, domain_cfg: DomainConfig, name: str) -> str | None:
+    """Load an optional domain prompt override from <repo>/.engram/<prompts_dir>/<name>.txt."""
+    p = repo_path / ".engram" / domain_cfg.filing.prompts_dir / f"{name}.txt"
+    return p.read_text(encoding="utf-8") if p.is_file() else None
+
+
+def _git_common_root(cwd: Path) -> Path | None:
     try:
-        return p.read_text()
-    except (OSError, UnicodeDecodeError) as e:
-        raise ConfigError(f"{p} doesn't load: {e}") from None
-
-
-def _stamp(p: Path):
-    """What tells one version of a file from the next; None when there's no file."""
-    try:
-        s = p.stat()
-    except FileNotFoundError:
+        res = subprocess.run(
+            ["git", "-C", str(cwd), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        if res.returncode != 0:
+            return None
+        common = Path(res.stdout.strip())
+        if not common.is_absolute():
+            common = (cwd / common).resolve()
+        return common.parent if common.name == ".git" else common
+    except (OSError, subprocess.SubprocessError):
         return None
-    return s.st_mtime_ns, s.st_size, s.st_ino
 
 
-def _merge(a: dict, b: dict) -> dict:
-    for k, v in b.items():
-        a[k] = _merge(dict(a[k]), v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
-    return a
+def _git_origin_url(cwd: Path) -> str:
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(cwd), "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        return res.stdout.strip() if res.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
-def _read_box(files: list[Path]) -> Config:
-    merged: dict = {}
-    for p in files:  # each file's keys checked on its own, so an error names the file it's in
-        data = _toml(_text(p), str(p))
-        _build(Config, data, str(p))
-        _merge(merged, data)
-    name = " with ".join(map(str, files)) or "the config"
-    c = _build(Config, merged, name)
-    if problems := _check_config(c):
-        raise ConfigError(f"{name}: {'; '.join(problems)}")
-    return replace(c, domains={n: replace(d, name=n) for n, d in c.domains.items()})
+def resolve_domains(
+    host_cfg: HostConfig,
+    repo_arg: str | None = None,
+    cwd: Path | None = None,
+) -> list[tuple[str, Path]]:
+    """Resolve one or more (domain_name, repo_path) pairs from --repo or working directory."""
+    enabled = {k: v for k, v in host_cfg.domains.items() if v.enabled}
 
+    if repo_arg:
+        arg = repo_arg.strip()
+        if arg == "all":
+            return [(k, v.resolved_path) for k, v in enabled.items()]
+        out: list[tuple[str, Path]] = []
+        for part in [p.strip() for p in arg.split(",") if p.strip()]:
+            if part in enabled:
+                out.append((part, enabled[part].resolved_path))
+                continue
+            cand = Path(part).expanduser().resolve()
+            matched = next((k for k, v in enabled.items() if v.resolved_path == cand), None)
+            if matched:
+                out.append((matched, enabled[matched].resolved_path))
+            elif cand.is_dir():
+                out.append((cand.name, cand))
+            else:
+                avail = ", ".join(sorted(enabled)) or "(none configured)"
+                raise ConfigError(f"unknown domain or folder: {part!r} (configured: {avail})")
+        return out
 
-def parse_record(text: str, name: str) -> Record:
-    """An engram.toml's text, checked; `name` is the file its error names."""
-    r = _build(Record, _toml(text, name), name)
-    if problems := _check_record(r):
-        raise ConfigError(f"{name}: {'; '.join(problems)}")
-    return r
+    here = (cwd or Path.cwd()).resolve()
+    # 1. Deepest configured directory containing cwd
+    best: tuple[int, str, Path] | None = None
+    for name, entry in enabled.items():
+        rp = entry.resolved_path
+        if here == rp or rp in here.parents:
+            depth = len(rp.parts)
+            if best is None or depth > best[0]:
+                best = (depth, name, rp)
+    if best:
+        return [(best[1], best[2])]
 
+    # 2. Git worktree belonging to a configured repo
+    common = _git_common_root(here)
+    if common:
+        for name, entry in enabled.items():
+            if entry.resolved_path == common:
+                return [(name, entry.resolved_path)]
 
-def parse(cls, p: Path):
-    """Another TOML file engram reads (a pack's `pack.toml`), checked as these two are, as `cls`."""
-    return _build(cls, _toml(_text(p), str(p)), str(p))
+    # 3. Git remote match
+    origin = _git_origin_url(here)
+    if origin:
+        clean_origin = origin.removesuffix(".git")
+        for name, entry in enabled.items():
+            for rem in entry.remotes:
+                clean_rem = rem.removesuffix(".git")
+                if clean_origin.endswith(clean_rem):
+                    return [(name, entry.resolved_path)]
 
-
-_read: dict[tuple, tuple] = {}  # what each file, or the box's pair of files, read as last: (stamps, value or error)
-
-
-def _cached(key: tuple, stamps: tuple, read):
-    hit = _read.get(key)
-    if not hit or hit[0] != stamps:
-        try:
-            got = read()
-        except ConfigError as e:
-            got = e
-        _read[key] = hit = (stamps, got)
-    if isinstance(hit[1], ConfigError):
-        raise hit[1]
-    return hit[1]
-
-
-def get() -> Config:
-    """This box's config: its own file with `ENGRAM_CONFIG`'s laid over it, table by table (a scratch copy or the gate
-    points a domain at its own clone and keeps the rest)."""
-    files = tuple(config_files())
-    stamps = tuple(_stamp(p) for p in files)
-    return _cached(files, stamps, lambda: _read_box([p for p, s in zip(files, stamps) if s]))
-
-
-def record(repo: Path | None) -> Record:
-    """A record repo's engram.toml, from its working tree (not the pinned pack: `engram exclude` writes it); every
-    default when it has none."""
-    if repo is None:
-        return Record()
-    p = record_toml(repo)
-    stamp = _stamp(p)
-    return _cached((p,), (stamp,), lambda: parse_record(_text(p), str(p)) if stamp else Record())
-
-
-# ---- what the code asks of the box's config
-
-def load() -> dict[str, Domain]:
-    """The configured domains in the config's order, then the general pile."""
-    doms = get().domains
-    return {**{n: d for n, d in doms.items() if n != GENERAL}, GENERAL: doms.get(GENERAL, Domain(GENERAL))}
-
-
-def owner() -> str:
-    """The owner's name, as the prompts and the record's labels say it."""
-    return get().owner or "the owner"
-
-
-def owner_id() -> str:
-    """The owner as a record's `by` and a summary's speaker name them: the name in lower case."""
-    return owner().lower().replace(" ", "-")
-
-
-def voice(text: str) -> str:
-    """A template with the owner's name (`{owner}`) and id (`{owner_id}`) filled in."""
-    return text.replace("{owner}", owner()).replace("{owner_id}", owner_id())
-
-
-def use_zone():
-    """The owner's time zone (`zone`, an IANA name such as "America/Los_Angeles") as this process's, so every date read
-    off a clock is the owner's day: a message's, the day "last night" counts back from, an entry's, a status's, "today".
-    Every command takes it first, and what engram starts inherits it. With none set, the box's own zone stands."""
-    if zone := get().zone:
-        os.environ["TZ"] = zone
-        time.tzset()
+    avail = ", ".join(sorted(enabled)) or "(none configured)"
+    raise ConfigError(f"no domain matches {here}; pass --repo <name> (configured: {avail})")

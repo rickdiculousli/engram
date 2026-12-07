@@ -1,0 +1,68 @@
+name = "inner_work"
+
+[store]
+mode = "managed"
+events_dir = "events"
+commit = true
+push = false
+
+[filing]
+enabled = true
+kinds = ["observation", "practice", "stated-belief", "want", "plan"]
+session_pause_min = 180
+summaries = true
+
+[entities]
+kind = "practice"
+detail_field = "routine"
+statuses = ["started", "carried", "paused", "retired"]
+ongoing = ["carried", "started"]
+finished = ["retired"]
+group = "practices"
+whole_names = true
+origin_kind = "insight"
+
+[threads]
+create = ["theme", "person", "event"]
+
+[theory]
+enabled = true
+sweep_schedule = "hourly"
+suggestions_enabled = true
+suggestions_quiet_days = 30
+[theory.kinds.belief]
+folder = "theory/beliefs"
+[theory.kinds.part]
+folder = "theory/parts"
+[theory.kinds.insight]
+folder = "theory/insights"
+stages = ["named", "seen after", "caught in the moment", "doing differently", "eased"]
+needs_note = true
+
+[notes]
+folder = "notes"
+stopped = "where it was left"
+[[notes.sections]]
+name = "what was brought"
+by = ["owner"]
+[[notes.sections]]
+name = "what was done"
+by = ["guide"]
+[[notes.sections]]
+name = "what was found"
+by = ["owner"]
+[[notes.sections]]
+name = "what changed"
+by = ["owner"]
+[[notes.sections]]
+name = "where it was left"
+by = ["owner", "guide_unanswered"]
+
+[beliefs]
+kind = "stated-belief"
+belief_kind = "belief"
+rel = "showed-up"
+under_rel = "under"
+
+[retrieval]
+index_events = true

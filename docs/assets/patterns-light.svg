@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" width="960" height="340" class="light" role="img" aria-label="One engine connects four domain patterns via .engram/domain.toml: a read-only Obsidian vault (notes, tags, wikilinks, never edited), an external app store (declarative JSONL, SQLite, or Markdown with all JSON fields indexed), a managed record (append-only facts from idle sessions, standings, theory, and belief trails), and a compiled wiki (sources and sparks compiled into quote-checked Obsidian pages). All four feed a per-domain SQLite hybrid index (FTS5, local ONNX vectors, and typed graph) served over MCP, HTTP JSON, and CLI.">
+<title>engram: four domain patterns</title>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker><marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<style>
+svg{--fg:#e6edf3;--mu:#8b949e;--pf:#161b22;--ps:#30363d;--ed:#4a5260;--or:#ff8a2a;--or2:#ffb35a;--ort:rgba(255,138,42,.13);--ok:#3fb950;--rd:#f85149;--am:#d29922}
+svg.light{--fg:#1f2328;--mu:#59636e;--pf:#f6f8fa;--ps:#d0d7de;--ed:#afb8c1;--or:#c2410c;--or2:#e8590c;--ort:rgba(232,89,12,.09);--ok:#1a7f37;--rd:#cf222e;--am:#9a6700}
+text{fill:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;font-size:14px}
+.m{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace;font-size:13px}.ms{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace;font-size:12px}.s{font-size:13px}.t{font-size:17px;font-weight:600}.b{font-weight:600}
+.mu{fill:var(--mu)}.or{fill:var(--or)}.ok{fill:var(--ok)}.rd{fill:var(--rd)}.am{fill:var(--am)}
+.pn{fill:var(--pf);stroke:var(--ps);stroke-width:1.5}.po{fill:var(--ort);stroke:var(--or);stroke-width:1.5}
+.ln{fill:none;stroke:var(--ed);stroke-width:1.5}.lo{fill:none;stroke:var(--or);stroke-width:1.5}.dash{stroke-dasharray:4 5}
+.ar{marker-end:url(#ah)}.aro{marker-end:url(#aho)}#ah path{fill:var(--ed)}#aho path{fill:var(--or)}
+.chip{fill:var(--pf);stroke:var(--or);stroke-width:1.2}.pill{fill:var(--pf);stroke:var(--ps);stroke-width:1.2}.hl{fill:var(--ort)}
+.mv{opacity:0}.mv .c{fill:var(--or)}.mv .g{fill:var(--or);opacity:.3}
+.nd{fill:var(--or)}.nl{fill:var(--fg)}.nb{fill:var(--ed);stroke:var(--mu);stroke-width:1.5}.strike{stroke:var(--rd);stroke-width:1.5}
+@supports not (offset-path:path('M0 0')){.mv{display:none}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+<text x="16" y="30" class="s b">one engine, four domain patterns</text>
+<text x="944" y="30" class="ms mu" text-anchor="end">configured live in &lt;repo&gt;/.engram/domain.toml</text>
+<rect x="16" y="44" width="220" height="182" rx="10" class="pn"/>
+<text x="32" y="70" class="t">Obsidian vault</text>
+<text x="32" y="90" class="ms mu">mode = "vault"</text>
+<rect x="32" y="102" width="86" height="22" rx="11" class="pill"/><text x="75.0" y="117" class="ms mu" text-anchor="middle">read-only</text>
+<text x="32" y="150" class="s">· Notes, #tags, [[wikilinks]]</text>
+<text x="32" y="172" class="s">· Daily dates &amp; properties</text>
+<text x="32" y="194" class="s">· Never edits your vault</text>
+<path d="M126 226 V254" class="ln ar"/>
+<rect x="252" y="44" width="220" height="182" rx="10" class="pn"/>
+<text x="268" y="70" class="t">External app</text>
+<text x="268" y="90" class="ms mu">mode = "readonly"</text>
+<rect x="268" y="102" width="102" height="22" rx="11" class="pill"/><text x="319.0" y="117" class="ms mu" text-anchor="middle">declarative</text>
+<text x="268" y="150" class="s">· JSONL, SQLite, Markdown</text>
+<text x="268" y="172" class="s">· All JSON fields indexed</text>
+<text x="268" y="194" class="s">· Plus session summaries</text>
+<path d="M362 226 V254" class="ln ar"/>
+<rect x="488" y="44" width="220" height="182" rx="10" class="po"/>
+<text x="504" y="70" class="t">Managed record</text>
+<text x="504" y="90" class="ms mu">mode = "managed"</text>
+<rect x="504" y="102" width="102" height="22" rx="11" class="chip"/><text x="555.0" y="117" class="ms or b" text-anchor="middle">append-only</text>
+<text x="504" y="150" class="s">· Facts from idle sessions</text>
+<text x="504" y="172" class="s">· Standings (now) &amp; theory</text>
+<text x="504" y="194" class="s">· Belief trails &amp; timelines</text>
+<path d="M598 226 V254" class="lo aro"/>
+<rect x="724" y="44" width="220" height="182" rx="10" class="po"/>
+<text x="740" y="70" class="t">Compiled wiki</text>
+<text x="740" y="90" class="ms mu">[wiki]</text>
+<rect x="740" y="102" width="117" height="22" rx="11" class="chip"/><text x="798.5" y="117" class="ms or b" text-anchor="middle">quote-checked</text>
+<text x="740" y="150" class="s">· source add &amp; spark</text>
+<text x="740" y="172" class="s">· Concept &amp; source pages</text>
+<text x="740" y="194" class="s">· Every quote verified</text>
+<path d="M834 226 V254" class="lo aro"/>
+<rect x="16" y="258" width="928" height="66" rx="10" class="po"/>
+<text x="34" y="286" class="t">per-domain SQLite hybrid index</text>
+<text x="34" y="308" class="ms mu">FTS5 lexical  +  local ONNX vectors (sqlite-vec)  +  typed graph</text>
+<rect x="887" y="280" width="41" height="22" rx="11" class="chip"/><text x="907.5" y="295" class="ms or b" text-anchor="middle">CLI</text>
+<rect x="791" y="280" width="86" height="22" rx="11" class="chip"/><text x="834.0" y="295" class="ms or b" text-anchor="middle">HTTP JSON</text>
+<rect x="740" y="280" width="41" height="22" rx="11" class="chip"/><text x="760.5" y="295" class="ms or b" text-anchor="middle">MCP</text>
+</svg>

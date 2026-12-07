@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,8 @@ from engram.store import RecordStore
 
 
 def _try_daemon(host_cfg: HostConfig, method: str, path: str, *, payload: dict[str, Any] | None = None, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    if os.environ.get("ENGRAM_CONFIG") or os.environ.get("ENGRAM_DATA"):
+        return None
     url = f"http://{host_cfg.daemon.host}:{host_cfg.daemon.port}{path}"
     try:
         with httpx.Client(timeout=5.0) as client:
@@ -31,7 +34,7 @@ def _try_daemon(host_cfg: HostConfig, method: str, path: str, *, payload: dict[s
                 r = client.get(url, params=params)
             else:
                 r = client.post(url, json=payload or {})
-            if r.status_code < 500:
+            if r.status_code < 400:
                 return r.json()
     except httpx.HTTPError:
         return None

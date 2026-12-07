@@ -5,7 +5,7 @@ Every SVG in `docs/assets/` is written by a script here: edit the script, never 
 | Script | Writes | Run |
 |---|---|---|
 | `brand.py` | `banner.svg` (one dark card for both themes), `logo.svg` | `uv run docs/assets/gen/brand.py docs/assets` |
-| `diagrams.py` | `<name>-dark.svg` and `<name>-light.svg` for `loop`, `filer`, `versions`, `rewire`, `evolve`, `record` and `arch` | `python3 docs/assets/gen/diagrams.py docs/assets` |
+| `diagrams.py` | `<name>-dark.svg` and `<name>-light.svg` for `loop`, `filer`, `versions`, `patterns`, `record`, and `arch` | `python3 docs/assets/gen/diagrams.py docs/assets` |
 | `frames.mjs` | PNG frames of an SVG, to check it by eye | `node docs/assets/gen/frames.mjs <svg> <outprefix> [dark\|light] [times] [reduce]` |
 
 - **What GitHub allows:** a README shows an SVG through `<img>`, so no script, no external fonts or files, and no SMIL. Motion is CSS `@keyframes` only; a dot moving along an edge uses `offset-path`.

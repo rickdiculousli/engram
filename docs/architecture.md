@@ -37,6 +37,14 @@ flowchart LR
 
 ## Data Flow
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/record-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/record-light.svg">
+    <img alt="On disk, a record is plain files: an entry file per fact under events/, one line per typed link in events/links.jsonl, and Markdown notes read as-is. From them engram builds a rebuildable SQLite index with FTS5, ONNX vectors, and typed links such as revises and led-to." src="assets/record-light.svg" width="100%">
+  </picture>
+</p>
+
 1. **Write / Capture:** Idle Claude or Gemini sessions are normalized by `sessions` -> `ingest` invokes frontier structured output via `llm` -> code enforces verbatim quote, number, short-reply, and date invariants -> `store` commits atomically under repo lock -> `index` incrementally embeds and updates only changed rows.
 2. **Read / Query:** Claude Code, Gemini/Antigravity (via MCP), Helm (via HTTP JSON), or CLI calls `EngramService` -> `index` runs FTS5 + `sqlite-vec` + way-in matching -> fuses via Reciprocal Rank Fusion (`k=60`) -> applies lens weights and collapses revision chains (`revises`, `supersedes`, `corrects`, `disagrees`) into single units.
 3. **External Apps:** Read-only domains declare JSONL/SQLite sources in `domain.toml`. Every JSON field is serialized into the indexed document automatically, eliminating reader drift when upstream schemas add columns.

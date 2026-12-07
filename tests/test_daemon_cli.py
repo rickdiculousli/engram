@@ -95,3 +95,12 @@ def test_cli_standalone_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert cli_main(["health", "--json"]) == 0
     h = json.loads(capsys.readouterr().out)
     assert h["status"] == "ok"
+
+
+@pytest.mark.fast
+def test_try_daemon_bypassed_when_env_overrides_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engram.cli import _try_daemon
+
+    monkeypatch.setenv("ENGRAM_CONFIG", "/nonexistent/config.toml")
+    assert _try_daemon(HostConfig(), "GET", "/v1/health") is None
+

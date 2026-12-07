@@ -43,8 +43,8 @@ DOTO = ("doto/Doto%5BROND,wght%5D.ttf", "6f4fe7d37853b91df3698daa84cde2dbe1c9695
 JETBRAINS = ("jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf", "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda")
 
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # the short-name alphabet: no 0, o, 1, l or i
-WORDS = ["led-to", "revises", "supersedes", "story", "20261012", "kept", "who:me", "north", "events", "now:", "doc-k7f2",
-         "2026-04-12", "said", "thread", "keep", "find", "rewire", "evolve"]
+WORDS = ["led-to", "revises", "supersedes", "story", "20261012", "kept", "who:me", "north", "events", "now:", "eyf525",
+         "2026-04-12", "said", "thread", "fts5", "vec", "mcp", "vault", "keep", "find", "connect", "serve"]
 HEAD, BRIGHT, WARM = "#fff4e4", "#ffc477", "#ff7a1a"
 REST = "#9a4416"                            # a character the rain isn't passing
 SPEEDS = [(3.2, .032), (3.9, .038), (4.6, .035), (5.4, .044)]  # (seconds a pass, seconds a column)
@@ -146,9 +146,9 @@ def words():
     base = H / 2 - block / 2 + top
     t1, t2, jobs = base + low + 22, base + low + 50, base + low + 90
     body = [doto.text(name, x, base, size, "wm", whole=True),
-            mono.text("Bring your knowledge base, or start fresh.", x, t1, 17, "tag"),
-            mono.text("Recall every thread and aside, in fewer tokens.", x, t2, 17, "tag")]
-    for w in ["keep", "find", "rewire", "evolve"]:  # a menu of the four jobs, like a terminal's
+            mono.text("Bring your vault or repo, or start fresh.", x, t1, 17, "tag"),
+            mono.text("Hybrid search, timelines, and MCP for agents.", x, t2, 17, "tag")]
+    for w in ["keep", "find", "connect", "serve"]:  # a menu of the four jobs, like a terminal's
         body.append(bold.text("›", x, jobs, 15, "pr"))
         body.append(bold.text(w, x + bold.width("› ", 15), jobs, 15, "job"))
         x += bold.width(f"› {w}", 15) + 22
@@ -202,7 +202,7 @@ def banner():
                 body.append(f'<text x="{x:.1f}" y="{ty:.1f}" textLength="{width:.1f}" lengthAdjust="spacing" '
                             f'class="{g}{s}" style="--o:{o:.2f}s">{runs}</text>')
     defs, words_body = words()
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="engram: Bring your knowledge base, or start fresh. Recall every thread and aside, in fewer tokens. A brain seen from the front, two hemispheres drawn in orange characters, with rain running through them right to left.">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="engram: Bring your vault or repo, or start fresh. Hybrid search, timelines, and MCP for agents. A brain seen from the front, two hemispheres drawn in orange characters, with rain running through them right to left.">
 <title>engram</title>
 <defs>
 <radialGradient id="bg" cx=".2" cy=".5" r=".85"><stop offset="0" stop-color="#1c1109"/><stop offset=".6" stop-color="#100d0c"/><stop offset="1" stop-color="#0d1117"/></radialGradient>

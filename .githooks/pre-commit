@@ -6,4 +6,4 @@ if [ -n "$(git ls-files -- .venv)" ]; then
   exit 1
 fi
 uv run -q python .githooks/instance.py || exit 1
-uv run -q pytest -q -x -m fast >/dev/null 2>&1 || { echo "pre-commit: fast tests fail; run uv run pytest -q -m fast" >&2; exit 1; }
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR uv run -q pytest -q -x -m fast >/dev/null 2>&1 || { echo "pre-commit: fast tests fail; run uv run pytest -q -m fast" >&2; exit 1; }

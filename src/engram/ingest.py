@@ -572,6 +572,9 @@ def run_evidence_sweep(
     domain_cfg: DomainConfig,
     host_cfg: HostConfig,
     llm: LLMGateway,
+    *,
+    state: StateDB | None = None,
+    domain_name: str | None = None,
 ) -> int:
     """Link recent unlinked moments/entries to theory items, with independent frontier confirmation."""
     if not domain_cfg.theory.enabled or domain_cfg.theory.sweep_schedule == "off":
@@ -603,6 +606,21 @@ def run_evidence_sweep(
     ]
     if not candidates:
         return 0
+
+    wm_domain = domain_name or domain_cfg.name
+    sweep_sig = input_hash(
+        json.dumps(
+            {
+                "targets": sorted((t["id"], t["title"], t["status"]) for t in targets),
+                "candidates": [(c["ref"], c["date"], c["title"], c["body"][:800]) for c in candidates],
+            },
+            sort_keys=True,
+        )
+    )
+    if state is not None:
+        wm = state.get_watermark(wm_domain, "sweep:state")
+        if wm and wm["provider"] == f"sweep:{sweep_sig}":
+            return 0
 
     targets_txt = "\n".join(f"- {t['id']}: {t['title']} ({t['status']})" for t in targets)
     rels_txt = "\n".join(f"- {k}: {v['means']}" for k, v in rels.items())
@@ -660,6 +678,8 @@ def run_evidence_sweep(
         with store.transaction(f"engram: linked {len(confirmed)} record(s) to theory"):
             for lk in confirmed:
                 store.add_link(lk)
+    if state is not None:
+        state.set_watermark(wm_domain, "sweep:state", f"sweep:{sweep_sig}", len(candidates), len(targets))
     return len(confirmed)
 
 
@@ -704,6 +724,8 @@ def run_domain_capture(
                 continue
 
             outcome.sessions_read += 1
+            prev_filed = outcome.filed
+            prev_notes = outcome.notes_written
             try:
                 wrote_note = False
                 if domain_cfg.filing.enabled and domain_cfg.store.mode == "managed":
@@ -723,6 +745,9 @@ def run_domain_capture(
                         outcome.summaries_written += 1
                 state.set_watermark(domain_name, sess.id, sess.provider, new_turns[-1].index, sess.size_bytes)
                 state.clear_parked_item(domain_name, "session", sess.id)
+                if outcome.filed > prev_filed or outcome.notes_written > prev_notes:
+                    snap = collect_domain_snapshot(domain_name, repo_path, domain_cfg, host_cfg)
+                    index.sync(snap)
             except OutageError:
                 raise
             except LLMError as exc:
@@ -732,7 +757,9 @@ def run_domain_capture(
     # 3. Evidence / moment sweep
     if domain_cfg.theory.enabled and domain_cfg.theory.sweep_schedule == "hourly" and domain_cfg.store.mode == "managed":
         try:
-            outcome.links_filed = run_evidence_sweep(store, index, domain_cfg, host_cfg, llm)
+            outcome.links_filed = run_evidence_sweep(
+                store, index, domain_cfg, host_cfg, llm, state=state, domain_name=domain_name
+            )
         except OutageError:
             raise
         except LLMError as exc:

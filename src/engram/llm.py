@@ -38,7 +38,7 @@ class LLMError(RuntimeError):
 
 
 class OutageError(LLMError):
-    """Auth, usage-limit, or missing-CLI error that stops the run without moving watermarks."""
+    """Auth, usage-limit, budget-cap, or missing-CLI error that stops the run without moving watermarks."""
 
 
 class LoggedOutError(OutageError):
@@ -61,7 +61,7 @@ class UnreadableError(LLMError):
     pass
 
 
-class BudgetExceededError(LLMError):
+class BudgetExceededError(OutageError):
     pass
 
 

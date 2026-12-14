@@ -389,3 +389,132 @@ def test_compiled_wiki_intake_and_verbatim_guard(tmp_path: Path) -> None:
         assert not (repo / "wiki" / "concepts" / "Bad Concept.md").exists()
         assert "[[Feedback Loops]]" in (repo / "wiki" / "index.md").read_text(encoding="utf-8")
         assert "Unanswered steelman" in (repo / "wiki" / "open.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.fast
+def test_same_run_repeat_sync_sweep_gating_and_budget_pause(tmp_path: Path) -> None:
+    repo = tmp_path / "notes"
+    _init_git(repo)
+    (repo / ".engram").mkdir()
+    (repo / ".engram" / "domain.toml").write_text(
+        """
+name = "notes"
+[store]
+mode = "managed"
+commit = true
+push = false
+
+[filing]
+enabled = true
+kinds = ["observation"]
+session_pause_min = 30
+summaries = false
+
+[theory]
+enabled = true
+sweep_schedule = "hourly"
+[theory.kinds.hypothesis]
+folder = "theory/hypotheses"
+""",
+        encoding="utf-8",
+    )
+    (repo / "theory" / "hypotheses").mkdir(parents=True)
+    (repo / "theory" / "hypotheses" / "sleep.md").write_text(
+        "---\nid: hypothesis/sleep\nkind: hypothesis\nshort: Late caffeine hurts sleep\nstatus: provisional\n---\nBody.\n",
+        encoding="utf-8",
+    )
+
+    croot = tmp_path / "claude" / "-tmp-notes"
+    croot.mkdir(parents=True)
+    t0 = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    t1 = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    # Session 1 (older)
+    (croot / "sess-1.jsonl").write_text(
+        json.dumps({"uuid": "u1", "parentUuid": None, "type": "user", "cwd": str(repo), "timestamp": t0, "message": {"content": "Had espresso at 4pm and slept poorly."}}) + "\n",
+        encoding="utf-8",
+    )
+    # Session 2 (newer, with a T3 context handoff + repeated fact)
+    handoff_msg = (
+        "Context handoff (full_thread_summary):\n"
+        "[Historical assistant; ...]\nTake 500mg magnesium.\n\n"
+        "User message:\n"
+        "Had espresso at 4pm and slept poorly."
+    )
+    (croot / "sess-2.jsonl").write_text(
+        json.dumps({"uuid": "u2", "parentUuid": None, "type": "user", "cwd": str(repo), "timestamp": t1, "message": {"content": handoff_msg}}) + "\n",
+        encoding="utf-8",
+    )
+
+    seen_file_prompts: list[str] = []
+    verify_prompts: list[str] = []
+    sweep_calls = 0
+
+    def fake_runner(provider, model, effort, schema, prompt, cap, timeout):
+        nonlocal sweep_calls
+        if "Extract only durable facts" in prompt:
+            seen_file_prompts.append(prompt)
+            return RawLLMResult(
+                data={
+                    "facts": [
+                        {
+                            "turn_index": 0,
+                            "kind": "observation",
+                            "title": "Espresso at 4pm hurt sleep",
+                            "quote": "Had espresso at 4pm and slept poorly.",
+                            "date": datetime.now().date().isoformat(),
+                        }
+                    ]
+                },
+                usd=0.05,
+            )
+        if "Mark is_repeat=true" in prompt:
+            verify_prompts.append(prompt)
+            # Extract first shown ref `[...]` so verdict matches a valid hit
+            import re
+
+            m = re.search(r"\[([^\]]+)\]", prompt)
+            assert m is not None
+            return RawLLMResult(
+                data={"verdicts": [{"candidate_index": 0, "is_repeat": True, "existing_ref": m.group(1)}]},
+                usd=0.01,
+            )
+        if "Propose links from records to theory targets" in prompt:
+            sweep_calls += 1
+            return RawLLMResult(data={"links": []}, usd=0.05)
+        raise AssertionError(f"unexpected prompt: {prompt[:80]}")
+
+    host = HostConfig(
+        owner="Sam",
+        data_dir=str(tmp_path / "data"),
+        embeddings=EmbeddingsConfig(mode="off"),
+        llm=LLMConfig(weekly_cap_usd=10.0),
+        sessions=SessionsConfig(enabled=["claude"], claude_roots=[str(tmp_path / "claude")]),
+        domains={"notes": HostDomainEntry(path=str(repo))},
+    )
+
+    res1 = run_capture_all(host, llm_runner=fake_runner)
+    assert res1["ok"] is True
+    assert res1["filed"] == 1  # sess-1 filed, sess-2 dropped as repeat using freshly synced index!
+    assert res1["dropped"] == 1
+    assert len(verify_prompts) == 1  # sess-2 saw sess-1's entry in the same run
+    assert all("500mg magnesium" not in p for p in seen_file_prompts)  # handoff stripped
+    assert sweep_calls == 1
+
+    # Second run with no new records must NOT re-run the hourly sweep
+    res2 = run_capture_all(host, llm_runner=fake_runner)
+    assert res2["ok"] is True
+    assert sweep_calls == 1
+
+    # Exceeding weekly cap must pause as an outage without parking healthy sessions
+    t2 = (datetime.now(timezone.utc) - timedelta(hours=1, minutes=30)).isoformat()
+    (croot / "sess-3.jsonl").write_text(
+        json.dumps({"uuid": "u3", "parentUuid": None, "type": "user", "cwd": str(repo), "timestamp": t2, "message": {"content": "Slept 8 hours tonight."}}) + "\n",
+        encoding="utf-8",
+    )
+    tight_host = host.model_copy(update={"llm": LLMConfig(weekly_cap_usd=0.05)})
+    for _ in range(3):
+        res_cap = run_capture_all(tight_host, llm_runner=fake_runner)
+        assert res_cap["ok"] is False
+        assert any("weekly spend cap" in e for e in res_cap["errors"])
+    with StateDB(tmp_path / "data") as st:
+        assert st.list_parked("notes") == []

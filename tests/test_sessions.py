@@ -115,3 +115,42 @@ def test_gemini_antigravity_session_reader_and_filtering(tmp_path: Path) -> None
     from engram.sessions import _parse_ts
 
     assert _parse_ts("0001-01-01 00:00:00+00:00").year >= 2020
+
+
+@pytest.mark.fast
+def test_clean_user_text_strips_t3_context_handoff_and_side_chat() -> None:
+    from engram.sessions import _clean_user_text
+
+    ag_handoff = (
+        "<USER_REQUEST>\n"
+        "<t3_code_instructions>rules</t3_code_instructions>\n"
+        "<user_request>\n"
+        "Context handoff (full_thread_summary):\n"
+        "Provider context handoff. Thread: abc. Covered app runs: 1-3.\n\n"
+        "[Historical user; ...]\nI tried 20mg yesterday.\n\n"
+        "[Historical assistant; ...]\nConsider raising to 40mg next week.\n\n"
+        "User message:\n"
+        "What about side effects?\n"
+        "</user_request><runtime_info>info</runtime_info>\n"
+        "</USER_REQUEST>"
+    )
+    assert _clean_user_text(ag_handoff) == "What about side effects?"
+
+    claude_handoff = (
+        "Context handoff (full_thread_summary):\n"
+        "Provider context handoff. Thread: def.\n\n"
+        "[Historical assistant; ...]\nEarlier reply.\n\n"
+        "User message:\n"
+        "Continue from here"
+    )
+    assert _clean_user_text(claude_handoff) == "Continue from here"
+
+    side_chat = (
+        "You are in a side chat beside the main thread. The main thread may still be running.\n\n"
+        "User message:\n"
+        "Quick question about this."
+    )
+    assert _clean_user_text(side_chat) == "Quick question about this."
+
+    normal = "Plain message with\n\nUser message:\nquoted inside."
+    assert _clean_user_text(normal) == normal

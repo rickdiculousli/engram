@@ -29,6 +29,10 @@ AGENT_OPENER_RE = re.compile(
 )
 WRAPPER_USER_REQ_RE = re.compile(r"<user_request>\s*(.*?)\s*</user_request>", re.S)
 WRAPPER_STRIP_RE = re.compile(r"<t3_code_instructions>.*?</t3_code_instructions>|<runtime_info>.*?</runtime_info>", re.S)
+HANDOFF_PREFIX_RE = re.compile(
+    r"^(?:Context handoff \([^)]+\):|You are in a side chat beside the main thread\.).*\r?\n\r?\nUser message:\r?\n",
+    re.S,
+)
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,7 @@ def _clean_user_text(raw: str) -> str:
     if m:
         text = m.group(1).strip()
     text = WRAPPER_STRIP_RE.sub("", text).strip()
+    text = HANDOFF_PREFIX_RE.sub("", text, count=1).strip()
     return text
 
 
